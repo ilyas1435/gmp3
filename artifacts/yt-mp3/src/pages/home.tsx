@@ -19,6 +19,7 @@ import {
 } from "@/hooks/use-conversions";
 import { ConversionCard } from "@/components/ConversionCard";
 import { ConversionGroupSection, ColorPicker } from "@/components/ConversionGroupSection";
+import { BrandMark } from "@/components/BrandMark";
 import { useConversionGroups, useCreateGroup, useUpdateGroup, useDissolveGroup, useDeleteGroupContents, errorMessage, GROUP_COLORS } from "@/hooks/use-conversion-groups";
 import { getVisibleHistoryIds, removeHiddenGroupSelections, toggleGroupSelection, updateExpandedGroupIds } from "@/lib/history-group-visibility";
 import { AudioProfilePicker } from "@/components/AudioProfilePicker";
@@ -768,11 +769,9 @@ export default function Home() {
         <header className="mb-3">
           <div className="flex items-center justify-between gap-2 border-b border-border/50 pb-2.5">
             <div className="flex items-center gap-3 min-w-0">
-              <div className="flex items-center justify-center p-2 bg-primary/10 text-primary rounded-xl flex-shrink-0">
-                <Music className="w-5 h-5" aria-hidden="true" />
-              </div>
+              <BrandMark className="h-9 w-9 shrink-0" />
               <div className="flex min-w-0 items-center gap-2">
-                <h1 className="text-base font-bold text-foreground tracking-tight">MP3 Converter</h1>
+                <h1 className="text-base font-bold text-foreground tracking-tight">MP3Coffee</h1>
                 <span
                   className="shrink-0 rounded-full border border-border/60 bg-muted/60 px-2 py-0.5 text-[10px] font-semibold tracking-wide text-muted-foreground"
                   data-testid="text-app-version"
@@ -1616,7 +1615,7 @@ export default function Home() {
               </a>
             )}
           </div>
-          <span className="opacity-50">MP3 Converter · yt-dlp powered</span>
+          <span className="opacity-50">MP3Coffee · yt-dlp powered</span>
         </footer>
 
       </div>

@@ -11,6 +11,7 @@
     "test:history-groups": "node --experimental-strip-types --test tests/history-group-visibility.test.mjs",
     "test:group-title": "node --test tests/group-title-layout.test.mjs",
     "test:disk-space": "node --experimental-strip-types --test tests/disk-space-display.test.mjs",
+    "test:brand": "node --test tests/brand-identity.test.mjs",
     "test:settings-ui": "node --experimental-strip-types --test tests/settings-ui.test.mjs tests/audio-profile-colors.test.mjs"
   },
   "devDependencies": {

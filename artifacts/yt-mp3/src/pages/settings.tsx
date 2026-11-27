@@ -8,7 +8,6 @@ import {
   Cookie,
   Loader2,
   Moon,
-  Music2,
   Network,
   RefreshCw,
   RotateCcw,
@@ -17,6 +16,7 @@ import {
   Youtube,
 } from "lucide-react";
 import { useSettings, useSaveSettings } from "@/hooks/use-conversions";
+import { BrandMark } from "@/components/BrandMark";
 import UpdatePanel from "@/components/UpdatePanel";
 import { ArchiveManager } from "@/components/ArchiveManager";
 import { CookiesManager } from "@/components/CookiesManager";
@@ -204,11 +204,9 @@ export default function Settings() {
             data-testid="link-back-converter"
             className="inline-flex min-w-0 items-center gap-3 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
           >
-              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
-              <Music2 className="h-5 w-5" aria-hidden="true" />
-            </span>
+              <BrandMark className="h-9 w-9 shrink-0" />
             <span className="min-w-0">
-              <span className="block text-sm font-bold tracking-tight">MP3 Converter</span>
+              <span className="block text-sm font-bold tracking-tight">MP3Coffee</span>
               <span className="block text-xs text-muted-foreground">Back to converter</span>
             </span>
           </Link>
