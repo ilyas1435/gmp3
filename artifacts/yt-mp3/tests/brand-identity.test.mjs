@@ -13,7 +13,7 @@ const [html, home, settings, mark, favicon] = await Promise.all([
 
 test("browser title and favicon use the MP3Coffee identity", () => {
   assert.match(html, /<title>MP3Coffee — YouTube to MP3<\/title>/);
-  assert.match(html, /rel="icon" type="image\/svg\+xml" href="\/favicon\.svg"/);
+  assert.match(html, /rel="icon" type="image\/svg\+xml" href="%BASE_URL%favicon\.svg"/);
   assert.match(favicon, /viewBox="0 0 48 48"/);
   assert.match(favicon, /#261A32/);
   assert.match(favicon, /#E9A563/);

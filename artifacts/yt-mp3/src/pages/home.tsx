@@ -24,6 +24,7 @@ import { useConversionGroups, useCreateGroup, useUpdateGroup, useDissolveGroup, 
 import { getVisibleHistoryIds, removeHiddenGroupSelections, toggleGroupSelection, updateExpandedGroupIds } from "@/lib/history-group-visibility";
 import { AudioProfilePicker } from "@/components/AudioProfilePicker";
 import { createAudioProfileColor, getAudioProfileColor } from "@/lib/audio-profile-colors";
+import { shouldNotifyArchiveTerminalStatus } from "@/lib/archive-terminal-notice";
 import { getDiskSpaceDisplay } from "@/lib/disk-space-display";
 import {
   Loader2, Music, Settings2, Link2, ChevronDown, History, ListVideo,
@@ -239,15 +240,14 @@ export default function Home() {
   const { mutate: renameConversion, isPending: isRenaming, variables: renamingId } = useRenameConversion();
   const {
     startUpload,
-    retryUpload,
     cancelUpload,
     isUploading,
-    isRetrying,
     isCancelling,
     activeJobId,
     jobStatus,
     clearJob,
   } = useArchiveUpload();
+  const archiveUploadObservedThisPageRef = useRef(false);
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
   const { data: groups, isLoading: groupsLoading, error: groupsError, refetch: refetchGroups, isFetching: groupsFetching } = useConversionGroups();
   const createGroup = useCreateGroup();
@@ -290,33 +290,46 @@ export default function Home() {
     });
   };
 
-  // Show toast when archive upload finishes
+  // Only announce terminal results observed in this page session. A persisted
+  // terminal job restored after refresh is cleared silently so old failures
+  // cannot keep producing the same toast.
   useEffect(() => {
     if (!jobStatus) return;
+    if (jobStatus.status === "uploading") {
+      archiveUploadObservedThisPageRef.current = true;
+      return;
+    }
+
+    const shouldNotify = shouldNotifyArchiveTerminalStatus(
+      jobStatus.status,
+      archiveUploadObservedThisPageRef.current,
+    );
+    archiveUploadObservedThisPageRef.current = false;
+
     if (jobStatus.status === "done") {
       const url = jobStatus.iaPageUrl;
       setLastIaUrl(url);
       localStorage.setItem(LAST_IA_URL_KEY, url);
-      if (jobStatus.failed > 0) {
+      if (shouldNotify && jobStatus.failed > 0) {
         toast({
           title: `Uploaded ${jobStatus.completed}; ${jobStatus.failed} failed`,
-          description: "Retry the failed files to continue this same Archive.org upload.",
+          description: "Some files could not be uploaded. No retry was started.",
           variant: "destructive",
         });
-        return;
+      } else if (shouldNotify) {
+        toast({
+          title: `Uploaded ${jobStatus.completed} file(s) to Archive.org`,
+          description: "The item page takes 2–5 minutes to go live. Check your Archive.org account to confirm.",
+        });
       }
-      toast({
-        title: `Uploaded ${jobStatus.completed} file(s) to Archive.org`,
-        description: `The item page takes 2–5 minutes to go live. Check your Archive.org account to confirm.`,
-      });
-      clearJob();
-      setSelectedIds(new Set());
-    } else if (jobStatus.status === "error") {
+    } else if (shouldNotify && jobStatus.status === "error") {
       toast({ title: "Archive.org upload failed", description: jobStatus.error ?? "Unknown error", variant: "destructive" });
-    } else if (jobStatus.status === "cancelled") {
-      toast({ title: "Archive.org upload cancelled", description: "Completed files were kept. Resume the remaining files when ready." });
+    } else if (shouldNotify && jobStatus.status === "cancelled") {
+      toast({ title: "Archive.org upload cancelled", description: "Completed files were kept." });
     }
-  }, [jobStatus?.status]);
+    clearJob();
+    setSelectedIds(new Set());
+  }, [jobStatus, clearJob, toast]);
 
   const startConversion = (
     urlToConvert: string,
@@ -449,15 +462,12 @@ export default function Home() {
       toast({ title: "Select at least one completed file", variant: "destructive" });
       return;
     }
+    archiveUploadObservedThisPageRef.current = true;
     startUpload(ids, {
-      onError: (err: any) => toast({ title: "Archive.org upload failed", description: err.message, variant: "destructive" }),
-    });
-  };
-
-  const handleRetryArchiveUpload = () => {
-    if (!activeJobId) return;
-    retryUpload(activeJobId, {
-      onError: (err: Error) => toast({ title: "Retry failed", description: err.message, variant: "destructive" }),
+      onError: (err: any) => {
+        archiveUploadObservedThisPageRef.current = false;
+        toast({ title: "Archive.org upload failed", description: err.message, variant: "destructive" });
+      },
     });
   };
 
@@ -1301,24 +1311,6 @@ export default function Home() {
                 {isCancelling ? "Stopping…" : "Cancel upload"}
               </button>
             )}
-            {jobStatus && jobStatus.status !== "uploading" && (jobStatus.failed > 0 || jobStatus.status === "error" || jobStatus.status === "cancelled") && jobStatus.attempts < jobStatus.maxAttempts && (
-              <button
-                onClick={handleRetryArchiveUpload}
-                data-testid="button-retry-archive-upload"
-                disabled={isUploading || isRetrying}
-                title="Retry failed files in the same Archive.org item"
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-medium text-amber-700 hover:bg-amber-50 dark:text-amber-400 dark:hover:bg-amber-900/20 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
-              >
-                {isRetrying ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Archive className="w-3.5 h-3.5" />}
-                {jobStatus.status === "cancelled" ? "Resume upload" : `Retry failed (${jobStatus.failed || jobStatus.total})`}
-              </button>
-            )}
-            {jobStatus && jobStatus.status !== "uploading" && (jobStatus.failed > 0 || jobStatus.status === "error" || jobStatus.status === "cancelled") && jobStatus.attempts >= jobStatus.maxAttempts && (
-              <span className="px-2 py-1 text-xs text-muted-foreground" role="status">
-                Retry limit reached · start a new upload
-              </span>
-            )}
-
             {/* Delete selected */}
             <button
               onClick={handleDeleteSelected}

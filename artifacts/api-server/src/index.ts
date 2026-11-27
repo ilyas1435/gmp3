@@ -3,7 +3,7 @@ import { logger } from "./lib/logger";
 import { readNetworkSettings } from "./lib/download-settings";
 import { jsonState as db, conversionsTable, settingsTable, eq, inArray } from "./lib/state-store";
 import { runConversion, setCookiesEnabled, setNetworkSettings } from "./routes/conversions";
-import { resumeArchiveUploadJobs } from "./routes/archive";
+import { finalizeInterruptedArchiveUploadJobs } from "./routes/archive";
 
 const rawPort = process.env["PORT"];
 
@@ -70,8 +70,8 @@ const server = app.listen(port, (err) => {
   void (async () => {
     await applySettings();
     await resumePendingJobs();
-    await resumeArchiveUploadJobs().catch((err: unknown) => {
-      logger.error({ err }, "Failed to resume interrupted Archive.org uploads");
+    await finalizeInterruptedArchiveUploadJobs().catch((err: unknown) => {
+      logger.error({ err }, "Failed to finalize interrupted Archive.org uploads");
     });
   })();
 });
