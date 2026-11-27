@@ -1,6 +1,14 @@
 import { useQuery, useMutation, useQueryClient, keepPreviousData } from "@tanstack/react-query";
 import { useState, useCallback } from "react";
-import type { Conversion, CreateConversionRequest, ErrorResponse } from "@workspace/api-client-react";
+import {
+  getGetSettingsQueryKey,
+  useGetSettings,
+  useUpdateSettings,
+  type Conversion,
+  type CreateConversionRequest,
+  type ErrorResponse,
+  type Settings,
+} from "@workspace/api-client-react";
 
 export function useConversions() {
   return useQuery({
@@ -432,43 +440,19 @@ export function useDiskSpace() {
   });
 }
 
-export interface AppSettings {
-  bitrate?: number;
-  bitrateType?: string;
-  sampleRate?: number;
-  channels?: number;
-  speed?: number;
-  downloadServer?: string;
-  cookiesEnabled?: boolean;
-  audioLanguage?: string;
-}
+export type AppSettings = Settings;
 
 export function useSettings() {
-  return useQuery({
-    queryKey: ["settings"],
-    queryFn: async () => {
-      const res = await fetch("/api/settings");
-      if (!res.ok) throw new Error("Failed to fetch settings");
-      return (await res.json()) as AppSettings;
-    },
-    staleTime: 60_000,
-  });
+  return useGetSettings();
 }
 
 export function useSaveSettings() {
   const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: async (settings: Partial<AppSettings>) => {
-      const res = await fetch("/api/settings", {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(settings),
-      });
-      if (!res.ok) throw new Error("Failed to save settings");
-      return (await res.json()) as AppSettings;
-    },
-    onSuccess: (data) => {
-      queryClient.setQueryData(["settings"], data);
+  return useUpdateSettings({
+    mutation: {
+      onSuccess: (data) => {
+        queryClient.setQueryData(getGetSettingsQueryKey(), data);
+      },
     },
   });
 }

@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef, useMemo } from "react";
-import type { Conversion } from "@workspace/api-client-react";
+import type { Conversion, SettingsUpdate } from "@workspace/api-client-react";
 import {
   useConversions,
   useCreateConversion,
@@ -29,6 +29,7 @@ import {
   Server, ExternalLink, Pencil, Check, Moon, Sun, Languages, Clock3, TrendingUp, FolderPlus, FolderOpen, AlertCircle,
 } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
+import { Link } from "wouter";
 
 // ─── Dark mode ───────────────────────────────────────────────────────────────
 const THEME_KEY = "mp3conv-theme";
@@ -162,7 +163,9 @@ export default function Home() {
   // Persist settings to DB on change (after initial hydration)
   useEffect(() => {
     if (!settingsApplied.current) return;
-    saveSettings({ bitrate, bitrateType, sampleRate, channels, speed, downloadServer, cookiesEnabled, audioLanguage });
+    saveSettings({
+      data: { bitrate, bitrateType, sampleRate, channels, speed, downloadServer, cookiesEnabled, audioLanguage } as SettingsUpdate,
+    });
   }, [bitrate, bitrateType, sampleRate, channels, speed, downloadServer, cookiesEnabled, audioLanguage]);
 
   const markDownloaded = (id: number) => {
@@ -657,16 +660,28 @@ export default function Home() {
                 </span>
               </div>
             </div>
-            <button
-              type="button"
-              onClick={toggleDark}
-              title={darkMode ? "Switch to light mode" : "Switch to dark mode"}
-              aria-label={darkMode ? "Switch to light mode" : "Switch to dark mode"}
-              data-testid="button-toggle-theme"
-              className="flex-shrink-0 p-2.5 rounded-xl border border-border/60 text-muted-foreground hover:text-foreground hover:bg-muted/60 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
-            >
-              {darkMode ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
-            </button>
+            <div className="flex items-center gap-2">
+              <Link
+                href="/settings"
+                data-testid="link-connection-settings"
+                aria-label="Connection settings"
+                title="Connection settings"
+                className="flex-shrink-0 inline-flex items-center gap-2 rounded-xl border border-border/60 px-3 py-2.5 text-xs font-semibold text-muted-foreground hover:text-foreground hover:bg-muted/60 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+              >
+                <Settings2 className="w-4 h-4" aria-hidden="true" />
+                <span className="hidden sm:inline">Connection</span>
+              </Link>
+              <button
+                type="button"
+                onClick={toggleDark}
+                title={darkMode ? "Switch to light mode" : "Switch to dark mode"}
+                aria-label={darkMode ? "Switch to light mode" : "Switch to dark mode"}
+                data-testid="button-toggle-theme"
+                className="flex-shrink-0 p-2.5 rounded-xl border border-border/60 text-muted-foreground hover:text-foreground hover:bg-muted/60 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+              >
+                {darkMode ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+              </button>
+            </div>
           </div>
           <div className="pt-7">
             <h2 className="text-3xl sm:text-4xl font-bold text-foreground tracking-tight">

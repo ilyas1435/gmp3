@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { chmod, mkdir, open, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { dirname, resolve, join } from "node:path";
 import type { ConversionGroup } from "@workspace/api-zod";
+import { DEFAULT_DOWNLOAD_SETTINGS } from "./download-settings";
 
 export type ConversionStatus =
   | "pending"
@@ -136,6 +137,7 @@ const DEFAULT_SETTINGS: Record<string, unknown> = {
   downloadServer: "best",
   cookiesEnabled: false,
   audioLanguage: "original",
+  ...DEFAULT_DOWNLOAD_SETTINGS,
 };
 
 const statePath = resolve(

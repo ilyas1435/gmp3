@@ -5,6 +5,209 @@
  * YouTube to MP3 Converter API
  * OpenAPI spec version: 0.1.0
  */
+export type SettingsBitrate =
+  (typeof SettingsBitrate)[keyof typeof SettingsBitrate];
+
+export const SettingsBitrate = {
+  NUMBER_8: 8,
+  NUMBER_16: 16,
+  NUMBER_24: 24,
+  NUMBER_32: 32,
+  NUMBER_64: 64,
+  NUMBER_128: 128,
+  NUMBER_192: 192,
+  NUMBER_320: 320,
+} as const;
+
+export type SettingsBitrateType =
+  (typeof SettingsBitrateType)[keyof typeof SettingsBitrateType];
+
+export const SettingsBitrateType = {
+  abr: "abr",
+  vbr: "vbr",
+  cbr: "cbr",
+} as const;
+
+export type SettingsSampleRate =
+  (typeof SettingsSampleRate)[keyof typeof SettingsSampleRate];
+
+export const SettingsSampleRate = {
+  NUMBER_8000: 8000,
+  NUMBER_11025: 11025,
+  NUMBER_22050: 22050,
+  NUMBER_44100: 44100,
+  NUMBER_48000: 48000,
+} as const;
+
+export type SettingsChannels =
+  (typeof SettingsChannels)[keyof typeof SettingsChannels];
+
+export const SettingsChannels = {
+  NUMBER_1: 1,
+  NUMBER_2: 2,
+} as const;
+
+export type SettingsSpeed = (typeof SettingsSpeed)[keyof typeof SettingsSpeed];
+
+export const SettingsSpeed = {
+  NUMBER_1: 1,
+  "11": 1.1,
+  "12": 1.2,
+  "125": 1.25,
+  "13": 1.3,
+  "15": 1.5,
+  "175": 1.75,
+  NUMBER_2: 2,
+  "25": 2.5,
+  NUMBER_3: 3,
+} as const;
+
+export type SettingsDownloadServer =
+  (typeof SettingsDownloadServer)[keyof typeof SettingsDownloadServer];
+
+export const SettingsDownloadServer = {
+  best: "best",
+  android_testsuite: "android_testsuite",
+  ios: "ios",
+  android: "android",
+  mweb: "mweb",
+  tv: "tv",
+  direct: "direct",
+} as const;
+
+export interface Settings {
+  bitrate?: SettingsBitrate;
+  bitrateType?: SettingsBitrateType;
+  sampleRate?: SettingsSampleRate;
+  channels?: SettingsChannels;
+  speed?: SettingsSpeed;
+  downloadServer?: SettingsDownloadServer;
+  cookiesEnabled?: boolean;
+  audioLanguage?: string;
+  /**
+   * @minimum 1
+   * @maximum 8
+   */
+  youtubeFragmentConcurrency: number;
+  /**
+   * @minimum 1
+   * @maximum 8
+   */
+  youtubeHttpConnections: number;
+  /**
+   * @minimum 1
+   * @maximum 8
+   */
+  otherFragmentConcurrency: number;
+  /**
+   * @minimum 1
+   * @maximum 8
+   */
+  otherHttpConnections: number;
+}
+
+export type SettingsUpdateBitrate =
+  (typeof SettingsUpdateBitrate)[keyof typeof SettingsUpdateBitrate];
+
+export const SettingsUpdateBitrate = {
+  NUMBER_8: 8,
+  NUMBER_16: 16,
+  NUMBER_24: 24,
+  NUMBER_32: 32,
+  NUMBER_64: 64,
+  NUMBER_128: 128,
+  NUMBER_192: 192,
+  NUMBER_320: 320,
+} as const;
+
+export type SettingsUpdateBitrateType =
+  (typeof SettingsUpdateBitrateType)[keyof typeof SettingsUpdateBitrateType];
+
+export const SettingsUpdateBitrateType = {
+  abr: "abr",
+  vbr: "vbr",
+  cbr: "cbr",
+} as const;
+
+export type SettingsUpdateSampleRate =
+  (typeof SettingsUpdateSampleRate)[keyof typeof SettingsUpdateSampleRate];
+
+export const SettingsUpdateSampleRate = {
+  NUMBER_8000: 8000,
+  NUMBER_11025: 11025,
+  NUMBER_22050: 22050,
+  NUMBER_44100: 44100,
+  NUMBER_48000: 48000,
+} as const;
+
+export type SettingsUpdateChannels =
+  (typeof SettingsUpdateChannels)[keyof typeof SettingsUpdateChannels];
+
+export const SettingsUpdateChannels = {
+  NUMBER_1: 1,
+  NUMBER_2: 2,
+} as const;
+
+export type SettingsUpdateSpeed =
+  (typeof SettingsUpdateSpeed)[keyof typeof SettingsUpdateSpeed];
+
+export const SettingsUpdateSpeed = {
+  NUMBER_1: 1,
+  "11": 1.1,
+  "12": 1.2,
+  "125": 1.25,
+  "13": 1.3,
+  "15": 1.5,
+  "175": 1.75,
+  NUMBER_2: 2,
+  "25": 2.5,
+  NUMBER_3: 3,
+} as const;
+
+export type SettingsUpdateDownloadServer =
+  (typeof SettingsUpdateDownloadServer)[keyof typeof SettingsUpdateDownloadServer];
+
+export const SettingsUpdateDownloadServer = {
+  best: "best",
+  android_testsuite: "android_testsuite",
+  ios: "ios",
+  android: "android",
+  mweb: "mweb",
+  tv: "tv",
+  direct: "direct",
+} as const;
+
+export interface SettingsUpdate {
+  bitrate?: SettingsUpdateBitrate;
+  bitrateType?: SettingsUpdateBitrateType;
+  sampleRate?: SettingsUpdateSampleRate;
+  channels?: SettingsUpdateChannels;
+  speed?: SettingsUpdateSpeed;
+  downloadServer?: SettingsUpdateDownloadServer;
+  cookiesEnabled?: boolean;
+  audioLanguage?: string;
+  /**
+   * @minimum 1
+   * @maximum 8
+   */
+  youtubeFragmentConcurrency?: number;
+  /**
+   * @minimum 1
+   * @maximum 8
+   */
+  youtubeHttpConnections?: number;
+  /**
+   * @minimum 1
+   * @maximum 8
+   */
+  otherFragmentConcurrency?: number;
+  /**
+   * @minimum 1
+   * @maximum 8
+   */
+  otherHttpConnections?: number;
+}
+
 export interface ConversionGroup {
   id: string;
   name: string;

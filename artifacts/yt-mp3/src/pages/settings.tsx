@@ -1,0 +1,414 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Link } from "wouter";
+import {
+  ArrowLeft,
+  Check,
+  ChevronRight,
+  CircleAlert,
+  Loader2,
+  Moon,
+  Music2,
+  Network,
+  RotateCcw,
+  SlidersHorizontal,
+  Sun,
+  Youtube,
+} from "lucide-react";
+import { useSettings, useSaveSettings } from "@/hooks/use-conversions";
+
+const THEME_KEY = "mp3conv-theme";
+const SETTING_KEYS = [
+  "youtubeFragmentConcurrency",
+  "youtubeHttpConnections",
+  "otherFragmentConcurrency",
+  "otherHttpConnections",
+] as const;
+type SettingKey = (typeof SETTING_KEYS)[number];
+type Values = Record<SettingKey, string>;
+
+const fields: { key: SettingKey; label: string; detail: string; testId: string }[] = [
+  {
+    key: "youtubeFragmentConcurrency",
+    label: "Fragment concurrency",
+    detail: "Parallel fragments for YouTube streams",
+    testId: "input-youtube-fragment-concurrency",
+  },
+  {
+    key: "youtubeHttpConnections",
+    label: "HTTP connections",
+    detail: "Connections used by aria2c for HTTP/FTP",
+    testId: "input-youtube-http-connections",
+  },
+  {
+    key: "otherFragmentConcurrency",
+    label: "Fragment concurrency",
+    detail: "Parallel fragments for other sites",
+    testId: "input-other-fragment-concurrency",
+  },
+  {
+    key: "otherHttpConnections",
+    label: "HTTP connections",
+    detail: "Connections used by aria2c for HTTP/FTP",
+    testId: "input-other-http-connections",
+  },
+];
+
+function getInitialDark() {
+  try {
+    const saved = localStorage.getItem(THEME_KEY);
+    if (saved !== null) return saved === "dark";
+  } catch {}
+  return true;
+}
+
+function applyTheme(dark: boolean) {
+  document.documentElement.classList.toggle("dark", dark);
+  try {
+    localStorage.setItem(THEME_KEY, dark ? "dark" : "light");
+  } catch {}
+}
+
+function errorText(error: unknown) {
+  return error instanceof Error ? error.message : "Something went wrong. Please try again.";
+}
+
+export default function Settings() {
+  const settingsQuery = useSettings();
+  const saveMutation = useSaveSettings();
+  const initialized = useRef(false);
+  const [darkMode, setDarkMode] = useState(getInitialDark);
+  const [values, setValues] = useState<Values>({
+    youtubeFragmentConcurrency: "",
+    youtubeHttpConnections: "",
+    otherFragmentConcurrency: "",
+    otherHttpConnections: "",
+  });
+  const [savedValues, setSavedValues] = useState<Values | null>(null);
+  const [savedMessage, setSavedMessage] = useState(false);
+
+  useEffect(() => {
+    applyTheme(darkMode);
+  }, [darkMode]);
+
+  useEffect(() => {
+    const settings = settingsQuery.data;
+    if (!settings || initialized.current) return;
+    const next = {
+      youtubeFragmentConcurrency: String(settings.youtubeFragmentConcurrency),
+      youtubeHttpConnections: String(settings.youtubeHttpConnections),
+      otherFragmentConcurrency: String(settings.otherFragmentConcurrency),
+      otherHttpConnections: String(settings.otherHttpConnections),
+    };
+    initialized.current = true;
+    setValues(next);
+    setSavedValues(next);
+  }, [settingsQuery.data]);
+
+  const validity = useMemo(() => Object.fromEntries(
+    SETTING_KEYS.map((key) => {
+      const value = Number(values[key]);
+      return [key, values[key].trim() !== "" && Number.isInteger(value) && value >= 1 && value <= 8];
+    }),
+  ) as Record<SettingKey, boolean>, [values]);
+  const allValid = SETTING_KEYS.every((key) => validity[key]);
+  const hasChanges = !!savedValues && SETTING_KEYS.some((key) => values[key] !== savedValues[key]);
+
+  const updateValue = (key: SettingKey, value: string) => {
+    setValues((current) => ({ ...current, [key]: value }));
+    setSavedMessage(false);
+  };
+
+  const handleSubmit = (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!allValid || saveMutation.isPending) return;
+    saveMutation.mutate(
+      {
+        data: {
+          youtubeFragmentConcurrency: Number(values.youtubeFragmentConcurrency),
+          youtubeHttpConnections: Number(values.youtubeHttpConnections),
+          otherFragmentConcurrency: Number(values.otherFragmentConcurrency),
+          otherHttpConnections: Number(values.otherHttpConnections),
+        },
+      },
+      {
+        onSuccess: (settings) => {
+          const next = {
+            youtubeFragmentConcurrency: String(settings.youtubeFragmentConcurrency),
+            youtubeHttpConnections: String(settings.youtubeHttpConnections),
+            otherFragmentConcurrency: String(settings.otherFragmentConcurrency),
+            otherHttpConnections: String(settings.otherHttpConnections),
+          };
+          setValues(next);
+          setSavedValues(next);
+          setSavedMessage(true);
+        },
+        onError: () => setSavedMessage(false),
+      },
+    );
+  };
+
+  const retrySettings = () => {
+    void settingsQuery.refetch();
+  };
+
+  return (
+    <main className="min-h-[100dvh] bg-background text-foreground">
+      <div className="mx-auto max-w-5xl px-4 py-5 sm:px-7 sm:py-8">
+        <header className="flex items-center justify-between gap-4 border-b border-border/60 pb-5">
+          <Link
+            href="/"
+            data-testid="link-back-converter"
+            className="inline-flex min-w-0 items-center gap-3 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+          >
+            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
+              <Music2 className="h-5 w-5" aria-hidden="true" />
+            </span>
+            <span className="min-w-0">
+              <span className="block text-sm font-bold tracking-tight">MP3 Converter</span>
+              <span className="block text-xs text-muted-foreground">Back to converter</span>
+            </span>
+          </Link>
+          <div className="flex items-center gap-2">
+            <span
+              className="rounded-full border border-border/70 px-2 py-1 font-mono text-[10px] font-semibold text-muted-foreground"
+              aria-label={`Version ${__APP_VERSION__}`}
+              data-testid="version-badge"
+            >
+              v{__APP_VERSION__}
+            </span>
+            <span className="hidden text-[10px] font-bold uppercase tracking-[0.18em] text-muted-foreground sm:block">
+              Preferences
+            </span>
+            <button
+              type="button"
+              onClick={() => setDarkMode((previous) => !previous)}
+              title={darkMode ? "Switch to light mode" : "Switch to dark mode"}
+              aria-label={darkMode ? "Switch to light mode" : "Switch to dark mode"}
+              data-testid="button-toggle-theme"
+              className="rounded-xl border border-border/70 p-2.5 text-muted-foreground transition-colors hover:bg-muted/70 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+            >
+              {darkMode ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+            </button>
+          </div>
+        </header>
+
+        <section className="grid gap-8 pb-10 pt-8 sm:pt-12 lg:grid-cols-[minmax(0,1fr)_250px] lg:gap-14">
+          <div>
+            <div className="mb-7 flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.17em] text-primary">
+              <SlidersHorizontal className="h-4 w-4" aria-hidden="true" />
+              <span>Connection settings</span>
+            </div>
+            <h1 className="max-w-2xl text-4xl font-bold leading-[1.04] tracking-tight sm:text-5xl">
+              Set the pace of your downloads.
+            </h1>
+            <p className="mt-5 max-w-xl text-base leading-7 text-muted-foreground">
+              Tune parallel work for YouTube and other sites separately. Your audio preferences stay just as they are.
+            </p>
+          </div>
+          <aside className="relative hidden min-h-44 overflow-hidden rounded-2xl border border-border/70 bg-card p-5 lg:block" aria-label="Connection profile illustration">
+            <div className="absolute -right-4 -top-7 h-36 w-36 rounded-full border border-primary/20" />
+            <div className="absolute -right-1 top-0 h-28 w-28 rounded-full border border-primary/15" />
+            <div className="relative flex h-full flex-col justify-between">
+              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-primary/10 text-primary">
+                <Network className="h-5 w-5" aria-hidden="true" />
+              </div>
+              <div>
+                <p className="font-mono text-2xl font-semibold tracking-tight">01—08</p>
+                <p className="mt-1 text-xs text-muted-foreground">Bounded by the server</p>
+              </div>
+              <div className="flex gap-1.5" aria-hidden="true">
+                {[1, 2, 3, 4, 5, 6, 7, 8].map((bar) => (
+                  <span
+                    key={bar}
+                    className={`h-1.5 flex-1 rounded-full ${bar < 6 ? "bg-primary/70" : "bg-muted"}`}
+                  />
+                ))}
+              </div>
+            </div>
+          </aside>
+        </section>
+
+        {settingsQuery.isLoading && (
+          <div className="space-y-4" aria-label="Loading connection settings" data-testid="status-settings-loading">
+            <div className="h-44 animate-pulse rounded-2xl border border-border/60 bg-card" />
+            <div className="h-44 animate-pulse rounded-2xl border border-border/60 bg-card" />
+          </div>
+        )}
+
+        {settingsQuery.isError && !settingsQuery.data && (
+          <div className="rounded-2xl border border-destructive/30 bg-destructive/5 p-5 sm:p-6" role="alert" data-testid="status-settings-error">
+            <div className="flex items-start gap-3">
+              <CircleAlert className="mt-0.5 h-5 w-5 shrink-0 text-destructive" aria-hidden="true" />
+              <div className="flex-1">
+                <h2 className="font-semibold">Settings could not be loaded</h2>
+                <p className="mt-1 text-sm text-muted-foreground">{errorText(settingsQuery.error)}</p>
+                <button
+                  type="button"
+                  onClick={retrySettings}
+                  data-testid="button-retry-settings"
+                  className="mt-4 inline-flex items-center gap-2 rounded-lg border border-border px-3 py-2 text-sm font-semibold hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                  Try again
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {initialized.current && (
+          <form onSubmit={handleSubmit} className="space-y-5" data-testid="form-connection-settings">
+            <fieldset className="overflow-hidden rounded-2xl border border-border/70 bg-card shadow-sm">
+              <legend className="sr-only">YouTube connection controls</legend>
+              <div className="flex flex-col gap-4 border-b border-border/60 px-5 py-5 sm:flex-row sm:items-center sm:justify-between sm:px-7">
+                <div className="flex items-center gap-3">
+                  <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-primary/10 text-primary">
+                    <Youtube className="h-5 w-5" aria-hidden="true" />
+                  </span>
+                  <div>
+                    <h2 className="font-semibold tracking-tight">YouTube</h2>
+                    <p className="text-xs text-muted-foreground">Applied to YouTube downloads</p>
+                  </div>
+                </div>
+                <span className="w-fit rounded-full border border-border/70 px-2.5 py-1 font-mono text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                  Provider 01
+                </span>
+              </div>
+              <div className="grid gap-x-8 sm:grid-cols-2 sm:px-7">
+                {fields.slice(0, 2).map((field, index) => (
+                  <NumberField
+                    key={field.key}
+                    field={field}
+                    value={values[field.key]}
+                    valid={validity[field.key]}
+                    onChange={(value) => updateValue(field.key, value)}
+                    divided={index > 0}
+                  />
+                ))}
+              </div>
+            </fieldset>
+
+            <fieldset className="overflow-hidden rounded-2xl border border-border/70 bg-card shadow-sm">
+              <legend className="sr-only">Other sites connection controls</legend>
+              <div className="flex flex-col gap-4 border-b border-border/60 px-5 py-5 sm:flex-row sm:items-center sm:justify-between sm:px-7">
+                <div className="flex items-center gap-3">
+                  <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-accent text-accent-foreground">
+                    <Network className="h-5 w-5" aria-hidden="true" />
+                  </span>
+                  <div>
+                    <h2 className="font-semibold tracking-tight">Other sites</h2>
+                    <p className="text-xs text-muted-foreground">A separate profile for every other source</p>
+                  </div>
+                </div>
+                <span className="w-fit rounded-full border border-border/70 px-2.5 py-1 font-mono text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                  Provider 02
+                </span>
+              </div>
+              <div className="grid gap-x-8 sm:grid-cols-2 sm:px-7">
+                {fields.slice(2).map((field, index) => (
+                  <NumberField
+                    key={field.key}
+                    field={field}
+                    value={values[field.key]}
+                    valid={validity[field.key]}
+                    onChange={(value) => updateValue(field.key, value)}
+                    divided={index > 0}
+                  />
+                ))}
+              </div>
+            </fieldset>
+
+            <div className="flex flex-col gap-4 rounded-2xl border border-border/60 bg-muted/40 px-5 py-4 sm:flex-row sm:items-start">
+              <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-card text-muted-foreground">
+                <CircleAlert className="h-4 w-4" aria-hidden="true" />
+              </span>
+              <div className="space-y-1.5 text-sm leading-6 text-muted-foreground" data-testid="text-connection-guidance">
+                <p>YouTube and other sites can use different values.</p>
+                <p>HTTP connection counts apply only when aria2c handles HTTP/FTP. Fragment concurrency applies to yt-dlp fragmented streams.</p>
+                <p>Higher values may trigger throttling. Values are bounded by the server from 1 to 8.</p>
+              </div>
+            </div>
+
+            <div className="flex flex-col-reverse items-stretch justify-between gap-4 border-t border-border/60 pt-5 sm:flex-row sm:items-center">
+              <Link
+                href="/"
+                data-testid="link-cancel-settings"
+                className="inline-flex items-center justify-center gap-2 rounded-xl px-4 py-3 text-sm font-semibold text-muted-foreground transition-colors hover:bg-muted/70 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary sm:justify-start"
+              >
+                <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+                Back to converter
+              </Link>
+              <div className="flex flex-col items-stretch gap-3 sm:flex-row sm:items-center">
+                <span role="status" aria-live="polite" data-testid="status-settings-saved" className="min-h-5 text-center text-sm text-muted-foreground sm:text-right">
+                  {saveMutation.isPending ? "Saving your connection settings…" : savedMessage ? (
+                    <span className="inline-flex items-center gap-1.5 text-primary"><Check className="h-4 w-4" aria-hidden="true" /> Saved</span>
+                  ) : saveMutation.isError ? (
+                    <span className="text-destructive">{errorText(saveMutation.error)}</span>
+                  ) : !allValid ? "Enter a whole number from 1 to 8 for each setting." : ""}
+                </span>
+                <button
+                  type="submit"
+                  disabled={!allValid || !hasChanges || saveMutation.isPending}
+                  data-testid="button-save-connection-settings"
+                  className="inline-flex min-h-12 items-center justify-center gap-2 rounded-xl bg-primary px-6 py-3 text-sm font-semibold text-primary-foreground shadow-sm transition-colors hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-45 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2"
+                >
+                  {saveMutation.isPending ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <Check className="h-4 w-4" aria-hidden="true" />}
+                  {saveMutation.isPending ? "Saving" : "Save settings"}
+                </button>
+              </div>
+            </div>
+          </form>
+        )}
+
+        <footer className="mt-12 flex items-center justify-between border-t border-border/50 pt-5 text-xs text-muted-foreground">
+          <span>Connection profile</span>
+          <span className="inline-flex items-center gap-1.5">
+            Settings are shared with the converter
+            <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
+          </span>
+        </footer>
+      </div>
+    </main>
+  );
+}
+
+function NumberField({
+  field,
+  value,
+  valid,
+  onChange,
+  divided,
+}: {
+  field: (typeof fields)[number];
+  value: string;
+  valid: boolean;
+  onChange: (value: string) => void;
+  divided: boolean;
+}) {
+  return (
+    <div className={`flex items-center justify-between gap-4 py-5 ${divided ? "border-t border-border/50 sm:border-t-0" : ""}`}>
+      <div className="min-w-0">
+        <label htmlFor={field.key} className="block text-sm font-semibold">{field.label}</label>
+        <p id={`${field.key}-detail`} className="mt-1 text-xs leading-5 text-muted-foreground">{field.detail}</p>
+      </div>
+      <div className="flex shrink-0 items-center gap-2">
+        <input
+          id={field.key}
+          type="number"
+          inputMode="numeric"
+          min={1}
+          max={8}
+          step={1}
+          required
+          value={value}
+          onChange={(event) => onChange(event.target.value)}
+          aria-invalid={!valid}
+          aria-describedby={`${field.key}-detail ${field.key}-range`}
+          data-testid={field.testId}
+          className="h-12 w-[4.5rem] rounded-xl border border-input bg-background px-3 text-center font-mono text-lg font-semibold tabular-nums text-foreground outline-none transition-colors focus:border-primary focus:ring-2 focus:ring-primary/20 aria-[invalid=true]:border-destructive"
+        />
+        <span id={`${field.key}-range`} className="text-[10px] font-mono text-muted-foreground">/ 8</span>
+      </div>
+    </div>
+  );
+}

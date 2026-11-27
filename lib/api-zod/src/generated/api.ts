@@ -99,6 +99,247 @@ export const HealthCheckResponse = zod.object({
 });
 
 /**
+ * @summary Get saved application settings
+ */
+export const getSettingsResponseYoutubeFragmentConcurrencyMax = 8;
+
+export const getSettingsResponseYoutubeHttpConnectionsMax = 8;
+
+export const getSettingsResponseOtherFragmentConcurrencyMax = 8;
+
+export const getSettingsResponseOtherHttpConnectionsMax = 8;
+
+export const GetSettingsResponse = zod.object({
+  bitrate: zod
+    .union([
+      zod.literal(8),
+      zod.literal(16),
+      zod.literal(24),
+      zod.literal(32),
+      zod.literal(64),
+      zod.literal(128),
+      zod.literal(192),
+      zod.literal(320),
+    ])
+    .optional(),
+  bitrateType: zod.enum(["abr", "vbr", "cbr"]).optional(),
+  sampleRate: zod
+    .union([
+      zod.literal(8000),
+      zod.literal(11025),
+      zod.literal(22050),
+      zod.literal(44100),
+      zod.literal(48000),
+    ])
+    .optional(),
+  channels: zod.union([zod.literal(1), zod.literal(2)]).optional(),
+  speed: zod
+    .union([
+      zod.literal(1),
+      zod.literal(1.1),
+      zod.literal(1.2),
+      zod.literal(1.25),
+      zod.literal(1.3),
+      zod.literal(1.5),
+      zod.literal(1.75),
+      zod.literal(2),
+      zod.literal(2.5),
+      zod.literal(3),
+    ])
+    .optional(),
+  downloadServer: zod
+    .enum([
+      "best",
+      "android_testsuite",
+      "ios",
+      "android",
+      "mweb",
+      "tv",
+      "direct",
+    ])
+    .optional(),
+  cookiesEnabled: zod.boolean().optional(),
+  audioLanguage: zod.string().optional(),
+  youtubeFragmentConcurrency: zod
+    .number()
+    .min(1)
+    .max(getSettingsResponseYoutubeFragmentConcurrencyMax),
+  youtubeHttpConnections: zod
+    .number()
+    .min(1)
+    .max(getSettingsResponseYoutubeHttpConnectionsMax),
+  otherFragmentConcurrency: zod
+    .number()
+    .min(1)
+    .max(getSettingsResponseOtherFragmentConcurrencyMax),
+  otherHttpConnections: zod
+    .number()
+    .min(1)
+    .max(getSettingsResponseOtherHttpConnectionsMax),
+});
+
+/**
+ * @summary Save application settings
+ */
+export const updateSettingsBodyYoutubeFragmentConcurrencyMax = 8;
+
+export const updateSettingsBodyYoutubeHttpConnectionsMax = 8;
+
+export const updateSettingsBodyOtherFragmentConcurrencyMax = 8;
+
+export const updateSettingsBodyOtherHttpConnectionsMax = 8;
+
+export const UpdateSettingsBody = zod.object({
+  bitrate: zod
+    .union([
+      zod.literal(8),
+      zod.literal(16),
+      zod.literal(24),
+      zod.literal(32),
+      zod.literal(64),
+      zod.literal(128),
+      zod.literal(192),
+      zod.literal(320),
+    ])
+    .optional(),
+  bitrateType: zod.enum(["abr", "vbr", "cbr"]).optional(),
+  sampleRate: zod
+    .union([
+      zod.literal(8000),
+      zod.literal(11025),
+      zod.literal(22050),
+      zod.literal(44100),
+      zod.literal(48000),
+    ])
+    .optional(),
+  channels: zod.union([zod.literal(1), zod.literal(2)]).optional(),
+  speed: zod
+    .union([
+      zod.literal(1),
+      zod.literal(1.1),
+      zod.literal(1.2),
+      zod.literal(1.25),
+      zod.literal(1.3),
+      zod.literal(1.5),
+      zod.literal(1.75),
+      zod.literal(2),
+      zod.literal(2.5),
+      zod.literal(3),
+    ])
+    .optional(),
+  downloadServer: zod
+    .enum([
+      "best",
+      "android_testsuite",
+      "ios",
+      "android",
+      "mweb",
+      "tv",
+      "direct",
+    ])
+    .optional(),
+  cookiesEnabled: zod.boolean().optional(),
+  audioLanguage: zod.string().optional(),
+  youtubeFragmentConcurrency: zod
+    .number()
+    .min(1)
+    .max(updateSettingsBodyYoutubeFragmentConcurrencyMax)
+    .optional(),
+  youtubeHttpConnections: zod
+    .number()
+    .min(1)
+    .max(updateSettingsBodyYoutubeHttpConnectionsMax)
+    .optional(),
+  otherFragmentConcurrency: zod
+    .number()
+    .min(1)
+    .max(updateSettingsBodyOtherFragmentConcurrencyMax)
+    .optional(),
+  otherHttpConnections: zod
+    .number()
+    .min(1)
+    .max(updateSettingsBodyOtherHttpConnectionsMax)
+    .optional(),
+});
+
+export const updateSettingsResponseYoutubeFragmentConcurrencyMax = 8;
+
+export const updateSettingsResponseYoutubeHttpConnectionsMax = 8;
+
+export const updateSettingsResponseOtherFragmentConcurrencyMax = 8;
+
+export const updateSettingsResponseOtherHttpConnectionsMax = 8;
+
+export const UpdateSettingsResponse = zod.object({
+  bitrate: zod
+    .union([
+      zod.literal(8),
+      zod.literal(16),
+      zod.literal(24),
+      zod.literal(32),
+      zod.literal(64),
+      zod.literal(128),
+      zod.literal(192),
+      zod.literal(320),
+    ])
+    .optional(),
+  bitrateType: zod.enum(["abr", "vbr", "cbr"]).optional(),
+  sampleRate: zod
+    .union([
+      zod.literal(8000),
+      zod.literal(11025),
+      zod.literal(22050),
+      zod.literal(44100),
+      zod.literal(48000),
+    ])
+    .optional(),
+  channels: zod.union([zod.literal(1), zod.literal(2)]).optional(),
+  speed: zod
+    .union([
+      zod.literal(1),
+      zod.literal(1.1),
+      zod.literal(1.2),
+      zod.literal(1.25),
+      zod.literal(1.3),
+      zod.literal(1.5),
+      zod.literal(1.75),
+      zod.literal(2),
+      zod.literal(2.5),
+      zod.literal(3),
+    ])
+    .optional(),
+  downloadServer: zod
+    .enum([
+      "best",
+      "android_testsuite",
+      "ios",
+      "android",
+      "mweb",
+      "tv",
+      "direct",
+    ])
+    .optional(),
+  cookiesEnabled: zod.boolean().optional(),
+  audioLanguage: zod.string().optional(),
+  youtubeFragmentConcurrency: zod
+    .number()
+    .min(1)
+    .max(updateSettingsResponseYoutubeFragmentConcurrencyMax),
+  youtubeHttpConnections: zod
+    .number()
+    .min(1)
+    .max(updateSettingsResponseYoutubeHttpConnectionsMax),
+  otherFragmentConcurrency: zod
+    .number()
+    .min(1)
+    .max(updateSettingsResponseOtherFragmentConcurrencyMax),
+  otherHttpConnections: zod
+    .number()
+    .min(1)
+    .max(updateSettingsResponseOtherHttpConnectionsMax),
+});
+
+/**
  * @summary List all conversions
  */
 export const listConversionsResponseSourceEntriesItemTitleMax = 500;

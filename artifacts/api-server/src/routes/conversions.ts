@@ -9,6 +9,11 @@ import archiver from "archiver";
 import { createWriteStream } from "fs";
 import { jsonState as db, conversionsTable, eq, inArray, type Conversion } from "../lib/state-store";
 import {
+  DEFAULT_DOWNLOAD_SETTINGS,
+  getSiteDownloadTuning,
+  type NetworkSettings,
+} from "../lib/download-settings";
+import {
   CreateConversionBody,
   GetConversionParams,
   DownloadConversionParams,
@@ -47,10 +52,14 @@ export const COOKIES_FILE = join(process.cwd(), "cookies.txt");
 const CPU_WORKERS = Math.max(1, Math.min(availableParallelism(), 4));
 const PLAYLIST_CONCURRENCY = CPU_WORKERS;
 const CHANNEL_CONCURRENCY = Math.min(PLAYLIST_CONCURRENCY, 2);
-const YTDLP_FRAGMENT_CONCURRENCY = 8;
 const FFMPEG_THREADS = 1;
 const MAX_ACTIVE_FFMPEG_PROCESSES = CPU_WORKERS;
 let aria2cAvailable: boolean | undefined;
+let networkSettings: NetworkSettings = { ...DEFAULT_DOWNLOAD_SETTINGS };
+
+export function setNetworkSettings(settings: NetworkSettings): void {
+  networkSettings = { ...settings };
+}
 
 // Per-track download + convert timeout — generous to handle slow servers
 const TRACK_TIMEOUT_MS = 5 * 60 * 1000; // 5 minutes
@@ -275,12 +284,14 @@ function isAria2cAvailable(): boolean {
   return aria2cAvailable;
 }
 
-function getAria2cArgs(): string[] {
+function getAria2cArgs(isYoutube: boolean): string[] {
   if (!isAria2cAvailable()) return [];
+  const { httpConnections } = getSiteDownloadTuning(isYoutube, networkSettings);
   return [
     "--downloader", "aria2c",
     "--downloader", "dash,m3u8:native",
-    "--downloader-args", "aria2c:-c -x8 -s8 -k1M --file-allocation=none --auto-file-renaming=false --allow-overwrite=true",
+    "--downloader-args",
+    `aria2c:-c -x${httpConnections} -s${httpConnections} -k1M --file-allocation=none --auto-file-renaming=false --allow-overwrite=true`,
   ];
 }
 
@@ -621,14 +632,16 @@ async function downloadSingleAttempt(
   // YouTube format fields (worstaudio, language_preference, etc.) must never be
   // sent to other extractors. Sites such as Internet Archive expose arbitrary
   // format IDs, so use the lowest generic audio format there.
-  const format = isYouTubeUrl(url) ? audioFormat : "worstaudio/worst";
+  const isYoutube = isYouTubeUrl(url);
+  const tuning = getSiteDownloadTuning(isYoutube, networkSettings);
+  const format = isYoutube ? audioFormat : "worstaudio/worst";
   const dlArgs = [
     "--no-playlist", "--no-warnings",
     "-f", format,
-    ...(isYouTubeUrl(url) ? ["--format-sort-force", "-S", "+abr,+size,+asr,+tbr"] : []),
+    ...(isYoutube ? ["--format-sort-force", "-S", "+abr,+size,+asr,+tbr"] : []),
     // Download the selected source as-is; FFmpeg encodes the final MP3 once.
     // This avoids a redundant extraction pass and saves both time and disk space.
-    "-N", String(YTDLP_FRAGMENT_CONCURRENCY),
+    "-N", String(tuning.fragmentConcurrency),
     "--buffer-size", "1M",
     "--socket-timeout", "15",
     "--retries", "5",
@@ -643,10 +656,10 @@ async function downloadSingleAttempt(
 
 
   return new Promise((resolve, reject) => {
-    const downloaderArgs = useAria2c ? getAria2cArgs() : [];
+    const downloaderArgs = useAria2c ? getAria2cArgs(isYoutube) : [];
     // Check only selected candidates and advance to the next small format when
     // a CDN stream cannot be fetched. Other extractors retain their old policy.
-    const checkArgs = isYouTubeUrl(url) ? ["--check-formats"] : [];
+    const checkArgs = isYoutube ? ["--check-formats"] : [];
     const dl = registerProc(jobId, runYtDlp(dlArgs, [...extraArgs, ...downloaderArgs, ...checkArgs]));
     let rawFile = "";
     const allLines: string[] = [];

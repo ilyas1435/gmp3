@@ -1,0 +1,44 @@
+export const DEFAULT_DOWNLOAD_SETTINGS = {
+  youtubeFragmentConcurrency: 8,
+  youtubeHttpConnections: 8,
+  otherFragmentConcurrency: 8,
+  otherHttpConnections: 8,
+} as const;
+
+export type NetworkSettings = {
+  -readonly [Key in keyof typeof DEFAULT_DOWNLOAD_SETTINGS]: number;
+};
+
+export const NETWORK_SETTING_KEYS = Object.keys(DEFAULT_DOWNLOAD_SETTINGS) as (keyof NetworkSettings)[];
+
+export function isNetworkSettingKey(key: string): key is keyof NetworkSettings {
+  return NETWORK_SETTING_KEYS.includes(key as keyof NetworkSettings);
+}
+
+export function isValidNetworkSetting(value: unknown): value is number {
+  return typeof value === "number"
+    && Number.isInteger(value)
+    && value >= 1
+    && value <= 8;
+}
+
+export function readNetworkSettings(values: Record<string, unknown>): NetworkSettings {
+  const settings: NetworkSettings = { ...DEFAULT_DOWNLOAD_SETTINGS };
+  for (const key of NETWORK_SETTING_KEYS) {
+    const value = values[key];
+    if (isValidNetworkSetting(value)) settings[key] = value;
+  }
+  return settings;
+}
+
+export function getSiteDownloadTuning(isYoutube: boolean, settings: NetworkSettings) {
+  return isYoutube
+    ? {
+        fragmentConcurrency: settings.youtubeFragmentConcurrency,
+        httpConnections: settings.youtubeHttpConnections,
+      }
+    : {
+        fragmentConcurrency: settings.otherFragmentConcurrency,
+        httpConnections: settings.otherHttpConnections,
+      };
+}

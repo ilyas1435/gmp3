@@ -1,7 +1,8 @@
 import app from "./app";
 import { logger } from "./lib/logger";
+import { readNetworkSettings } from "./lib/download-settings";
 import { jsonState as db, conversionsTable, settingsTable, eq, inArray } from "./lib/state-store";
-import { runConversion, setCookiesEnabled } from "./routes/conversions";
+import { runConversion, setCookiesEnabled, setNetworkSettings } from "./routes/conversions";
 import { resumeArchiveUploadJobs } from "./routes/archive";
 
 const rawPort = process.env["PORT"];
@@ -21,6 +22,8 @@ if (Number.isNaN(port) || port <= 0) {
 async function applySettings() {
   try {
     const rows = await db.select().from(settingsTable);
+    const values = Object.fromEntries(rows.map((row) => [row.key, row.value]));
+    setNetworkSettings(readNetworkSettings(values));
     for (const row of rows) {
       if (row.key === "cookiesEnabled") {
         setCookiesEnabled(row.value !== false);
@@ -64,11 +67,13 @@ const server = app.listen(port, (err) => {
   }
 
   logger.info({ port }, "Server listening");
-  applySettings();
-  resumePendingJobs();
-  resumeArchiveUploadJobs().catch((err: unknown) => {
-    logger.error({ err }, "Failed to resume interrupted Archive.org uploads");
-  });
+  void (async () => {
+    await applySettings();
+    await resumePendingJobs();
+    await resumeArchiveUploadJobs().catch((err: unknown) => {
+      logger.error({ err }, "Failed to resume interrupted Archive.org uploads");
+    });
+  })();
 });
 
 // Disable HTTP timeouts so long-running conversions and big playlist scans
