@@ -34,12 +34,12 @@ if [[ ! -f VERSION || ! -f package.json ]]; then
 fi
 
 if ! command -v pnpm >/dev/null 2>&1; then
-  echo "pnpm is missing. Run ./scripts/cloudshell-setup.sh first." >&2
+  echo "pnpm is missing. Run ./gmp3 install first." >&2
   exit 1
 fi
 
 if ! command -v node >/dev/null 2>&1; then
-  echo "Node.js is missing. Run ./scripts/cloudshell-setup.sh first." >&2
+  echo "Node.js is missing. Install Node.js 20.19+ or 22.12+, then run ./gmp3 install." >&2
   exit 1
 fi
 
@@ -90,5 +90,5 @@ if [[ "$installed_version" != "$remote_version" || "$package_version" != "$insta
 fi
 
 echo "Update complete: gmp3 ${installed_version}"
-echo "Start the app with: pnpm dev"
+echo "Start the app with: gmp3 start"
 echo "Your local conversion history and uploads were not changed."

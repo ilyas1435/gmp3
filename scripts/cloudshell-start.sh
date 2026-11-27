@@ -3,13 +3,13 @@ set -euo pipefail
 
 for command_name in node pnpm python3 ffmpeg aria2c curl; do
   if ! command -v "$command_name" >/dev/null 2>&1; then
-    echo "Missing required command: $command_name. Run ./scripts/cloudshell-setup.sh first." >&2
+    echo "Missing required command: $command_name. Run ./gmp3 install first." >&2
     exit 1
   fi
 done
 
 if ! node -e 'const [major, minor] = process.versions.node.split(".").map(Number); const supported = (major === 20 && minor >= 19) || (major >= 22 && (major !== 22 || minor >= 12)); process.exit(supported ? 0 : 1)'; then
-  echo "Node.js 20.19+ or 22.12+ is required; found $(node --version). Run ./scripts/cloudshell-setup.sh after upgrading Node.js." >&2
+  echo "Node.js 20.19+ or 22.12+ is required; found $(node --version). Install a supported Node.js version, then run ./gmp3 install." >&2
   exit 1
 fi
 
@@ -87,7 +87,7 @@ fi
 if [[ "$LOG_REQUESTS" == "1" ]]; then
   echo "HTTP request logging is on."
 else
-  echo "HTTP request logging is off. Start with ./gmp3 logs to show GET/POST entries."
+    echo "HTTP request logging is off. Run gmp3 logs to show GET/POST entries."
 fi
 
 wait "$WEB_PID"

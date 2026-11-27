@@ -1,11 +1,25 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+SOURCE="${BASH_SOURCE[0]}"
+while [[ -h "$SOURCE" ]]; do
+  SOURCE_DIR="$(cd -P "$(dirname "$SOURCE")" >/dev/null 2>&1 && pwd)"
+  TARGET="$(readlink "$SOURCE")"
+  if [[ "$TARGET" == /* ]]; then
+    SOURCE="$TARGET"
+  else
+    SOURCE="$SOURCE_DIR/$TARGET"
+  fi
+done
+
+SCRIPT_DIR="$(cd -P "$(dirname "$SOURCE")" >/dev/null 2>&1 && pwd)"
 cd "$SCRIPT_DIR"
 
 command="${1:-start}"
 case "$command" in
+  install|setup)
+    exec bash "$SCRIPT_DIR/scripts/cloudshell-setup.sh"
+    ;;
   start)
     exec pnpm dev
     ;;
@@ -23,7 +37,8 @@ case "$command" in
     ;;
   help|-h|--help)
     cat <<'HELP'
-Usage: ./gmp3 [start|update|update-yt-dlp|logs|version]
+Usage: gmp3 [install|start|update|update-yt-dlp|logs|version]
+  install  Install prerequisites and the gmp3 command shortcut
   start    Start gmp3 and print its local/Cloud Shell URL
   update   Update from GitHub and clean generated files
   update-yt-dlp  Install the latest yt-dlp build
@@ -31,10 +46,11 @@ Usage: ./gmp3 [start|update|update-yt-dlp|logs|version]
   version  Print the installed version
 
 Set GMP3_WEB_PORT and GMP3_API_PORT before "start" to choose ports.
+Run "./gmp3 help" if the global "gmp3" command is not on your PATH yet.
 HELP
     ;;
   *)
-    echo "Unknown command: $command (use ./gmp3 help)." >&2
+    echo "Unknown command: $command (use gmp3 help or ./gmp3 help)." >&2
     exit 2
     ;;
 esac
