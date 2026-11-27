@@ -26,6 +26,7 @@ const SETTING_KEYS = [
 ] as const;
 type SettingKey = (typeof SETTING_KEYS)[number];
 type Values = Record<SettingKey, string>;
+const MAX_NETWORK_SETTING = 16;
 
 const fields: { key: SettingKey; label: string; detail: string; testId: string }[] = [
   {
@@ -108,7 +109,7 @@ export default function Settings() {
   const validity = useMemo(() => Object.fromEntries(
     SETTING_KEYS.map((key) => {
       const value = Number(values[key]);
-      return [key, values[key].trim() !== "" && Number.isInteger(value) && value >= 1 && value <= 8];
+      return [key, values[key].trim() !== "" && Number.isInteger(value) && value >= 1 && value <= MAX_NETWORK_SETTING];
     }),
   ) as Record<SettingKey, boolean>, [values]);
   const allValid = SETTING_KEYS.every((key) => validity[key]);
@@ -324,7 +325,7 @@ export default function Settings() {
                 <CircleAlert className="h-4 w-4" aria-hidden="true" />
               </span>
               <div className="space-y-1 text-xs leading-5 text-muted-foreground" data-testid="text-connection-guidance">
-                <p>YouTube and other sites use separate values. HTTP counts apply only to aria2c HTTP/FTP; fragment concurrency applies to yt-dlp. Higher values may trigger throttling. Each value is limited to 1–8.</p>
+                <p>Defaults stay at 8. Try 12 if needed; higher values can trigger throttling, especially on YouTube. These affect each download, not how many videos run at once. Maximum: 16.</p>
               </div>
             </div>
 
@@ -343,7 +344,7 @@ export default function Settings() {
                     <span className="inline-flex items-center gap-1.5 text-primary"><Check className="h-4 w-4" aria-hidden="true" /> Saved</span>
                   ) : saveMutation.isError ? (
                     <span className="text-destructive">{errorText(saveMutation.error)}</span>
-                  ) : !allValid ? "Enter a whole number from 1 to 8 for each setting." : ""}
+                  ) : !allValid ? "Enter a whole number from 1 to 16 for each setting." : ""}
                 </span>
                 <button
                   type="submit"
@@ -398,7 +399,7 @@ function NumberField({
           type="number"
           inputMode="numeric"
           min={1}
-          max={8}
+          max={MAX_NETWORK_SETTING}
           step={1}
           required
           value={value}
@@ -408,7 +409,7 @@ function NumberField({
           data-testid={field.testId}
           className="h-10 w-[4.25rem] rounded-lg border border-input bg-background px-2 text-center font-mono text-base font-semibold tabular-nums text-foreground outline-none transition-colors focus:border-primary focus:ring-2 focus:ring-primary/20 aria-[invalid=true]:border-destructive"
         />
-        <span id={`${field.key}-range`} className="text-[10px] font-mono text-muted-foreground">/ 8</span>
+        <span id={`${field.key}-range`} className="text-[10px] font-mono text-muted-foreground">/ {MAX_NETWORK_SETTING}</span>
       </div>
     </div>
   );

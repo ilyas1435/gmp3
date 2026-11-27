@@ -6,6 +6,12 @@
  * OpenAPI spec version: 0.1.0
  */
 
+export * from "./audioProfile";
+export * from "./audioProfileBitrate";
+export * from "./audioProfileBitrateType";
+export * from "./audioProfileChannels";
+export * from "./audioProfileSampleRate";
+export * from "./audioProfileSpeed";
 export * from "./conversion";
 export * from "./conversionBitrateType";
 export * from "./conversionGroup";

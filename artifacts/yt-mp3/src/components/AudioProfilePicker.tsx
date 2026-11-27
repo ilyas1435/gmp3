@@ -1,0 +1,252 @@
+import { useEffect, useState, type FormEvent, type MouseEvent } from "react";
+import type { AudioProfile } from "@workspace/api-client-react";
+import { BookmarkPlus, ChevronDown, Loader2, Trash2 } from "lucide-react";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+
+type AudioProfileValues = {
+  bitrate: number;
+  bitrateType: AudioProfile["bitrateType"];
+  sampleRate: number;
+  channels: number;
+  speed: number;
+  audioLanguage: string;
+};
+
+interface AudioProfilePickerProps {
+  profiles: AudioProfile[];
+  current: AudioProfileValues;
+  isLoading: boolean;
+  onSelect: (profile: AudioProfile) => void;
+  onSave: (name: string) => Promise<void>;
+  onDelete: (name: string) => Promise<void>;
+}
+
+function sameAudioSettings(profile: AudioProfile, current: AudioProfileValues) {
+  return profile.bitrate === current.bitrate
+    && profile.bitrateType === current.bitrateType
+    && profile.sampleRate === current.sampleRate
+    && profile.channels === current.channels
+    && profile.speed === current.speed
+    && profile.audioLanguage === current.audioLanguage;
+}
+
+function describeError(error: unknown) {
+  return error instanceof Error ? error.message : "Could not save the audio profile.";
+}
+
+export function AudioProfilePicker({
+  profiles,
+  current,
+  isLoading,
+  onSelect,
+  onSave,
+  onDelete,
+}: AudioProfilePickerProps) {
+  const [saveOpen, setSaveOpen] = useState(false);
+  const [profileName, setProfileName] = useState("");
+  const [profileError, setProfileError] = useState("");
+  const [isSaving, setIsSaving] = useState(false);
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [isDeleting, setIsDeleting] = useState(false);
+  const [selectedName, setSelectedName] = useState("");
+  const selectedProfile = profiles.find(
+    (profile) => profile.name === selectedName && sameAudioSettings(profile, current),
+  ) ?? profiles.find((profile) => sameAudioSettings(profile, current));
+
+  useEffect(() => {
+    const selected = profiles.find((profile) => profile.name === selectedName);
+    if (selected && sameAudioSettings(selected, current)) return;
+    const matching = profiles.find((profile) => sameAudioSettings(profile, current));
+    if (matching?.name !== selectedName) setSelectedName(matching?.name ?? "");
+  }, [
+    profiles,
+    current.audioLanguage,
+    current.bitrate,
+    current.bitrateType,
+    current.channels,
+    current.sampleRate,
+    current.speed,
+    selectedName,
+  ]);
+
+  useEffect(() => {
+    if (!saveOpen) return;
+    setProfileName(selectedProfile?.name ?? "");
+    setProfileError("");
+  }, [saveOpen, selectedProfile?.name]);
+
+  const saveProfile = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const normalizedName = profileName.trim();
+    if (!normalizedName || isSaving) return;
+    setProfileError("");
+    setIsSaving(true);
+    try {
+      await onSave(normalizedName);
+      setSelectedName(normalizedName);
+      setSaveOpen(false);
+    } catch (error) {
+      setProfileError(describeError(error));
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const deleteProfile = async (event: MouseEvent<HTMLButtonElement>) => {
+    event.preventDefault();
+    if (!selectedProfile || isDeleting) return;
+    setIsDeleting(true);
+    setProfileError("");
+    try {
+      await onDelete(selectedProfile.name);
+      setSelectedName("");
+      setDeleteOpen(false);
+    } catch (error) {
+      setProfileError(describeError(error));
+      setDeleteOpen(false);
+    } finally {
+      setIsDeleting(false);
+    }
+  };
+
+  return (
+    <>
+      <div className="flex shrink-0 items-center gap-1.5" data-testid="audio-profile-picker">
+        <label className="sr-only" htmlFor="audio-profile-select">Audio profile</label>
+        <div className="relative">
+          <select
+            id="audio-profile-select"
+            value={selectedProfile?.name ?? ""}
+            disabled={isLoading || profiles.length === 0}
+            onChange={(event) => {
+              const profile = profiles.find((item) => item.name === event.target.value);
+              if (profile) {
+                setSelectedName(profile.name);
+                onSelect(profile);
+              }
+            }}
+            aria-label="Choose an audio profile"
+            data-testid="select-audio-profile"
+            className="h-9 w-[132px] appearance-none truncate rounded-lg border border-border/70 bg-background pl-2.5 pr-7 text-xs font-medium text-foreground outline-none transition-colors focus:border-primary focus:ring-2 focus:ring-primary/20 sm:w-[168px]"
+          >
+            <option value="" disabled>{profiles.length ? "Custom" : "Profiles"}</option>
+            {profiles.map((profile) => (
+              <option key={profile.name} value={profile.name}>{profile.name}</option>
+            ))}
+          </select>
+          <ChevronDown className="pointer-events-none absolute right-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
+        </div>
+        <button
+          type="button"
+          onClick={() => setSaveOpen(true)}
+          aria-label="Save audio profile"
+          title="Save current audio settings"
+          data-testid="button-save-audio-profile"
+          className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-border/70 text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+        >
+          <BookmarkPlus className="h-4 w-4" aria-hidden="true" />
+        </button>
+        {selectedProfile && (
+          <button
+            type="button"
+            onClick={() => { setProfileError(""); setDeleteOpen(true); }}
+            aria-label={`Delete ${selectedProfile.name} audio profile`}
+            title="Delete selected profile"
+            data-testid="button-delete-audio-profile"
+            className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-border/70 text-muted-foreground transition-colors hover:border-destructive/40 hover:bg-destructive/5 hover:text-destructive focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+          >
+            <Trash2 className="h-4 w-4" aria-hidden="true" />
+          </button>
+        )}
+      </div>
+
+      {profileError && <p role="alert" className="mt-1 text-right text-[11px] text-destructive">{profileError}</p>}
+
+      <Dialog open={saveOpen} onOpenChange={(open) => { if (!isSaving) setSaveOpen(open); }}>
+        <DialogContent className="sm:max-w-sm rounded-2xl border-border/60 bg-card">
+          <form onSubmit={saveProfile} className="space-y-4">
+            <DialogHeader>
+              <DialogTitle>Save audio profile</DialogTitle>
+              <DialogDescription>
+                Save audio quality, language, speed, sample rate, and channels for quick reuse after reopening the app.
+              </DialogDescription>
+            </DialogHeader>
+            <div>
+              <label htmlFor="audio-profile-name" className="mb-1.5 block text-xs font-semibold">Profile name</label>
+              <input
+                id="audio-profile-name"
+                autoFocus
+                required
+                minLength={1}
+                maxLength={40}
+                value={profileName}
+                onChange={(event) => setProfileName(event.target.value)}
+                placeholder="e.g. Voice, Music, Archive"
+                data-testid="input-audio-profile-name"
+                className="h-10 w-full rounded-lg border border-input bg-background px-3 text-sm text-foreground outline-none transition-colors focus:border-primary focus:ring-2 focus:ring-primary/20"
+              />
+            </div>
+            {profileError && <p role="alert" className="text-sm text-destructive">{profileError}</p>}
+            <DialogFooter className="gap-2">
+              <button
+                type="button"
+                onClick={() => setSaveOpen(false)}
+                disabled={isSaving}
+                className="rounded-lg border border-border/60 px-4 py-2 text-sm font-medium text-muted-foreground hover:text-foreground disabled:opacity-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={!profileName.trim() || isSaving}
+                data-testid="button-confirm-save-audio-profile"
+                className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
+              >
+                {isSaving && <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />}
+                {isSaving ? "Saving" : selectedProfile ? "Update profile" : "Save profile"}
+              </button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      <AlertDialog open={deleteOpen} onOpenChange={(open) => { if (!isDeleting) setDeleteOpen(open); }}>
+        <AlertDialogContent className="rounded-2xl border-border/60 bg-card">
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete audio profile?</AlertDialogTitle>
+            <AlertDialogDescription>
+              “{selectedProfile?.name}” will be removed from the saved profiles. Your current audio settings will not change.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={isDeleting}>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={(event) => { void deleteProfile(event); }}
+              disabled={isDeleting || !selectedProfile}
+              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+            >
+              {isDeleting ? "Deleting" : "Delete profile"}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </>
+  );
+}

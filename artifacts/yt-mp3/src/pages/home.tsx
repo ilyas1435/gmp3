@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef, useMemo } from "react";
-import type { Conversion, SettingsUpdate } from "@workspace/api-client-react";
+import type { AudioProfile, Conversion, SettingsUpdate } from "@workspace/api-client-react";
 import {
   useConversions,
   useCreateConversion,
@@ -23,6 +23,7 @@ import { useConversionGroups, useCreateGroup, useUpdateGroup, useDissolveGroup, 
 import { getVisibleHistoryIds, removeHiddenGroupSelections, updateExpandedGroupIds } from "@/lib/history-group-visibility";
 import { ArchiveManager } from "@/components/ArchiveManager";
 import { CookiesManager } from "@/components/CookiesManager";
+import { AudioProfilePicker } from "@/components/AudioProfilePicker";
 import {
   Loader2, Music, Settings2, Link2, ChevronDown, History, ListVideo,
   HardDrive, Trash2, Download, X, CheckSquare, Square, CheckCheck, Archive,
@@ -106,7 +107,8 @@ const AUDIO_LANGUAGES = [
 
 export default function Home() {
   const { data: dbSettings, isSuccess: settingsLoaded } = useSettings();
-  const { mutate: saveSettings } = useSaveSettings();
+  const saveSettingsMutation = useSaveSettings();
+  const { mutate: saveSettings } = saveSettingsMutation;
   const settingsApplied = useRef(false);
 
   const [darkMode, setDarkMode] = useState(getInitialDark);
@@ -126,6 +128,7 @@ export default function Home() {
   const [speed, setSpeed] = useState<number>(1.0);
   const [downloadServer, setDownloadServer] = useState<string>("best");
   const [audioLanguage, setAudioLanguage] = useState<string>("original");
+  const [audioProfiles, setAudioProfiles] = useState<AudioProfile[]>([]);
   const [cookiesEnabled, setCookiesEnabled] = useState<boolean>(false);
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [confirmDeleteKey, setConfirmDeleteKey] = useState<string | null>(null);
@@ -158,6 +161,7 @@ export default function Home() {
     if (dbSettings.downloadServer) setDownloadServer(dbSettings.downloadServer);
     if (dbSettings.cookiesEnabled != null) setCookiesEnabled(dbSettings.cookiesEnabled);
     if (dbSettings.audioLanguage) setAudioLanguage(dbSettings.audioLanguage);
+    setAudioProfiles(dbSettings.audioProfiles ?? []);
   }, [settingsLoaded, dbSettings]);
 
   // Persist settings to DB on change (after initial hydration)
@@ -167,6 +171,49 @@ export default function Home() {
       data: { bitrate, bitrateType, sampleRate, channels, speed, downloadServer, cookiesEnabled, audioLanguage } as SettingsUpdate,
     });
   }, [bitrate, bitrateType, sampleRate, channels, speed, downloadServer, cookiesEnabled, audioLanguage]);
+
+  const saveAudioProfile = async (name: string) => {
+    const normalizedName = name.trim();
+    const matchingIndex = audioProfiles.findIndex(
+      (profile) => profile.name.trim().toLocaleLowerCase() === normalizedName.toLocaleLowerCase(),
+    );
+    if (matchingIndex < 0 && audioProfiles.length >= 12) {
+      throw new Error("You can save up to 12 profiles. Delete one before adding another.");
+    }
+
+    const profile: AudioProfile = {
+      name: normalizedName,
+      bitrate: bitrate as AudioProfile["bitrate"],
+      bitrateType,
+      sampleRate: sampleRate as AudioProfile["sampleRate"],
+      channels: channels as AudioProfile["channels"],
+      speed: speed as AudioProfile["speed"],
+      audioLanguage,
+    };
+    const nextProfiles = [...audioProfiles];
+    if (matchingIndex >= 0) nextProfiles[matchingIndex] = profile;
+    else nextProfiles.push(profile);
+
+    await saveSettingsMutation.mutateAsync({ data: { audioProfiles: nextProfiles } });
+    setAudioProfiles(nextProfiles);
+  };
+
+  const deleteAudioProfile = async (name: string) => {
+    const nextProfiles = audioProfiles.filter(
+      (profile) => profile.name.trim().toLocaleLowerCase() !== name.trim().toLocaleLowerCase(),
+    );
+    await saveSettingsMutation.mutateAsync({ data: { audioProfiles: nextProfiles } });
+    setAudioProfiles(nextProfiles);
+  };
+
+  const applyAudioProfile = (profile: AudioProfile) => {
+    setBitrate(profile.bitrate);
+    setBitrateType(profile.bitrateType);
+    setSampleRate(profile.sampleRate);
+    setChannels(profile.channels);
+    setSpeed(profile.speed);
+    setAudioLanguage(profile.audioLanguage);
+  };
 
   const markDownloaded = (id: number) => {
     setDownloadedIds(prev => {
@@ -643,8 +690,8 @@ export default function Home() {
       <div className="max-w-4xl mx-auto px-3 sm:px-5 py-3 sm:py-6">
 
         {/* Header */}
-        <header className="mb-4">
-          <div className="flex items-center justify-between gap-3 border-b border-border/50 pb-3">
+        <header className="mb-3">
+          <div className="flex items-center justify-between gap-2 border-b border-border/50 pb-2.5">
             <div className="flex items-center gap-3 min-w-0">
               <div className="flex items-center justify-center p-2 bg-primary/10 text-primary rounded-xl flex-shrink-0">
                 <Music className="w-5 h-5" aria-hidden="true" />
@@ -683,28 +730,36 @@ export default function Home() {
               </button>
             </div>
           </div>
-          <div className="pt-4">
-            <h2 className="text-2xl sm:text-3xl font-bold text-foreground tracking-tight">
+          <div className="pt-3">
+            <h2 className="text-xl sm:text-2xl font-bold text-foreground tracking-tight">
               Turn a link into audio.
             </h2>
           </div>
         </header>
 
         {/* Convert form */}
-        <div className="bg-card border border-border/60 rounded-2xl p-3 sm:p-5 mb-4 shadow-sm">
-          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 mb-3">
-            <div>
-              <h2 className="text-lg font-semibold text-foreground tracking-tight">Convert a link</h2>
-            </div>
+        <div className="bg-card border border-border/60 rounded-2xl p-2.5 sm:p-4 mb-3 shadow-sm">
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5">
+            <h2 className="shrink-0 text-base font-semibold text-foreground tracking-tight">Convert a link</h2>
+            <AudioProfilePicker
+              profiles={audioProfiles}
+              current={{ bitrate, bitrateType, sampleRate, channels, speed, audioLanguage }}
+              isLoading={!settingsLoaded}
+              onSelect={applyAudioProfile}
+              onSave={saveAudioProfile}
+              onDelete={deleteAudioProfile}
+            />
+          </div>
+          <div className="mb-2">
             <span
-              className="inline-flex w-fit items-center rounded-full bg-muted/70 border border-border/50 px-3 py-1.5 text-xs font-semibold text-muted-foreground"
+              className="inline-flex w-fit items-center rounded-full bg-muted/70 border border-border/50 px-2.5 py-1 text-[11px] font-semibold text-muted-foreground"
               aria-label={`Current output settings: ${bitrate} kbps ${bitrateType.toUpperCase()}, ${sampleRate} hertz, ${channels === 1 ? "mono" : "stereo"}`}
             >
               MP3 · {bitrate} kbps · {sampleRate.toLocaleString()} Hz · {channels === 1 ? "Mono" : "Stereo"}
             </span>
           </div>
           <form onSubmit={handleSubmit} data-testid="form-conversion">
-            <div className="flex flex-col sm:flex-row gap-3 mb-4">
+            <div className="flex flex-col sm:flex-row gap-2.5 mb-3">
               <div className="relative flex-1">
                 <div className="absolute inset-y-0 left-3.5 flex items-center pointer-events-none text-muted-foreground">
                   <Link2 className="w-4 h-4" />
@@ -720,14 +775,14 @@ export default function Home() {
                   value={url}
                   onChange={(e) => setUrl(e.target.value)}
                   placeholder="Paste a link or multiple links"
-                  className="w-full pl-10 pr-4 py-3 rounded-xl bg-background border border-border/80 text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-primary focus:ring-2 focus:ring-primary/20 transition-all text-sm resize-y min-h-12"
+                  className="w-full pl-10 pr-4 py-2.5 sm:py-3 rounded-xl bg-background border border-border/80 text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-primary focus:ring-2 focus:ring-primary/20 transition-all text-sm resize-y min-h-11"
                 />
               </div>
               <button
                 type="submit"
                 data-testid="button-start-conversion"
                 disabled={isPending || isChecking || !url.trim()}
-                className="w-full sm:w-auto min-h-12 px-6 py-3 rounded-xl font-semibold bg-primary text-primary-foreground hover:bg-primary/90 disabled:opacity-50 disabled:cursor-not-allowed transition-colors flex items-center justify-center gap-2 text-sm flex-shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2"
+                className="w-full sm:w-auto min-h-11 px-5 py-2.5 sm:py-3 rounded-xl font-semibold bg-primary text-primary-foreground hover:bg-primary/90 disabled:opacity-50 disabled:cursor-not-allowed transition-colors flex items-center justify-center gap-2 text-sm flex-shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2"
               >
                 {(isPending || isChecking) ? <Loader2 className="w-4 h-4 animate-spin" /> : null}
                 {submittedUrlCount > 1 ? "Convert to ZIP" : "Convert to MP3"}
@@ -748,7 +803,7 @@ export default function Home() {
               aria-expanded={showAdvanced}
               aria-controls={showAdvanced ? "advanced-settings" : undefined}
               data-testid="button-toggle-advanced-settings"
-              className="mt-3 flex items-center gap-1.5 rounded-lg py-2 pr-2 text-sm font-medium text-muted-foreground hover:text-foreground transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+              className="mt-2 flex items-center gap-1.5 rounded-lg py-1.5 pr-2 text-sm font-medium text-muted-foreground hover:text-foreground transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
             >
               <Settings2 className="w-3.5 h-3.5" />
               {showAdvanced ? "Hide" : "Show"} settings
@@ -756,7 +811,7 @@ export default function Home() {
             </button>
 
             {showAdvanced && (
-                <div id="advanced-settings" className="mt-3 pt-3 border-t border-border/50 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+                <div id="advanced-settings" className="mt-2 pt-2.5 border-t border-border/50 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
                 <div className="col-span-2 sm:col-span-3 lg:col-span-6">
                   <label className="block text-xs font-semibold text-foreground mb-1.5 flex items-center gap-1.5">
                     <Server className="w-3.5 h-3.5 text-muted-foreground" />

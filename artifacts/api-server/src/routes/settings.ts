@@ -21,6 +21,7 @@ const ALLOWED_KEYS = new Set([
   "downloadServer",
   "cookiesEnabled",
   "audioLanguage",
+  "audioProfiles",
   "youtubeFragmentConcurrency",
   "youtubeHttpConnections",
   "otherFragmentConcurrency",
@@ -53,13 +54,28 @@ router.put("/settings", async (req, res) => {
     res.status(400).json({ error: parsed.error.message });
     return;
   }
-  const updates = Object.entries(parsed.data);
+  const normalizedData = parsed.data.audioProfiles
+    ? {
+        ...parsed.data,
+        audioProfiles: parsed.data.audioProfiles.map((profile) => ({
+          ...profile,
+          name: profile.name.trim(),
+        })),
+      }
+    : parsed.data;
+  const profileNames = normalizedData.audioProfiles?.map((profile) => profile.name.toLowerCase());
+  if (profileNames && new Set(profileNames).size !== profileNames.length) {
+    res.status(400).json({ error: "Audio profile names must be unique" });
+    return;
+  }
+
+  const updates = Object.entries(normalizedData);
   const invalidNetworkSetting = updates.find(
     ([key, value]) => isNetworkSettingKey(key) && !isValidNetworkSetting(value),
   );
   if (invalidNetworkSetting) {
     res.status(400).json({
-      error: `${invalidNetworkSetting[0]} must be a whole number between 1 and 8`,
+      error: `${invalidNetworkSetting[0]} must be a whole number between 1 and 16`,
     });
     return;
   }

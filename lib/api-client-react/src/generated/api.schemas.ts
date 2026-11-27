@@ -75,6 +75,79 @@ export const SettingsDownloadServer = {
   direct: "direct",
 } as const;
 
+export type AudioProfileBitrate =
+  (typeof AudioProfileBitrate)[keyof typeof AudioProfileBitrate];
+
+export const AudioProfileBitrate = {
+  NUMBER_8: 8,
+  NUMBER_16: 16,
+  NUMBER_24: 24,
+  NUMBER_32: 32,
+  NUMBER_64: 64,
+  NUMBER_128: 128,
+  NUMBER_192: 192,
+  NUMBER_320: 320,
+} as const;
+
+export type AudioProfileBitrateType =
+  (typeof AudioProfileBitrateType)[keyof typeof AudioProfileBitrateType];
+
+export const AudioProfileBitrateType = {
+  abr: "abr",
+  vbr: "vbr",
+  cbr: "cbr",
+} as const;
+
+export type AudioProfileSampleRate =
+  (typeof AudioProfileSampleRate)[keyof typeof AudioProfileSampleRate];
+
+export const AudioProfileSampleRate = {
+  NUMBER_8000: 8000,
+  NUMBER_11025: 11025,
+  NUMBER_22050: 22050,
+  NUMBER_44100: 44100,
+  NUMBER_48000: 48000,
+} as const;
+
+export type AudioProfileChannels =
+  (typeof AudioProfileChannels)[keyof typeof AudioProfileChannels];
+
+export const AudioProfileChannels = {
+  NUMBER_1: 1,
+  NUMBER_2: 2,
+} as const;
+
+export type AudioProfileSpeed =
+  (typeof AudioProfileSpeed)[keyof typeof AudioProfileSpeed];
+
+export const AudioProfileSpeed = {
+  NUMBER_1: 1,
+  "11": 1.1,
+  "12": 1.2,
+  "125": 1.25,
+  "13": 1.3,
+  "15": 1.5,
+  "175": 1.75,
+  NUMBER_2: 2,
+  "25": 2.5,
+  NUMBER_3: 3,
+} as const;
+
+export interface AudioProfile {
+  /**
+   * @minLength 1
+   * @maxLength 40
+   * @pattern \S
+   */
+  name: string;
+  bitrate: AudioProfileBitrate;
+  bitrateType: AudioProfileBitrateType;
+  sampleRate: AudioProfileSampleRate;
+  channels: AudioProfileChannels;
+  speed: AudioProfileSpeed;
+  audioLanguage: string;
+}
+
 export interface Settings {
   bitrate?: SettingsBitrate;
   bitrateType?: SettingsBitrateType;
@@ -84,24 +157,26 @@ export interface Settings {
   downloadServer?: SettingsDownloadServer;
   cookiesEnabled?: boolean;
   audioLanguage?: string;
+  /** @maxItems 12 */
+  audioProfiles?: AudioProfile[];
   /**
    * @minimum 1
-   * @maximum 8
+   * @maximum 16
    */
   youtubeFragmentConcurrency: number;
   /**
    * @minimum 1
-   * @maximum 8
+   * @maximum 16
    */
   youtubeHttpConnections: number;
   /**
    * @minimum 1
-   * @maximum 8
+   * @maximum 16
    */
   otherFragmentConcurrency: number;
   /**
    * @minimum 1
-   * @maximum 8
+   * @maximum 16
    */
   otherHttpConnections: number;
 }
@@ -186,24 +261,26 @@ export interface SettingsUpdate {
   downloadServer?: SettingsUpdateDownloadServer;
   cookiesEnabled?: boolean;
   audioLanguage?: string;
+  /** @maxItems 12 */
+  audioProfiles?: AudioProfile[];
   /**
    * @minimum 1
-   * @maximum 8
+   * @maximum 16
    */
   youtubeFragmentConcurrency?: number;
   /**
    * @minimum 1
-   * @maximum 8
+   * @maximum 16
    */
   youtubeHttpConnections?: number;
   /**
    * @minimum 1
-   * @maximum 8
+   * @maximum 16
    */
   otherFragmentConcurrency?: number;
   /**
    * @minimum 1
-   * @maximum 8
+   * @maximum 16
    */
   otherHttpConnections?: number;
 }

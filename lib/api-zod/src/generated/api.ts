@@ -101,13 +101,18 @@ export const HealthCheckResponse = zod.object({
 /**
  * @summary Get saved application settings
  */
-export const getSettingsResponseYoutubeFragmentConcurrencyMax = 8;
+export const getSettingsResponseAudioProfilesItemNameMax = 40;
 
-export const getSettingsResponseYoutubeHttpConnectionsMax = 8;
+export const getSettingsResponseAudioProfilesItemNameRegExp = new RegExp("\\S");
+export const getSettingsResponseAudioProfilesMax = 12;
 
-export const getSettingsResponseOtherFragmentConcurrencyMax = 8;
+export const getSettingsResponseYoutubeFragmentConcurrencyMax = 16;
 
-export const getSettingsResponseOtherHttpConnectionsMax = 8;
+export const getSettingsResponseYoutubeHttpConnectionsMax = 16;
+
+export const getSettingsResponseOtherFragmentConcurrencyMax = 16;
+
+export const getSettingsResponseOtherHttpConnectionsMax = 16;
 
 export const GetSettingsResponse = zod.object({
   bitrate: zod
@@ -160,6 +165,50 @@ export const GetSettingsResponse = zod.object({
     .optional(),
   cookiesEnabled: zod.boolean().optional(),
   audioLanguage: zod.string().optional(),
+  audioProfiles: zod
+    .array(
+      zod.object({
+        name: zod
+          .string()
+          .min(1)
+          .max(getSettingsResponseAudioProfilesItemNameMax)
+          .regex(getSettingsResponseAudioProfilesItemNameRegExp),
+        bitrate: zod.union([
+          zod.literal(8),
+          zod.literal(16),
+          zod.literal(24),
+          zod.literal(32),
+          zod.literal(64),
+          zod.literal(128),
+          zod.literal(192),
+          zod.literal(320),
+        ]),
+        bitrateType: zod.enum(["abr", "vbr", "cbr"]),
+        sampleRate: zod.union([
+          zod.literal(8000),
+          zod.literal(11025),
+          zod.literal(22050),
+          zod.literal(44100),
+          zod.literal(48000),
+        ]),
+        channels: zod.union([zod.literal(1), zod.literal(2)]),
+        speed: zod.union([
+          zod.literal(1),
+          zod.literal(1.1),
+          zod.literal(1.2),
+          zod.literal(1.25),
+          zod.literal(1.3),
+          zod.literal(1.5),
+          zod.literal(1.75),
+          zod.literal(2),
+          zod.literal(2.5),
+          zod.literal(3),
+        ]),
+        audioLanguage: zod.string(),
+      }),
+    )
+    .max(getSettingsResponseAudioProfilesMax)
+    .optional(),
   youtubeFragmentConcurrency: zod
     .number()
     .min(1)
@@ -181,13 +230,18 @@ export const GetSettingsResponse = zod.object({
 /**
  * @summary Save application settings
  */
-export const updateSettingsBodyYoutubeFragmentConcurrencyMax = 8;
+export const updateSettingsBodyAudioProfilesItemNameMax = 40;
 
-export const updateSettingsBodyYoutubeHttpConnectionsMax = 8;
+export const updateSettingsBodyAudioProfilesItemNameRegExp = new RegExp("\\S");
+export const updateSettingsBodyAudioProfilesMax = 12;
 
-export const updateSettingsBodyOtherFragmentConcurrencyMax = 8;
+export const updateSettingsBodyYoutubeFragmentConcurrencyMax = 16;
 
-export const updateSettingsBodyOtherHttpConnectionsMax = 8;
+export const updateSettingsBodyYoutubeHttpConnectionsMax = 16;
+
+export const updateSettingsBodyOtherFragmentConcurrencyMax = 16;
+
+export const updateSettingsBodyOtherHttpConnectionsMax = 16;
 
 export const UpdateSettingsBody = zod.object({
   bitrate: zod
@@ -240,6 +294,50 @@ export const UpdateSettingsBody = zod.object({
     .optional(),
   cookiesEnabled: zod.boolean().optional(),
   audioLanguage: zod.string().optional(),
+  audioProfiles: zod
+    .array(
+      zod.object({
+        name: zod
+          .string()
+          .min(1)
+          .max(updateSettingsBodyAudioProfilesItemNameMax)
+          .regex(updateSettingsBodyAudioProfilesItemNameRegExp),
+        bitrate: zod.union([
+          zod.literal(8),
+          zod.literal(16),
+          zod.literal(24),
+          zod.literal(32),
+          zod.literal(64),
+          zod.literal(128),
+          zod.literal(192),
+          zod.literal(320),
+        ]),
+        bitrateType: zod.enum(["abr", "vbr", "cbr"]),
+        sampleRate: zod.union([
+          zod.literal(8000),
+          zod.literal(11025),
+          zod.literal(22050),
+          zod.literal(44100),
+          zod.literal(48000),
+        ]),
+        channels: zod.union([zod.literal(1), zod.literal(2)]),
+        speed: zod.union([
+          zod.literal(1),
+          zod.literal(1.1),
+          zod.literal(1.2),
+          zod.literal(1.25),
+          zod.literal(1.3),
+          zod.literal(1.5),
+          zod.literal(1.75),
+          zod.literal(2),
+          zod.literal(2.5),
+          zod.literal(3),
+        ]),
+        audioLanguage: zod.string(),
+      }),
+    )
+    .max(updateSettingsBodyAudioProfilesMax)
+    .optional(),
   youtubeFragmentConcurrency: zod
     .number()
     .min(1)
@@ -262,13 +360,20 @@ export const UpdateSettingsBody = zod.object({
     .optional(),
 });
 
-export const updateSettingsResponseYoutubeFragmentConcurrencyMax = 8;
+export const updateSettingsResponseAudioProfilesItemNameMax = 40;
 
-export const updateSettingsResponseYoutubeHttpConnectionsMax = 8;
+export const updateSettingsResponseAudioProfilesItemNameRegExp = new RegExp(
+  "\\S",
+);
+export const updateSettingsResponseAudioProfilesMax = 12;
 
-export const updateSettingsResponseOtherFragmentConcurrencyMax = 8;
+export const updateSettingsResponseYoutubeFragmentConcurrencyMax = 16;
 
-export const updateSettingsResponseOtherHttpConnectionsMax = 8;
+export const updateSettingsResponseYoutubeHttpConnectionsMax = 16;
+
+export const updateSettingsResponseOtherFragmentConcurrencyMax = 16;
+
+export const updateSettingsResponseOtherHttpConnectionsMax = 16;
 
 export const UpdateSettingsResponse = zod.object({
   bitrate: zod
@@ -321,6 +426,50 @@ export const UpdateSettingsResponse = zod.object({
     .optional(),
   cookiesEnabled: zod.boolean().optional(),
   audioLanguage: zod.string().optional(),
+  audioProfiles: zod
+    .array(
+      zod.object({
+        name: zod
+          .string()
+          .min(1)
+          .max(updateSettingsResponseAudioProfilesItemNameMax)
+          .regex(updateSettingsResponseAudioProfilesItemNameRegExp),
+        bitrate: zod.union([
+          zod.literal(8),
+          zod.literal(16),
+          zod.literal(24),
+          zod.literal(32),
+          zod.literal(64),
+          zod.literal(128),
+          zod.literal(192),
+          zod.literal(320),
+        ]),
+        bitrateType: zod.enum(["abr", "vbr", "cbr"]),
+        sampleRate: zod.union([
+          zod.literal(8000),
+          zod.literal(11025),
+          zod.literal(22050),
+          zod.literal(44100),
+          zod.literal(48000),
+        ]),
+        channels: zod.union([zod.literal(1), zod.literal(2)]),
+        speed: zod.union([
+          zod.literal(1),
+          zod.literal(1.1),
+          zod.literal(1.2),
+          zod.literal(1.25),
+          zod.literal(1.3),
+          zod.literal(1.5),
+          zod.literal(1.75),
+          zod.literal(2),
+          zod.literal(2.5),
+          zod.literal(3),
+        ]),
+        audioLanguage: zod.string(),
+      }),
+    )
+    .max(updateSettingsResponseAudioProfilesMax)
+    .optional(),
   youtubeFragmentConcurrency: zod
     .number()
     .min(1)

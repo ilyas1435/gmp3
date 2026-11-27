@@ -5,6 +5,7 @@
  * YouTube to MP3 Converter API
  * OpenAPI spec version: 0.1.0
  */
+import type { AudioProfile } from "./audioProfile";
 import type { SettingsUpdateBitrate } from "./settingsUpdateBitrate";
 import type { SettingsUpdateBitrateType } from "./settingsUpdateBitrateType";
 import type { SettingsUpdateChannels } from "./settingsUpdateChannels";
@@ -21,24 +22,26 @@ export interface SettingsUpdate {
   downloadServer?: SettingsUpdateDownloadServer;
   cookiesEnabled?: boolean;
   audioLanguage?: string;
+  /** @maxItems 12 */
+  audioProfiles?: AudioProfile[];
   /**
    * @minimum 1
-   * @maximum 8
+   * @maximum 16
    */
   youtubeFragmentConcurrency?: number;
   /**
    * @minimum 1
-   * @maximum 8
+   * @maximum 16
    */
   youtubeHttpConnections?: number;
   /**
    * @minimum 1
-   * @maximum 8
+   * @maximum 16
    */
   otherFragmentConcurrency?: number;
   /**
    * @minimum 1
-   * @maximum 8
+   * @maximum 16
    */
   otherHttpConnections?: number;
 }

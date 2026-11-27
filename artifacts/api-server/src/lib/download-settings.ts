@@ -5,6 +5,8 @@ export const DEFAULT_DOWNLOAD_SETTINGS = {
   otherHttpConnections: 8,
 } as const;
 
+export const MAX_NETWORK_SETTING = 16;
+
 export type NetworkSettings = {
   -readonly [Key in keyof typeof DEFAULT_DOWNLOAD_SETTINGS]: number;
 };
@@ -19,7 +21,7 @@ export function isValidNetworkSetting(value: unknown): value is number {
   return typeof value === "number"
     && Number.isInteger(value)
     && value >= 1
-    && value <= 8;
+    && value <= MAX_NETWORK_SETTING;
 }
 
 export function readNetworkSettings(values: Record<string, unknown>): NetworkSettings {
