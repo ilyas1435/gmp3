@@ -23,7 +23,7 @@ export function useConversions() {
       const hasActive = data?.some(c =>
         ["pending", "downloading", "converting", "zipping"].includes(c.status)
       );
-      return hasActive ? 3000 : false;
+      return hasActive ? 8_000 : false;
     },
     staleTime: 3_000,
     // Keep showing previous data while a background refetch is in-flight so the
@@ -402,7 +402,7 @@ export function useArchiveUpload() {
     enabled: !!activeJobId,
     refetchInterval: (query) => {
       const data = query.state.data;
-      if (!data || data.status === "uploading") return 1000;
+      if (!data || data.status === "uploading") return 5_000;
       return false;
     },
   });
@@ -436,7 +436,7 @@ export function useDiskSpace() {
         uploadsDirBytes: number;
       };
     },
-    refetchInterval: 30_000,
+    refetchInterval: 120_000,
   });
 }
 

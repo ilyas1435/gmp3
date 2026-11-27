@@ -11,7 +11,7 @@ export const GROUP_COLORS = ["#6d5df5", "#0e9f8e", "#e0832b", "#d6456f", "#3b82c
 
 export function useConversionGroups() {
   return useListConversionGroups({
-    query: { queryKey: getListConversionGroupsQueryKey(), refetchInterval: 15_000, staleTime: 3_000 },
+    query: { queryKey: getListConversionGroupsQueryKey(), staleTime: 3_000 },
   });
 }
 

@@ -41,3 +41,4 @@ export * from "./settingsUpdateDownloadServer";
 export * from "./settingsUpdateSampleRate";
 export * from "./settingsUpdateSpeed";
 export * from "./sourceEntry";
+export * from "./updateStatus";

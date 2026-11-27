@@ -5,6 +5,7 @@ import cookiesRouter from "./cookies";
 import archiveRouter from "./archive";
 import settingsRouter from "./settings";
 import conversionGroupsRouter from "./conversion-groups";
+import updatesRouter from "./updates";
 
 const router: IRouter = Router();
 
@@ -14,5 +15,6 @@ router.use(cookiesRouter);
 router.use(archiveRouter);
 router.use(settingsRouter);
 router.use(conversionGroupsRouter);
+router.use(updatesRouter);
 
 export default router;

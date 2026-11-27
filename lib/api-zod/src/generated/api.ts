@@ -340,6 +340,21 @@ export const UpdateSettingsResponse = zod.object({
 });
 
 /**
+ * @summary Check the installed application and yt-dlp versions
+ */
+export const GetUpdateStatusResponse = zod.object({
+  checkedAt: zod.date(),
+  appCurrentVersion: zod.string(),
+  appLatestVersion: zod.string().nullable(),
+  appUpdateAvailable: zod.boolean().nullable(),
+  ytDlpCurrentVersion: zod.string().nullable(),
+  ytDlpLatestVersion: zod.string().nullable(),
+  ytDlpUpdateAvailable: zod.boolean().nullable(),
+  appError: zod.string().nullable(),
+  ytDlpError: zod.string().nullable(),
+});
+
+/**
  * @summary List all conversions
  */
 export const listConversionsResponseSourceEntriesItemTitleMax = 500;

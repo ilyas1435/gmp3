@@ -12,6 +12,9 @@ case "$command" in
   update)
     exec pnpm update:cloudshell
     ;;
+  update-yt-dlp)
+    exec bash artifacts/api-server/update-yt-dlp.sh
+    ;;
   logs|verbose)
     exec pnpm dev:verbose
     ;;
@@ -20,9 +23,10 @@ case "$command" in
     ;;
   help|-h|--help)
     cat <<'HELP'
-Usage: ./gmp3 [start|update|logs|version]
+Usage: ./gmp3 [start|update|update-yt-dlp|logs|version]
   start    Start gmp3 and print its local/Cloud Shell URL
   update   Update from GitHub and clean generated files
+  update-yt-dlp  Install the latest yt-dlp build
   logs     Start with GET/POST request logs enabled
   version  Print the installed version
 

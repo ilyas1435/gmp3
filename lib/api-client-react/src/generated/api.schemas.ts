@@ -255,6 +255,18 @@ export interface HealthStatus {
   status: string;
 }
 
+export interface UpdateStatus {
+  checkedAt: string;
+  appCurrentVersion: string;
+  appLatestVersion: string | null;
+  appUpdateAvailable: boolean | null;
+  ytDlpCurrentVersion: string | null;
+  ytDlpLatestVersion: string | null;
+  ytDlpUpdateAvailable: boolean | null;
+  appError: string | null;
+  ytDlpError: string | null;
+}
+
 export interface SourceEntry {
   url: string;
   /** @maxLength 500 */

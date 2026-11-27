@@ -31,6 +31,7 @@ import type {
   PlaylistInfo,
   Settings,
   SettingsUpdate,
+  UpdateStatus,
 } from "./api.schemas";
 
 import { customFetch } from "../custom-fetch";
@@ -588,6 +589,81 @@ export const useUpdateSettings = <
 > => {
   return useMutation(getUpdateSettingsMutationOptions(options));
 };
+
+/**
+ * @summary Check the installed application and yt-dlp versions
+ */
+export const getGetUpdateStatusUrl = () => {
+  return `/api/updates/status`;
+};
+
+export const getUpdateStatus = async (
+  options?: RequestInit,
+): Promise<UpdateStatus> => {
+  return customFetch<UpdateStatus>(getGetUpdateStatusUrl(), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export const getGetUpdateStatusQueryKey = () => {
+  return [`/api/updates/status`] as const;
+};
+
+export const getGetUpdateStatusQueryOptions = <
+  TData = Awaited<ReturnType<typeof getUpdateStatus>>,
+  TError = ErrorType<unknown>,
+>(options?: {
+  query?: UseQueryOptions<
+    Awaited<ReturnType<typeof getUpdateStatus>>,
+    TError,
+    TData
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}) => {
+  const { query: queryOptions, request: requestOptions } = options ?? {};
+
+  const queryKey = queryOptions?.queryKey ?? getGetUpdateStatusQueryKey();
+
+  const queryFn: QueryFunction<Awaited<ReturnType<typeof getUpdateStatus>>> = ({
+    signal,
+  }) => getUpdateStatus({ signal, ...requestOptions });
+
+  return { queryKey, queryFn, ...queryOptions } as UseQueryOptions<
+    Awaited<ReturnType<typeof getUpdateStatus>>,
+    TError,
+    TData
+  > & { queryKey: QueryKey };
+};
+
+export type GetUpdateStatusQueryResult = NonNullable<
+  Awaited<ReturnType<typeof getUpdateStatus>>
+>;
+export type GetUpdateStatusQueryError = ErrorType<unknown>;
+
+/**
+ * @summary Check the installed application and yt-dlp versions
+ */
+
+export function useGetUpdateStatus<
+  TData = Awaited<ReturnType<typeof getUpdateStatus>>,
+  TError = ErrorType<unknown>,
+>(options?: {
+  query?: UseQueryOptions<
+    Awaited<ReturnType<typeof getUpdateStatus>>,
+    TError,
+    TData
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+  const queryOptions = getGetUpdateStatusQueryOptions(options);
+
+  const query = useQuery(queryOptions) as UseQueryResult<TData, TError> & {
+    queryKey: QueryKey;
+  };
+
+  return { ...query, queryKey: queryOptions.queryKey };
+}
 
 /**
  * @summary List all conversions

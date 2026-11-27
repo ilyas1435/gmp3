@@ -15,6 +15,7 @@ import {
   Youtube,
 } from "lucide-react";
 import { useSettings, useSaveSettings } from "@/hooks/use-conversions";
+import UpdatePanel from "@/components/UpdatePanel";
 
 const THEME_KEY = "mp3conv-theme";
 const SETTING_KEYS = [
@@ -153,14 +154,14 @@ export default function Settings() {
 
   return (
     <main className="min-h-[100dvh] bg-background text-foreground">
-      <div className="mx-auto max-w-5xl px-4 py-5 sm:px-7 sm:py-8">
-        <header className="flex items-center justify-between gap-4 border-b border-border/60 pb-5">
+      <div className="mx-auto max-w-5xl px-3 py-3.5 sm:px-5 sm:py-6">
+        <header className="flex items-center justify-between gap-3 border-b border-border/60 pb-3">
           <Link
             href="/"
             data-testid="link-back-converter"
             className="inline-flex min-w-0 items-center gap-3 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
           >
-            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
+              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
               <Music2 className="h-5 w-5" aria-hidden="true" />
             </span>
             <span className="min-w-0">
@@ -192,20 +193,20 @@ export default function Settings() {
           </div>
         </header>
 
-        <section className="grid gap-8 pb-10 pt-8 sm:pt-12 lg:grid-cols-[minmax(0,1fr)_250px] lg:gap-14">
+        <section className="grid gap-4 pb-5 pt-5 sm:pt-7 lg:grid-cols-[minmax(0,1fr)_220px] lg:gap-8">
           <div>
-            <div className="mb-7 flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.17em] text-primary">
+            <div className="mb-3 flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.14em] text-primary">
               <SlidersHorizontal className="h-4 w-4" aria-hidden="true" />
               <span>Connection settings</span>
             </div>
-            <h1 className="max-w-2xl text-4xl font-bold leading-[1.04] tracking-tight sm:text-5xl">
-              Set the pace of your downloads.
+            <h1 className="max-w-2xl text-2xl font-bold leading-tight tracking-tight sm:text-3xl">
+              Connection settings
             </h1>
-            <p className="mt-5 max-w-xl text-base leading-7 text-muted-foreground">
-              Tune parallel work for YouTube and other sites separately. Your audio preferences stay just as they are.
+            <p className="mt-2 max-w-xl text-sm leading-6 text-muted-foreground">
+              Tune parallel work for YouTube and other sites separately.
             </p>
           </div>
-          <aside className="relative hidden min-h-44 overflow-hidden rounded-2xl border border-border/70 bg-card p-5 lg:block" aria-label="Connection profile illustration">
+            <aside className="relative hidden min-h-36 overflow-hidden rounded-xl border border-border/70 bg-card p-4 lg:block" aria-label="Connection profile illustration">
             <div className="absolute -right-4 -top-7 h-36 w-36 rounded-full border border-primary/20" />
             <div className="absolute -right-1 top-0 h-28 w-28 rounded-full border border-primary/15" />
             <div className="relative flex h-full flex-col justify-between">
@@ -229,9 +230,9 @@ export default function Settings() {
         </section>
 
         {settingsQuery.isLoading && (
-          <div className="space-y-4" aria-label="Loading connection settings" data-testid="status-settings-loading">
-            <div className="h-44 animate-pulse rounded-2xl border border-border/60 bg-card" />
-            <div className="h-44 animate-pulse rounded-2xl border border-border/60 bg-card" />
+          <div className="space-y-3" aria-label="Loading connection settings" data-testid="status-settings-loading">
+            <div className="h-32 animate-pulse rounded-xl border border-border/60 bg-card" />
+            <div className="h-32 animate-pulse rounded-xl border border-border/60 bg-card" />
           </div>
         )}
 
@@ -258,11 +259,11 @@ export default function Settings() {
 
         {initialized.current && (
           <form onSubmit={handleSubmit} className="space-y-5" data-testid="form-connection-settings">
-            <fieldset className="overflow-hidden rounded-2xl border border-border/70 bg-card shadow-sm">
+            <fieldset className="overflow-hidden rounded-xl border border-border/70 bg-card shadow-sm">
               <legend className="sr-only">YouTube connection controls</legend>
-              <div className="flex flex-col gap-4 border-b border-border/60 px-5 py-5 sm:flex-row sm:items-center sm:justify-between sm:px-7">
+              <div className="flex flex-col gap-2 border-b border-border/60 px-4 py-3 sm:flex-row sm:items-center sm:justify-between sm:px-5">
                 <div className="flex items-center gap-3">
-                  <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-primary/10 text-primary">
+                  <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-primary/10 text-primary">
                     <Youtube className="h-5 w-5" aria-hidden="true" />
                   </span>
                   <div>
@@ -274,7 +275,7 @@ export default function Settings() {
                   Provider 01
                 </span>
               </div>
-              <div className="grid gap-x-8 sm:grid-cols-2 sm:px-7">
+              <div className="grid gap-x-5 sm:grid-cols-2 sm:px-5">
                 {fields.slice(0, 2).map((field, index) => (
                   <NumberField
                     key={field.key}
@@ -288,11 +289,11 @@ export default function Settings() {
               </div>
             </fieldset>
 
-            <fieldset className="overflow-hidden rounded-2xl border border-border/70 bg-card shadow-sm">
+            <fieldset className="overflow-hidden rounded-xl border border-border/70 bg-card shadow-sm">
               <legend className="sr-only">Other sites connection controls</legend>
-              <div className="flex flex-col gap-4 border-b border-border/60 px-5 py-5 sm:flex-row sm:items-center sm:justify-between sm:px-7">
+              <div className="flex flex-col gap-2 border-b border-border/60 px-4 py-3 sm:flex-row sm:items-center sm:justify-between sm:px-5">
                 <div className="flex items-center gap-3">
-                  <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-accent text-accent-foreground">
+                  <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-accent text-accent-foreground">
                     <Network className="h-5 w-5" aria-hidden="true" />
                   </span>
                   <div>
@@ -304,7 +305,7 @@ export default function Settings() {
                   Provider 02
                 </span>
               </div>
-              <div className="grid gap-x-8 sm:grid-cols-2 sm:px-7">
+              <div className="grid gap-x-5 sm:grid-cols-2 sm:px-5">
                 {fields.slice(2).map((field, index) => (
                   <NumberField
                     key={field.key}
@@ -318,22 +319,22 @@ export default function Settings() {
               </div>
             </fieldset>
 
-            <div className="flex flex-col gap-4 rounded-2xl border border-border/60 bg-muted/40 px-5 py-4 sm:flex-row sm:items-start">
+            <div className="flex flex-col gap-3 rounded-xl border border-border/60 bg-muted/40 px-4 py-3 sm:flex-row sm:items-start">
               <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-card text-muted-foreground">
                 <CircleAlert className="h-4 w-4" aria-hidden="true" />
               </span>
-              <div className="space-y-1.5 text-sm leading-6 text-muted-foreground" data-testid="text-connection-guidance">
+              <div className="space-y-1 text-xs leading-5 text-muted-foreground" data-testid="text-connection-guidance">
                 <p>YouTube and other sites can use different values.</p>
                 <p>HTTP connection counts apply only when aria2c handles HTTP/FTP. Fragment concurrency applies to yt-dlp fragmented streams.</p>
                 <p>Higher values may trigger throttling. Values are bounded by the server from 1 to 8.</p>
               </div>
             </div>
 
-            <div className="flex flex-col-reverse items-stretch justify-between gap-4 border-t border-border/60 pt-5 sm:flex-row sm:items-center">
+            <div className="flex flex-col-reverse items-stretch justify-between gap-3 border-t border-border/60 pt-4 sm:flex-row sm:items-center">
               <Link
                 href="/"
                 data-testid="link-cancel-settings"
-                className="inline-flex items-center justify-center gap-2 rounded-xl px-4 py-3 text-sm font-semibold text-muted-foreground transition-colors hover:bg-muted/70 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary sm:justify-start"
+                className="inline-flex items-center justify-center gap-2 rounded-lg px-3 py-2.5 text-sm font-semibold text-muted-foreground transition-colors hover:bg-muted/70 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary sm:justify-start"
               >
                 <ArrowLeft className="h-4 w-4" aria-hidden="true" />
                 Back to converter
@@ -350,7 +351,7 @@ export default function Settings() {
                   type="submit"
                   disabled={!allValid || !hasChanges || saveMutation.isPending}
                   data-testid="button-save-connection-settings"
-                  className="inline-flex min-h-12 items-center justify-center gap-2 rounded-xl bg-primary px-6 py-3 text-sm font-semibold text-primary-foreground shadow-sm transition-colors hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-45 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2"
+                  className="inline-flex min-h-10 items-center justify-center gap-2 rounded-lg bg-primary px-5 py-2.5 text-sm font-semibold text-primary-foreground shadow-sm transition-colors hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-45 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2"
                 >
                   {saveMutation.isPending ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <Check className="h-4 w-4" aria-hidden="true" />}
                   {saveMutation.isPending ? "Saving" : "Save settings"}
@@ -360,7 +361,9 @@ export default function Settings() {
           </form>
         )}
 
-        <footer className="mt-12 flex items-center justify-between border-t border-border/50 pt-5 text-xs text-muted-foreground">
+        <UpdatePanel />
+
+        <footer className="mt-6 flex items-center justify-between border-t border-border/50 pt-4 text-xs text-muted-foreground">
           <span>Connection profile</span>
           <span className="inline-flex items-center gap-1.5">
             Settings are shared with the converter
@@ -386,7 +389,7 @@ function NumberField({
   divided: boolean;
 }) {
   return (
-    <div className={`flex items-center justify-between gap-4 py-5 ${divided ? "border-t border-border/50 sm:border-t-0" : ""}`}>
+    <div className={`flex items-center justify-between gap-3 py-3 ${divided ? "border-t border-border/50 sm:border-t-0" : ""}`}>
       <div className="min-w-0">
         <label htmlFor={field.key} className="block text-sm font-semibold">{field.label}</label>
         <p id={`${field.key}-detail`} className="mt-1 text-xs leading-5 text-muted-foreground">{field.detail}</p>
@@ -405,7 +408,7 @@ function NumberField({
           aria-invalid={!valid}
           aria-describedby={`${field.key}-detail ${field.key}-range`}
           data-testid={field.testId}
-          className="h-12 w-[4.5rem] rounded-xl border border-input bg-background px-3 text-center font-mono text-lg font-semibold tabular-nums text-foreground outline-none transition-colors focus:border-primary focus:ring-2 focus:ring-primary/20 aria-[invalid=true]:border-destructive"
+          className="h-10 w-[4.25rem] rounded-lg border border-input bg-background px-2 text-center font-mono text-base font-semibold tabular-nums text-foreground outline-none transition-colors focus:border-primary focus:ring-2 focus:ring-primary/20 aria-[invalid=true]:border-destructive"
         />
         <span id={`${field.key}-range`} className="text-[10px] font-mono text-muted-foreground">/ 8</span>
       </div>
