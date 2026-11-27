@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROOT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
+cd "$ROOT_DIR"
+
 for command_name in node pnpm python3 ffmpeg aria2c curl; do
   if ! command -v "$command_name" >/dev/null 2>&1; then
     echo "Missing required command: $command_name. Run ./gmp3 install first." >&2
@@ -10,6 +14,15 @@ done
 
 if ! node -e 'const [major, minor] = process.versions.node.split(".").map(Number); const supported = (major === 20 && minor >= 19) || (major >= 22 && (major !== 22 || minor >= 12)); process.exit(supported ? 0 : 1)'; then
   echo "Node.js 20.19+ or 22.12+ is required; found $(node --version). Install a supported Node.js version, then run ./gmp3 install." >&2
+  exit 1
+fi
+
+if ! (cd "$ROOT_DIR/artifacts/api-server" && node -e 'require.resolve("esbuild")') >/dev/null 2>&1; then
+  echo "The API dependencies are missing or incomplete. Run ./gmp3 install, then start again." >&2
+  exit 1
+fi
+if ! (cd "$ROOT_DIR/artifacts/yt-mp3" && node -e 'require.resolve("vite")') >/dev/null 2>&1; then
+  echo "The web dependencies are missing or incomplete. Run ./gmp3 install, then start again." >&2
   exit 1
 fi
 
