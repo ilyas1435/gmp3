@@ -10,15 +10,23 @@ done
 
 API_PORT="${GMP3_API_PORT:-8081}"
 WEB_PORT="${GMP3_WEB_PORT:-8080}"
+LOG_REQUESTS="${GMP3_LOG_REQUESTS:-0}"
 
-PORT="$API_PORT" pnpm --filter @workspace/api-server run dev &
+GMP3_LOG_REQUESTS="$LOG_REQUESTS" PORT="$API_PORT" pnpm --filter @workspace/api-server run dev &
 API_PID=$!
+WEB_PID=""
 
 cleanup() {
+  if [[ -n "$WEB_PID" ]]; then
+    kill "$WEB_PID" 2>/dev/null || true
+    wait "$WEB_PID" 2>/dev/null || true
+  fi
   kill "$API_PID" 2>/dev/null || true
   wait "$API_PID" 2>/dev/null || true
 }
-trap cleanup EXIT INT TERM
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 ready=0
 for _ in $(seq 1 90); do
@@ -39,6 +47,42 @@ if [[ "$ready" -ne 1 ]]; then
   exit 1
 fi
 
-echo "API ready on ${API_PORT}; open Google Cloud Shell Web Preview on ${WEB_PORT}."
+echo "API ready on ${API_PORT}."
 PORT="$WEB_PORT" BASE_PATH=/ API_PROXY_TARGET="http://127.0.0.1:${API_PORT}" \
-  pnpm --filter @workspace/yt-mp3 run dev
+  pnpm --filter @workspace/yt-mp3 run dev &
+WEB_PID=$!
+
+ready=0
+for _ in $(seq 1 60); do
+  if ! kill -0 "$WEB_PID" 2>/dev/null; then
+    wait "$WEB_PID"
+    echo "The web server stopped before becoming ready." >&2
+    exit 1
+  fi
+  if curl --fail --silent "http://127.0.0.1:${WEB_PORT}/" >/dev/null; then
+    ready=1
+    break
+  fi
+  sleep 1
+done
+
+if [[ "$ready" -ne 1 ]]; then
+  echo "The web server did not become ready on port ${WEB_PORT}." >&2
+  exit 1
+fi
+
+VERSION_NUMBER="$(tr -d '[:space:]' < VERSION)"
+echo "gmp3 is ready (v${VERSION_NUMBER})."
+echo "Local URL: http://localhost:${WEB_PORT}"
+if [[ -n "${WEB_HOST:-}" ]]; then
+  echo "Cloud Shell temporary URL: https://${WEB_PORT}-${WEB_HOST}"
+else
+  echo "Choose Web Preview > Preview on port ${WEB_PORT} in Cloud Shell."
+fi
+if [[ "$LOG_REQUESTS" == "1" ]]; then
+  echo "HTTP request logging is on."
+else
+  echo "HTTP request logging is off. Start with ./gmp3 logs to show GET/POST entries."
+fi
+
+wait "$WEB_PID"

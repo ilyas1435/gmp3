@@ -132,7 +132,11 @@ export default function Home() {
   const [playlistPreview, setPlaylistPreview] = useState<PlaylistPreview | null>(null);
   const [channelChooser, setChannelChooser] = useState<{ url: string } | null>(null);
   const [channelSort, setChannelSort] = useState<"latest" | "popular">("latest");
-  const [channelLimit, setChannelLimit] = useState(500);
+  const [channelLimit, setChannelLimit] = useState("500");
+  const parsedChannelLimit = Number(channelLimit);
+  const hasValidChannelLimit = channelLimit.trim() !== ""
+    && Number.isSafeInteger(parsedChannelLimit)
+    && parsedChannelLimit > 0;
   const [isLoadingChannel, setIsLoadingChannel] = useState(false);
   const [lastIaUrl, setLastIaUrl] = useState<string>(() => localStorage.getItem(LAST_IA_URL_KEY) ?? "");
   const [iaAccountUrl, setIaAccountUrl] = useState<string>(
@@ -422,8 +426,15 @@ export default function Home() {
 
   const confirmChannelSelection = async () => {
     if (!channelChooser || isLoadingChannel) return;
-    const count = Math.min(500, Math.max(1, Math.floor(channelLimit)));
-    setChannelLimit(count);
+    const count = Number(channelLimit);
+    if (!Number.isSafeInteger(count) || count < 1) {
+      toast({
+        title: "Enter a video count",
+        description: "Use a positive whole number.",
+        variant: "destructive",
+      });
+      return;
+    }
     setIsLoadingChannel(true);
     try {
       const info = await checkPlaylist({
@@ -947,22 +958,25 @@ export default function Home() {
               data-testid="input-channel-video-count"
               type="number"
               min={1}
-              max={500}
               step={1}
               value={channelLimit}
-              onChange={(e) => setChannelLimit(Number(e.target.value) || 1)}
+              onChange={(e) => setChannelLimit(e.target.value)}
+              aria-describedby="text-channel-video-count-help"
               className="w-full px-4 py-3 rounded-xl bg-background border border-border/80 text-foreground focus:outline-none focus:border-primary focus:ring-2 focus:ring-primary/20 transition-all text-sm"
             />
+            <p id="text-channel-video-count-help" className="mt-1.5 text-xs text-muted-foreground">
+              Any positive whole number; there is no fixed maximum.
+            </p>
             <div className="flex gap-3 mt-4">
               <button
                 type="button"
                 onClick={confirmChannelSelection}
                 data-testid="button-convert-channel"
-                disabled={isLoadingChannel || isPending}
+                disabled={isLoadingChannel || isPending || !hasValidChannelLimit}
                 className="flex-1 px-4 py-2.5 rounded-xl font-semibold bg-primary text-primary-foreground hover:bg-primary/90 disabled:opacity-50 disabled:cursor-not-allowed transition-colors flex items-center justify-center gap-2 text-sm"
               >
                 {isLoadingChannel ? <Loader2 className="w-4 h-4 animate-spin" /> : null}
-                {isLoadingChannel ? "Finding videos..." : `Convert ${channelLimit} video${channelLimit !== 1 ? "s" : ""}`}
+                {isLoadingChannel ? "Finding videos..." : `Convert ${channelLimit || "—"} video${channelLimit === "1" ? "" : "s"}`}
               </button>
               <button
                 type="button"

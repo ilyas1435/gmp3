@@ -5,10 +5,17 @@ import router from "./routes";
 import { logger } from "./lib/logger";
 
 const app: Express = express();
+const logHttpRequests = process.env.GMP3_LOG_REQUESTS === "1";
 
 app.use(
   pinoHttp({
     logger,
+    customLogLevel: (_req, res, error) => {
+      if (!logHttpRequests && !error && res.statusCode < 400) return "silent";
+      if (error || res.statusCode >= 500) return "error";
+      if (res.statusCode >= 400) return "warn";
+      return "info";
+    },
     serializers: {
       req(req) {
         return {

@@ -334,8 +334,6 @@ export const RetryConversionItemResponse = zod.object({
  * @summary Detect playlist tracks before starting a conversion
  */
 export const getPlaylistInfoQueryChannelSortDefault = `latest`;
-export const getPlaylistInfoQueryLimitDefault = 100;
-export const getPlaylistInfoQueryLimitMax = 500;
 
 export const GetPlaylistInfoQueryParams = zod.object({
   url: zod.coerce.string(),
@@ -346,9 +344,10 @@ export const GetPlaylistInfoQueryParams = zod.object({
   limit: zod.coerce
     .number()
     .min(1)
-    .max(getPlaylistInfoQueryLimitMax)
-    .default(getPlaylistInfoQueryLimitDefault)
-    .describe("For YouTube channel URLs, maximum number of videos to return."),
+    .optional()
+    .describe(
+      "For YouTube channel URLs, number of videos to return. No fixed maximum is imposed.",
+    ),
 });
 
 export const GetPlaylistInfoResponse = zod.object({

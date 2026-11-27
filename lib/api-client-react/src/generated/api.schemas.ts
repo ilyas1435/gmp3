@@ -221,9 +221,8 @@ export type GetPlaylistInfoParams = {
    */
   channelSort?: GetPlaylistInfoChannelSort;
   /**
-   * For YouTube channel URLs, maximum number of videos to return.
+   * For YouTube channel URLs, number of videos to return. No fixed maximum is imposed.
    * @minimum 1
-   * @maximum 500
    */
   limit?: number;
 };

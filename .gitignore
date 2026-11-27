@@ -6,5 +6,6 @@ node_modules/
 artifacts/api-server/bin/yt-dlp
 artifacts/api-server/cookies.txt
 artifacts/api-server/ia-credentials.json
+/data/
 artifacts/api-server/data/
 artifacts/api-server/uploads/

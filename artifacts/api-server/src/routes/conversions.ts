@@ -2164,11 +2164,16 @@ router.get("/playlist-info", async (req, res) => {
   const url = String(req.query.url ?? "").trim();
   if (!url) { res.status(400).json({ error: "url required" }); return; }
   const channelSort = req.query.channelSort === "popular" ? "popular" : "latest";
-  const requestedLimit = Number(req.query.limit ?? 500);
-  const channelLimit = Number.isFinite(requestedLimit)
-    ? Math.min(500, Math.max(1, Math.floor(requestedLimit)))
-    : 100;
   const isChannel = isYouTubeChannelUrl(url);
+  let channelLimit = 500;
+  if (isChannel && req.query.limit != null) {
+    const requestedLimit = Number(req.query.limit);
+    if (!Number.isSafeInteger(requestedLimit) || requestedLimit < 1) {
+      res.status(400).json({ error: "limit must be a positive whole number" });
+      return;
+    }
+    channelLimit = requestedLimit;
+  }
   const cacheKey = isChannel ? channelCacheKey(url, channelSort, channelLimit) : url;
 
   // Serve recent cached scan instantly for repeated URLs
