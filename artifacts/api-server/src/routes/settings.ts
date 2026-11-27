@@ -1,6 +1,11 @@
 import { Router, type IRouter } from "express";
 import { jsonState as db, settingsTable } from "../lib/state-store";
-import { DEFAULT_DOWNLOAD_SETTINGS, readNetworkSettings } from "../lib/download-settings";
+import {
+  DEFAULT_DOWNLOAD_SETTINGS,
+  isNetworkSettingKey,
+  isValidNetworkSetting,
+  readNetworkSettings,
+} from "../lib/download-settings";
 import { GetSettingsResponse, UpdateSettingsBody, UpdateSettingsResponse } from "@workspace/api-zod";
 import { logger } from "../lib/logger";
 import { setCookiesEnabled, setNetworkSettings } from "./conversions";
@@ -28,6 +33,7 @@ async function getAll(): Promise<Record<string, unknown>> {
   for (const row of rows) {
     result[row.key] = row.value;
   }
+  Object.assign(result, readNetworkSettings(result));
   return result;
 }
 
@@ -48,6 +54,15 @@ router.put("/settings", async (req, res) => {
     return;
   }
   const updates = Object.entries(parsed.data);
+  const invalidNetworkSetting = updates.find(
+    ([key, value]) => isNetworkSettingKey(key) && !isValidNetworkSetting(value),
+  );
+  if (invalidNetworkSetting) {
+    res.status(400).json({
+      error: `${invalidNetworkSetting[0]} must be a whole number between 1 and 8`,
+    });
+    return;
+  }
 
   const validUpdates = updates.filter(([key]) => ALLOWED_KEYS.has(key));
 
