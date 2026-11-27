@@ -19,11 +19,10 @@ import {
 } from "@/hooks/use-conversions";
 import { ConversionCard } from "@/components/ConversionCard";
 import { ConversionGroupSection, ColorPicker } from "@/components/ConversionGroupSection";
-import { useConversionGroups, useCreateGroup, useUpdateGroup, useDissolveGroup, errorMessage, GROUP_COLORS } from "@/hooks/use-conversion-groups";
-import { getVisibleHistoryIds, removeHiddenGroupSelections, updateExpandedGroupIds } from "@/lib/history-group-visibility";
-import { ArchiveManager } from "@/components/ArchiveManager";
-import { CookiesManager } from "@/components/CookiesManager";
+import { useConversionGroups, useCreateGroup, useUpdateGroup, useDissolveGroup, useDeleteGroupContents, errorMessage, GROUP_COLORS } from "@/hooks/use-conversion-groups";
+import { getVisibleHistoryIds, removeHiddenGroupSelections, toggleGroupSelection, updateExpandedGroupIds } from "@/lib/history-group-visibility";
 import { AudioProfilePicker } from "@/components/AudioProfilePicker";
+import { createAudioProfileColor, getAudioProfileColor } from "@/lib/audio-profile-colors";
 import {
   Loader2, Music, Settings2, Link2, ChevronDown, History, ListVideo,
   HardDrive, Trash2, Download, X, CheckSquare, Square, CheckCheck, Archive,
@@ -129,7 +128,6 @@ export default function Home() {
   const [downloadServer, setDownloadServer] = useState<string>("best");
   const [audioLanguage, setAudioLanguage] = useState<string>("original");
   const [audioProfiles, setAudioProfiles] = useState<AudioProfile[]>([]);
-  const [cookiesEnabled, setCookiesEnabled] = useState<boolean>(false);
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [confirmDeleteKey, setConfirmDeleteKey] = useState<string | null>(null);
   const [downloadedIds, setDownloadedIds] = useState<Set<number>>(loadDownloaded);
@@ -159,7 +157,6 @@ export default function Home() {
     if (dbSettings.channels != null) setChannels(dbSettings.channels);
     if (dbSettings.speed != null) setSpeed(dbSettings.speed);
     if (dbSettings.downloadServer) setDownloadServer(dbSettings.downloadServer);
-    if (dbSettings.cookiesEnabled != null) setCookiesEnabled(dbSettings.cookiesEnabled);
     if (dbSettings.audioLanguage) setAudioLanguage(dbSettings.audioLanguage);
     setAudioProfiles(dbSettings.audioProfiles ?? []);
   }, [settingsLoaded, dbSettings]);
@@ -168,9 +165,9 @@ export default function Home() {
   useEffect(() => {
     if (!settingsApplied.current) return;
     saveSettings({
-      data: { bitrate, bitrateType, sampleRate, channels, speed, downloadServer, cookiesEnabled, audioLanguage } as SettingsUpdate,
+      data: { bitrate, bitrateType, sampleRate, channels, speed, downloadServer, audioLanguage } as SettingsUpdate,
     });
-  }, [bitrate, bitrateType, sampleRate, channels, speed, downloadServer, cookiesEnabled, audioLanguage]);
+  }, [bitrate, bitrateType, sampleRate, channels, speed, downloadServer, audioLanguage]);
 
   const saveAudioProfile = async (name: string) => {
     const normalizedName = name.trim();
@@ -189,6 +186,11 @@ export default function Home() {
       channels: channels as AudioProfile["channels"],
       speed: speed as AudioProfile["speed"],
       audioLanguage,
+      color: audioProfiles[matchingIndex]?.color ?? createAudioProfileColor(
+        audioProfiles
+          .filter((_, index) => index !== matchingIndex)
+          .map(getAudioProfileColor),
+      ),
     };
     const nextProfiles = [...audioProfiles];
     if (matchingIndex >= 0) nextProfiles[matchingIndex] = profile;
@@ -249,6 +251,7 @@ export default function Home() {
   const createGroup = useCreateGroup();
   const updateGroup = useUpdateGroup();
   const dissolveGroup = useDissolveGroup();
+  const deleteGroupContents = useDeleteGroupContents();
   const [expandedGroups, setExpandedGroups] = useState<Set<string>>(new Set());
   const [groupsSectionExpanded, setGroupsSectionExpanded] = useState(false);
   const [groupPanel, setGroupPanel] = useState(false);
@@ -593,6 +596,16 @@ export default function Home() {
     setExpandedGroups(prev => updateExpandedGroupIds(prev, [groupId], !isOpen));
   };
 
+  const toggleGroupMembersSelection = (groupId: string) => {
+    const memberIds = groupMembers(groupId).map(member => member.id);
+    const allSelected = memberIds.length > 0 && memberIds.every(id => selectedIds.has(id));
+    setSelectedIds(prev => toggleGroupSelection(prev, memberIds));
+    if (!allSelected) {
+      setGroupsSectionExpanded(true);
+      setExpandedGroups(prev => new Set(prev).add(groupId));
+    }
+  };
+
   const toggleGroupsSection = () => {
     if (groupsSectionExpanded) {
       const newlyHiddenGroupIds = groupVisibility
@@ -663,6 +676,44 @@ export default function Home() {
         toast({ title: "Group removed", description: "All files are kept in History." });
       },
       onError: (err) => toast({ title: "Could not ungroup", description: errorMessage(err, "Try again."), variant: "destructive" }),
+    });
+  };
+
+  const deleteGroupContentsPermanently = (groupId: string) => {
+    deleteGroupContents.mutate({ id: groupId }, {
+      onSuccess: result => {
+        const removedIds = new Set(result.deletedIds);
+        setSelectedIds(prev => new Set([...prev].filter(id => !removedIds.has(id))));
+        setDownloadedIds(prev => {
+          const next = new Set([...prev].filter(id => !removedIds.has(id)));
+          try { localStorage.setItem(DOWNLOADED_KEY, JSON.stringify([...next])); } catch {}
+          return next;
+        });
+        if (result.groupDeleted) {
+          setExpandedGroups(prev => {
+            const next = new Set(prev);
+            next.delete(groupId);
+            return next;
+          });
+        }
+        if (result.failed.length > 0) {
+          toast({
+            title: "Some group files could not be deleted",
+            description: `${result.deletedRecords} deleted; ${result.failed.length} kept. ${result.failed[0].error}`,
+            variant: "destructive",
+          });
+        } else {
+          toast({
+            title: result.groupDeleted ? "Group permanently deleted" : "Group contents deleted",
+            description: `${result.deletedRecords} file record(s) removed; ${result.deletedFiles} saved file item(s) deleted.`,
+          });
+        }
+      },
+      onError: err => toast({
+        title: "Could not delete group files",
+        description: errorMessage(err, "Try again."),
+        variant: "destructive",
+      }),
     });
   };
 
@@ -950,42 +1001,10 @@ export default function Home() {
                   </div>
                 </div>
 
-                {/* Cookies file section */}
-                <div className="col-span-2 sm:col-span-3 lg:col-span-6 space-y-2">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-semibold text-foreground">Cookies File</span>
-                    <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        role="switch"
-                        aria-checked={cookiesEnabled}
-                        aria-label={`Use a cookies.txt file. ${cookiesEnabled ? "Enabled" : "Disabled"}`}
-                        data-testid="switch-cookies-enabled"
-                        onClick={() => setCookiesEnabled(!cookiesEnabled)}
-                        className={`inline-flex items-center gap-2 rounded-lg py-1 text-xs text-muted-foreground transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
-                          cookiesEnabled ? "text-primary" : ""
-                        }`}
-                      >
-                        <span>{cookiesEnabled ? "Enabled" : "Disabled"}</span>
-                        <span className={`relative inline-flex h-6 w-10 items-center rounded-full transition-colors ${cookiesEnabled ? "bg-primary" : "bg-muted-foreground/30"}`}>
-                        <span
-                          className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow transition-transform ${
-                            cookiesEnabled ? "translate-x-[1.125rem]" : "translate-x-1"
-                          }`}
-                        />
-                        </span>
-                      </button>
-                    </div>
-                  </div>
-                  <CookiesManager />
-                </div>
               </div>
             )}
 
           </form>
-          <div className="mt-5 border-t border-border/50 pt-4">
-            <ArchiveManager />
-          </div>
         </div>
 
         {/* YouTube channel chooser */}
@@ -1461,6 +1480,10 @@ export default function Home() {
                               isSaving={updateGroup.isPending && updateGroup.variables?.id === g.id && !!updateGroup.variables?.data.name}
                               onDissolve={() => dissolve(g.id)}
                               isDissolving={dissolveGroup.isPending && dissolveGroup.variables?.id === g.id}
+                              selectedMemberCount={groupMembers(g.id).filter(member => selectedIds.has(member.id)).length}
+                              onToggleSelectAll={() => toggleGroupMembersSelection(g.id)}
+                              onDeleteContents={() => deleteGroupContentsPermanently(g.id)}
+                              isDeletingContents={deleteGroupContents.isPending && deleteGroupContents.variables?.id === g.id}
                               renderCard={(c) => renderHistoryCard(c, g.id)}
                             />
                           ))}

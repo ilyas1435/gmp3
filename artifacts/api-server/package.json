@@ -9,7 +9,9 @@
     "start": "node --enable-source-maps ./dist/index.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test:channels": "node --experimental-strip-types --test tests/youtube-channel.test.mjs",
-    "test:groups": "node --test tests/history-groups.test.mjs tests/conversion-groups.test.mjs",
+    "test:groups": "node --test tests/history-groups.test.mjs tests/conversion-groups.test.mjs tests/conversion-group-content-delete.test.mjs",
+    "test:settings": "node --test tests/audio-profile-settings.test.mjs",
+    "test:archive-upload": "node --test tests/archive-upload.test.mjs tests/archive-uploader.test.mjs",
     "test:audio-language": "node --experimental-strip-types --test tests/youtube-audio-format.test.mjs"
   },
   "dependencies": {

@@ -146,6 +146,8 @@ export interface AudioProfile {
   channels: AudioProfileChannels;
   speed: AudioProfileSpeed;
   audioLanguage: string;
+  /** @pattern ^#[0-9a-fA-F]{6}$ */
+  color?: string;
 }
 
 export interface Settings {
@@ -326,6 +328,21 @@ export interface ConversionGroupUpdate {
 
 export interface ConversionGroupRemoval {
   ungrouped: number;
+}
+
+export interface GroupContentsDeleteFailure {
+  id: number;
+  title: string;
+  error: string;
+}
+
+export interface GroupContentsDeletion {
+  deletedIds: number[];
+  deletedRecords: number;
+  deletedFiles: number;
+  failed: GroupContentsDeleteFailure[];
+  groupDeleted: boolean;
+  remaining: number;
 }
 
 export interface HealthStatus {

@@ -5,14 +5,15 @@ import { useToast } from "@/hooks/use-toast";
 
 interface Props {
   defaultOpen?: boolean;
+  initiallyOpen?: boolean;
 }
 
-export function CookiesManager({ defaultOpen = false }: Props) {
-  const { data: status } = useCookiesStatus();
+export function CookiesManager({ defaultOpen = false, initiallyOpen = false }: Props) {
+  const { data: status, isLoading: isStatusLoading, isError: isStatusError, error: statusError, refetch: refetchStatus } = useCookiesStatus();
   const { mutate: upload, isPending: isUploading } = useUploadCookies();
   const { mutate: clear, isPending: isClearing } = useDeleteCookies();
   const { toast } = useToast();
-  const [open, setOpen] = useState(defaultOpen);
+  const [open, setOpen] = useState(defaultOpen || initiallyOpen);
   const [text, setText] = useState("");
 
   // Auto-open if a bot-detection error appears later (and the user hasn't interacted).
@@ -59,7 +60,11 @@ export function CookiesManager({ defaultOpen = false }: Props) {
         <div className="flex items-center gap-2 min-w-0">
           <Cookie className="w-4 h-4 text-muted-foreground flex-shrink-0" />
           <span className="font-medium text-foreground">YouTube cookies</span>
-          {configured ? (
+          {isStatusLoading ? (
+            <span className="rounded-full bg-muted px-2 py-0.5 text-xs text-muted-foreground">Loading…</span>
+          ) : isStatusError ? (
+            <span className="rounded-full bg-destructive/10 px-2 py-0.5 text-xs font-medium text-destructive">Status unavailable</span>
+          ) : configured ? (
             <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 text-xs font-semibold">
               <CheckCircle2 className="w-3 h-3" />
               Active{status?.lineCount ? ` · ${status.lineCount}` : ""}
@@ -75,6 +80,14 @@ export function CookiesManager({ defaultOpen = false }: Props) {
 
       {open && (
         <div id="cookies-manager-content" className="px-4 pb-4 space-y-3 border-t border-border/40">
+          {isStatusError && (
+            <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-destructive/5 p-2 text-xs text-destructive">
+              <span>{statusError instanceof Error ? statusError.message : "Could not load cookies status."}</span>
+              <button type="button" onClick={() => void refetchStatus()} data-testid="button-retry-cookies-status" className="font-semibold underline">
+                Retry
+              </button>
+            </div>
+          )}
           <a
             href="https://chromewebstore.google.com/detail/get-cookiestxt-locally/cclelndahbckbenkjhflpdbgdldlbecc"
             target="_blank"
@@ -92,7 +105,7 @@ export function CookiesManager({ defaultOpen = false }: Props) {
             onChange={(e) => setText(e.target.value)}
             placeholder="# Netscape HTTP Cookie File&#10;.youtube.com&#9;TRUE&#9;/&#9;TRUE&#9;1234567890&#9;COOKIE_NAME&#9;cookie_value&#10;..."
             spellCheck={false}
-            className="w-full min-h-[140px] px-3 py-2 rounded-lg bg-background border border-border/80 focus:border-primary focus:ring-2 focus:ring-primary/20 font-mono text-xs text-foreground placeholder:text-muted-foreground/60 resize-y focus-visible:outline-none"
+            className="w-full min-h-[110px] px-3 py-2 rounded-lg bg-background border border-border/80 focus:border-primary focus:ring-2 focus:ring-primary/20 font-mono text-xs text-foreground placeholder:text-muted-foreground/60 resize-y focus-visible:outline-none"
           />
 
           <div className="flex items-center gap-2 flex-wrap">

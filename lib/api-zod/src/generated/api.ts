@@ -92,6 +92,28 @@ export const DeleteConversionGroupResponse = zod.object({
 });
 
 /**
+ * @summary Permanently delete a group's completed files and history records
+ */
+export const DeleteConversionGroupContentsParams = zod.object({
+  id: zod.coerce.string(),
+});
+
+export const DeleteConversionGroupContentsResponse = zod.object({
+  deletedIds: zod.array(zod.number()),
+  deletedRecords: zod.number(),
+  deletedFiles: zod.number(),
+  failed: zod.array(
+    zod.object({
+      id: zod.number(),
+      title: zod.string(),
+      error: zod.string(),
+    }),
+  ),
+  groupDeleted: zod.boolean(),
+  remaining: zod.number(),
+});
+
+/**
  * @summary Health check
  */
 export const HealthCheckResponse = zod.object({
@@ -104,6 +126,9 @@ export const HealthCheckResponse = zod.object({
 export const getSettingsResponseAudioProfilesItemNameMax = 40;
 
 export const getSettingsResponseAudioProfilesItemNameRegExp = new RegExp("\\S");
+export const getSettingsResponseAudioProfilesItemColorRegExp = new RegExp(
+  "^#[0-9a-fA-F]{6}$",
+);
 export const getSettingsResponseAudioProfilesMax = 12;
 
 export const getSettingsResponseYoutubeFragmentConcurrencyMax = 16;
@@ -205,6 +230,10 @@ export const GetSettingsResponse = zod.object({
           zod.literal(3),
         ]),
         audioLanguage: zod.string(),
+        color: zod
+          .string()
+          .regex(getSettingsResponseAudioProfilesItemColorRegExp)
+          .optional(),
       }),
     )
     .max(getSettingsResponseAudioProfilesMax)
@@ -233,6 +262,9 @@ export const GetSettingsResponse = zod.object({
 export const updateSettingsBodyAudioProfilesItemNameMax = 40;
 
 export const updateSettingsBodyAudioProfilesItemNameRegExp = new RegExp("\\S");
+export const updateSettingsBodyAudioProfilesItemColorRegExp = new RegExp(
+  "^#[0-9a-fA-F]{6}$",
+);
 export const updateSettingsBodyAudioProfilesMax = 12;
 
 export const updateSettingsBodyYoutubeFragmentConcurrencyMax = 16;
@@ -334,6 +366,10 @@ export const UpdateSettingsBody = zod.object({
           zod.literal(3),
         ]),
         audioLanguage: zod.string(),
+        color: zod
+          .string()
+          .regex(updateSettingsBodyAudioProfilesItemColorRegExp)
+          .optional(),
       }),
     )
     .max(updateSettingsBodyAudioProfilesMax)
@@ -364,6 +400,9 @@ export const updateSettingsResponseAudioProfilesItemNameMax = 40;
 
 export const updateSettingsResponseAudioProfilesItemNameRegExp = new RegExp(
   "\\S",
+);
+export const updateSettingsResponseAudioProfilesItemColorRegExp = new RegExp(
+  "^#[0-9a-fA-F]{6}$",
 );
 export const updateSettingsResponseAudioProfilesMax = 12;
 
@@ -466,6 +505,10 @@ export const UpdateSettingsResponse = zod.object({
           zod.literal(3),
         ]),
         audioLanguage: zod.string(),
+        color: zod
+          .string()
+          .regex(updateSettingsResponseAudioProfilesItemColorRegExp)
+          .optional(),
       }),
     )
     .max(updateSettingsResponseAudioProfilesMax)
