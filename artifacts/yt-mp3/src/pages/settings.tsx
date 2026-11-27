@@ -155,7 +155,7 @@ export default function Settings() {
 
   return (
     <main className="min-h-[100dvh] bg-background text-foreground">
-      <div className="mx-auto max-w-5xl px-3 py-3.5 sm:px-5 sm:py-6">
+      <div className="mx-auto max-w-5xl px-3 py-3 sm:px-5 sm:py-5">
         <header className="flex items-center justify-between gap-3 border-b border-border/60 pb-3">
           <Link
             href="/"
@@ -194,16 +194,16 @@ export default function Settings() {
           </div>
         </header>
 
-        <section className="grid gap-4 pb-5 pt-5 sm:pt-7 lg:grid-cols-[minmax(0,1fr)_220px] lg:gap-8">
+        <section className="grid gap-3 pb-3 pt-4 sm:pt-5 lg:grid-cols-[minmax(0,1fr)_220px] lg:gap-6">
           <div>
             <div className="mb-3 flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.14em] text-primary">
               <SlidersHorizontal className="h-4 w-4" aria-hidden="true" />
               <span>Connection settings</span>
             </div>
-            <h1 className="max-w-2xl text-2xl font-bold leading-tight tracking-tight sm:text-3xl">
+            <h1 className="max-w-2xl text-xl font-bold leading-tight tracking-tight sm:text-2xl">
               Connection settings
             </h1>
-            <p className="mt-2 max-w-xl text-sm leading-6 text-muted-foreground">
+            <p className="mt-1 max-w-xl text-sm leading-5 text-muted-foreground">
               Tune parallel work for YouTube and other sites separately.
             </p>
           </div>
@@ -259,10 +259,10 @@ export default function Settings() {
         )}
 
         {initialized.current && (
-          <form onSubmit={handleSubmit} className="space-y-5" data-testid="form-connection-settings">
+          <form onSubmit={handleSubmit} className="space-y-3" data-testid="form-connection-settings">
             <fieldset className="overflow-hidden rounded-xl border border-border/70 bg-card shadow-sm">
               <legend className="sr-only">YouTube connection controls</legend>
-              <div className="flex flex-col gap-2 border-b border-border/60 px-4 py-3 sm:flex-row sm:items-center sm:justify-between sm:px-5">
+              <div className="flex flex-col gap-2 border-b border-border/60 px-3 py-2.5 sm:flex-row sm:items-center sm:justify-between sm:px-4">
                 <div className="flex items-center gap-3">
                   <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-primary/10 text-primary">
                     <Youtube className="h-5 w-5" aria-hidden="true" />
@@ -276,7 +276,7 @@ export default function Settings() {
                   Provider 01
                 </span>
               </div>
-              <div className="grid gap-x-5 sm:grid-cols-2 sm:px-5">
+              <div className="grid gap-x-4 sm:grid-cols-2 sm:px-4">
                 {fields.slice(0, 2).map((field, index) => (
                   <NumberField
                     key={field.key}
@@ -292,7 +292,7 @@ export default function Settings() {
 
             <fieldset className="overflow-hidden rounded-xl border border-border/70 bg-card shadow-sm">
               <legend className="sr-only">Other sites connection controls</legend>
-              <div className="flex flex-col gap-2 border-b border-border/60 px-4 py-3 sm:flex-row sm:items-center sm:justify-between sm:px-5">
+              <div className="flex flex-col gap-2 border-b border-border/60 px-3 py-2.5 sm:flex-row sm:items-center sm:justify-between sm:px-4">
                 <div className="flex items-center gap-3">
                   <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-accent text-accent-foreground">
                     <Network className="h-5 w-5" aria-hidden="true" />
@@ -306,7 +306,7 @@ export default function Settings() {
                   Provider 02
                 </span>
               </div>
-              <div className="grid gap-x-5 sm:grid-cols-2 sm:px-5">
+              <div className="grid gap-x-4 sm:grid-cols-2 sm:px-4">
                 {fields.slice(2).map((field, index) => (
                   <NumberField
                     key={field.key}
@@ -320,7 +320,7 @@ export default function Settings() {
               </div>
             </fieldset>
 
-            <div className="flex flex-col gap-3 rounded-xl border border-border/60 bg-muted/40 px-4 py-3 sm:flex-row sm:items-start">
+            <div className="flex flex-col gap-2 rounded-xl border border-border/60 bg-muted/40 px-3 py-2.5 sm:flex-row sm:items-start">
               <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-card text-muted-foreground">
                 <CircleAlert className="h-4 w-4" aria-hidden="true" />
               </span>
@@ -329,7 +329,7 @@ export default function Settings() {
               </div>
             </div>
 
-            <div className="flex flex-col-reverse items-stretch justify-between gap-3 border-t border-border/60 pt-4 sm:flex-row sm:items-center">
+            <div className="flex flex-col-reverse items-stretch justify-between gap-2 border-t border-border/60 pt-3 sm:flex-row sm:items-center">
               <Link
                 href="/"
                 data-testid="link-cancel-settings"
@@ -388,10 +388,10 @@ function NumberField({
   divided: boolean;
 }) {
   return (
-    <div className={`flex items-center justify-between gap-3 py-3 ${divided ? "border-t border-border/50 sm:border-t-0" : ""}`}>
+    <div className={`flex items-center justify-between gap-3 py-2.5 ${divided ? "border-t border-border/50 sm:border-t-0" : ""}`}>
       <div className="min-w-0">
         <label htmlFor={field.key} className="block text-sm font-semibold">{field.label}</label>
-        <p id={`${field.key}-detail`} className="mt-1 text-xs leading-5 text-muted-foreground">{field.detail}</p>
+        <p id={`${field.key}-detail`} className="mt-0.5 text-xs leading-4 text-muted-foreground">{field.detail}</p>
       </div>
       <div className="flex shrink-0 items-center gap-2">
         <input

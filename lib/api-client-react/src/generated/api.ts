@@ -17,6 +17,7 @@ import type {
 } from "@tanstack/react-query";
 
 import type {
+  ArchiveUploadCancellation,
   Conversion,
   ConversionGroup,
   ConversionGroupInput,
@@ -664,6 +665,93 @@ export function useGetUpdateStatus<
 
   return { ...query, queryKey: queryOptions.queryKey };
 }
+
+/**
+ * @summary Cancel an active Archive.org upload
+ */
+export const getCancelArchiveUploadUrl = (jobId: string) => {
+  return `/api/archive/cancel/${jobId}`;
+};
+
+export const cancelArchiveUpload = async (
+  jobId: string,
+  options?: RequestInit,
+): Promise<ArchiveUploadCancellation> => {
+  return customFetch<ArchiveUploadCancellation>(
+    getCancelArchiveUploadUrl(jobId),
+    {
+      ...options,
+      method: "POST",
+    },
+  );
+};
+
+export const getCancelArchiveUploadMutationOptions = <
+  TError = ErrorType<void>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof cancelArchiveUpload>>,
+    TError,
+    { jobId: string },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof cancelArchiveUpload>>,
+  TError,
+  { jobId: string },
+  TContext
+> => {
+  const mutationKey = ["cancelArchiveUpload"];
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation &&
+      "mutationKey" in options.mutation &&
+      options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof cancelArchiveUpload>>,
+    { jobId: string }
+  > = (props) => {
+    const { jobId } = props ?? {};
+
+    return cancelArchiveUpload(jobId, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type CancelArchiveUploadMutationResult = NonNullable<
+  Awaited<ReturnType<typeof cancelArchiveUpload>>
+>;
+
+export type CancelArchiveUploadMutationError = ErrorType<void>;
+
+/**
+ * @summary Cancel an active Archive.org upload
+ */
+export const useCancelArchiveUpload = <
+  TError = ErrorType<void>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof cancelArchiveUpload>>,
+    TError,
+    { jobId: string },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationResult<
+  Awaited<ReturnType<typeof cancelArchiveUpload>>,
+  TError,
+  { jobId: string },
+  TContext
+> => {
+  return useMutation(getCancelArchiveUploadMutationOptions(options));
+};
 
 /**
  * @summary List all conversions

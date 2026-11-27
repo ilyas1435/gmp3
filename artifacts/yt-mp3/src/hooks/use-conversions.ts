@@ -4,6 +4,7 @@ import {
   getGetSettingsQueryKey,
   useGetSettings,
   useUpdateSettings,
+  useCancelArchiveUpload,
   type Conversion,
   type CreateConversionRequest,
   type ErrorResponse,
@@ -326,7 +327,9 @@ export function useDeleteIACredentials() {
 // ─── Archive Upload (background job with progress polling) ────────────────────
 
 export interface ArchiveJobStatus {
-  status: "uploading" | "done" | "error";
+  status: "uploading" | "done" | "error" | "cancelled";
+  attempts: number;
+  maxAttempts: number;
   total: number;
   completed: number;
   failed: number;
@@ -391,6 +394,13 @@ export function useArchiveUpload() {
       queryClient.invalidateQueries({ queryKey: ["archive-job", data.jobId] });
     },
   });
+  const cancelMutation = useCancelArchiveUpload({
+    mutation: {
+      onSuccess: (_data, variables) => {
+        queryClient.invalidateQueries({ queryKey: ["archive-job", variables.jobId] });
+      },
+    },
+  });
 
   const { data: jobStatus } = useQuery({
     queryKey: ["archive-job", activeJobId],
@@ -416,6 +426,8 @@ export function useArchiveUpload() {
     isPending: startMutation.isPending,
     retryUpload: retryMutation.mutate,
     isRetrying: retryMutation.isPending,
+    cancelUpload: cancelMutation.mutate,
+    isCancelling: cancelMutation.isPending,
     isUploading,
     activeJobId,
     jobStatus,

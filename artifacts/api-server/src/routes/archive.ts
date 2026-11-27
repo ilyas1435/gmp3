@@ -12,6 +12,7 @@ import {
   type ArchiveUploadResult,
 } from "../lib/state-store";
 import { logger } from "../lib/logger";
+import { CancelArchiveUploadParams, CancelArchiveUploadResponse } from "@workspace/api-zod";
 
 const router: IRouter = Router();
 
@@ -38,9 +39,15 @@ function saveCredentials(creds: IACredentials): void {
   writeFileSync(CREDS_FILE, JSON.stringify(creds, null, 2), { mode: 0o600 });
 }
 
-// Only the execution lock is process-local. JSON state keeps upload progress
-// available so the API can resume an upload after a restart.
+// Progress and attempt counts are durable; active requests and cancellation
+// signals are process-local so an upload can be interrupted immediately.
 const activeUploadJobs = new Set<string>();
+const activeUploadControllers = new Map<string, AbortController>();
+const cancelledArchiveJobs = new Set<string>();
+const finishingArchiveJobs = new Set<string>();
+const MAX_ARCHIVE_UPLOAD_ATTEMPTS = 3;
+const ARCHIVE_UPLOAD_CANCELLED = "Upload cancelled by user";
+const archiveUploadAgent = new https.Agent({ keepAlive: true, maxSockets: 2 });
 
 function randomHex(n: number): string {
   return [...Array(n)].map(() => Math.floor(Math.random() * 16).toString(16)).join("");
@@ -83,6 +90,49 @@ router.get("/archive/status/:jobId", async (req, res) => {
   res.json(toArchiveUploadStatus(job));
 });
 
+router.post("/archive/cancel/:jobId", async (req, res): Promise<void> => {
+  const parsedParams = CancelArchiveUploadParams.safeParse(req.params);
+  if (!parsedParams.success) {
+    res.status(400).json({ error: "Invalid upload job id" });
+    return;
+  }
+
+  const jobId = parsedParams.data.jobId;
+  const [job] = await db.select().from(archiveUploadJobsTable)
+    .where(eq(archiveUploadJobsTable.id, jobId));
+  if (!job) {
+    res.status(404).json({ error: "Upload job not found" });
+    return;
+  }
+  if (finishingArchiveJobs.has(jobId)) {
+    res.status(409).json({ error: "This upload is already finishing" });
+    return;
+  }
+  if (job.status !== "uploading") {
+    res.status(409).json({ error: "This upload is not active" });
+    return;
+  }
+
+  cancelledArchiveJobs.add(jobId);
+  await db.update(archiveUploadJobsTable)
+    .set({
+      status: "cancelled",
+      error: ARCHIVE_UPLOAD_CANCELLED,
+      currentFileId: null,
+      currentFileFraction: 0,
+      completedAt: new Date(),
+      updatedAt: new Date(),
+    })
+    .where(eq(archiveUploadJobsTable.id, jobId));
+  activeUploadControllers.get(jobId)?.abort();
+
+  res.json(CancelArchiveUploadResponse.parse({
+    cancelled: true,
+    status: "cancelled",
+    attemptsRemaining: Math.max(0, MAX_ARCHIVE_UPLOAD_ATTEMPTS - (job.attempts ?? 0)),
+  }));
+});
+
 // ─── Upload helper ────────────────────────────────────────────────────────────
 
 function uploadFileToIA(
@@ -93,17 +143,35 @@ function uploadFileToIA(
   creds: IACredentials,
   mimeType = "audio/mpeg",
   onProgress?: (fraction: number) => void,
+  signal?: AbortSignal,
 ): Promise<string> {
   return new Promise((resolve, reject) => {
     const stat = statSync(filePath);
     const totalBytes = stat.size;
     let bytesSent = 0;
 
+    const fileStream = createReadStream(filePath, { highWaterMark: 1024 * 1024 });
+    let settled = false;
+    const finish = (error?: Error, value?: string) => {
+      if (settled) return;
+      settled = true;
+      signal?.removeEventListener("abort", abort);
+      if (error) reject(error);
+      else resolve(value!);
+    };
+    const abort = () => {
+      const error = new Error(ARCHIVE_UPLOAD_CANCELLED);
+      fileStream.destroy();
+      req.destroy(error);
+      finish(error);
+    };
+
     const req = https.request(
       {
         hostname: "s3.us.archive.org",
         path: `/${encodeURIComponent(identifier)}/${encodeURIComponent(remoteFilename)}`,
         method: "PUT",
+        agent: archiveUploadAgent,
         headers: {
           "Authorization": `LOW ${creds.access}:${creds.secret}`,
           "x-amz-auto-make-bucket": "1",
@@ -125,9 +193,9 @@ function uploadFileToIA(
         iaRes.on("end", () => {
           if (iaRes.statusCode && iaRes.statusCode < 300) {
             onProgress?.(1);
-            resolve(`https://archive.org/download/${identifier}/${encodeURIComponent(remoteFilename)}`);
+            finish(undefined, `https://archive.org/download/${identifier}/${encodeURIComponent(remoteFilename)}`);
           } else {
-            reject(
+            finish(
               new Error(
                 `Archive.org returned HTTP ${iaRes.statusCode}. ` +
                   (body.includes("<Message>")
@@ -140,7 +208,7 @@ function uploadFileToIA(
       },
     );
 
-    req.on("error", reject);
+    req.on("error", (error) => finish(error));
 
     // Set a 20-minute timeout for very large files
     req.setTimeout(20 * 60 * 1000, () => {
@@ -148,14 +216,21 @@ function uploadFileToIA(
     });
 
     // Track byte-level progress
-    const fileStream = createReadStream(filePath);
     fileStream.on("data", (chunk: Buffer) => {
       bytesSent += chunk.length;
       if (totalBytes > 0) {
         onProgress?.(bytesSent / totalBytes);
       }
     });
-    fileStream.on("error", reject);
+    fileStream.on("error", (error) => {
+      req.destroy();
+      finish(error);
+    });
+    signal?.addEventListener("abort", abort, { once: true });
+    if (signal?.aborted) {
+      abort();
+      return;
+    }
     fileStream.pipe(req);
   });
 }
@@ -175,6 +250,8 @@ function toArchiveUploadStatus(job: ArchiveUploadJob) {
   const inFlightFraction = job.total > 0 ? job.currentFileFraction / job.total : 0;
   return {
     status: job.status,
+    attempts: job.attempts ?? 0,
+    maxAttempts: MAX_ARCHIVE_UPLOAD_ATTEMPTS,
     total: job.total,
     completed: job.completed,
     failed: job.failed,
@@ -192,13 +269,30 @@ async function runArchiveUploadJob(jobId: string): Promise<void> {
   try {
     const [job] = await db.select().from(archiveUploadJobsTable)
       .where(eq(archiveUploadJobsTable.id, jobId));
-    if (!job) return;
+    if (!job || job.status !== "uploading" || cancelledArchiveJobs.has(jobId)) return;
+
+    const previousAttempts = job.attempts ?? 0;
+    if (previousAttempts >= MAX_ARCHIVE_UPLOAD_ATTEMPTS) {
+      await db.update(archiveUploadJobsTable)
+        .set({
+          status: "error",
+          error: `Upload paused after ${MAX_ARCHIVE_UPLOAD_ATTEMPTS} attempts. Start a new upload after checking Archive.org.`,
+          currentFileId: null,
+          currentFileFraction: 0,
+          completedAt: new Date(),
+          updatedAt: new Date(),
+        })
+        .where(eq(archiveUploadJobsTable.id, jobId));
+      return;
+    }
+    const attempts = previousAttempts + 1;
 
     const creds = loadCredentials();
     if (!creds) {
       await db.update(archiveUploadJobsTable)
         .set({
           status: "error",
+          attempts,
           error: "Archive.org credentials are not configured. Add credentials and retry this upload.",
           currentFileId: null,
           currentFileFraction: 0,
@@ -221,7 +315,7 @@ async function runArchiveUploadJob(jobId: string): Promise<void> {
     let completed = results.length;
     await db.update(archiveUploadJobsTable)
       .set({
-        status: "uploading",
+        attempts,
         results,
         completed,
         failed: 0,
@@ -233,7 +327,12 @@ async function runArchiveUploadJob(jobId: string): Promise<void> {
       })
       .where(eq(archiveUploadJobsTable.id, jobId));
 
+    let cancelled = false;
     for (const conversionId of job.conversionIds) {
+      if (cancelledArchiveJobs.has(jobId)) {
+        cancelled = true;
+        break;
+      }
       if (results.some((result) => result.id === conversionId && result.url && !result.error)) continue;
       const conversion = conversionById.get(conversionId);
       const title = conversion?.title ?? `audio_${conversionId}`;
@@ -244,10 +343,11 @@ async function runArchiveUploadJob(jobId: string): Promise<void> {
       };
       let lastSavedPercent = -1;
       let progressTail = Promise.resolve();
+      const controller = new AbortController();
+      activeUploadControllers.set(jobId, controller);
 
       await db.update(archiveUploadJobsTable)
         .set({
-          status: "uploading",
           currentFileId: conversionId,
           currentFileFraction: 0,
           completed,
@@ -291,47 +391,100 @@ async function runArchiveUploadJob(jobId: string): Promise<void> {
               logger.warn({ jobId, err: (err as Error).message }, "Could not persist Archive.org upload progress");
             });
           },
+          controller.signal,
         );
         result.url = url;
         completed++;
         logger.info({ uploadJobId: jobId, conversionId, identifier: job.identifier }, "Uploaded to Archive.org");
       } catch (err) {
-        result.error = err instanceof Error ? err.message : "Upload failed";
-        logger.error({ uploadJobId: jobId, conversionId, err: result.error }, "Archive.org upload failed");
+        if (controller.signal.aborted || cancelledArchiveJobs.has(jobId)) {
+          cancelled = true;
+        } else {
+          result.error = err instanceof Error ? err.message : "Upload failed";
+          logger.error({ uploadJobId: jobId, conversionId, err: result.error }, "Archive.org upload failed");
+        }
+      } finally {
+        if (activeUploadControllers.get(jobId) === controller) {
+          activeUploadControllers.delete(jobId);
+        }
       }
 
       await progressTail;
-      results = [...results.filter((item) => item.id !== conversionId), result];
+      if (result.url || result.error) {
+        results = [...results.filter((item) => item.id !== conversionId), result];
+      }
+      cancelled ||= cancelledArchiveJobs.has(jobId);
       const failed = results.filter((item) => Boolean(item.error)).length;
       await db.update(archiveUploadJobsTable)
         .set({
+          status: cancelled ? "cancelled" : "uploading",
           results,
           completed,
           failed,
           currentFileId: null,
           currentFileFraction: 0,
+          error: cancelled ? ARCHIVE_UPLOAD_CANCELLED : null,
+          completedAt: cancelled ? new Date() : null,
           updatedAt: new Date(),
         })
         .where(eq(archiveUploadJobsTable.id, jobId));
+      if (cancelled) break;
     }
 
     const failed = results.filter((result) => Boolean(result.error)).length;
+    if (cancelled || cancelledArchiveJobs.has(jobId)) {
+      const finalStatus = completed >= job.total && failed === 0 ? "done" : "cancelled";
+      await db.update(archiveUploadJobsTable)
+        .set({
+          status: finalStatus,
+          results,
+          completed,
+          failed,
+          currentFileId: null,
+          currentFileFraction: 0,
+          error: finalStatus === "cancelled" ? ARCHIVE_UPLOAD_CANCELLED : null,
+          completedAt: new Date(),
+          updatedAt: new Date(),
+        })
+        .where(eq(archiveUploadJobsTable.id, jobId));
+      logger.info({ uploadJobId: jobId, completed, failed, status: finalStatus }, "Archive.org upload stopped");
+      return;
+    }
     const status = completed === 0 && failed > 0 ? "error" : "done";
-    await db.update(archiveUploadJobsTable)
-      .set({
-        status,
-        results,
-        completed,
-        failed,
-        currentFileId: null,
-        currentFileFraction: 0,
-        error: failed > 0 ? `${failed} of ${job.total} file(s) failed. Retry failed uploads to continue.` : null,
-        completedAt: new Date(),
-        updatedAt: new Date(),
-      })
-      .where(eq(archiveUploadJobsTable.id, jobId));
+    finishingArchiveJobs.add(jobId);
+    try {
+      await db.update(archiveUploadJobsTable)
+        .set({
+          status,
+          results,
+          completed,
+          failed,
+          currentFileId: null,
+          currentFileFraction: 0,
+          error: failed > 0 ? `${failed} of ${job.total} file(s) failed. Retry failed uploads to continue.` : null,
+          completedAt: new Date(),
+          updatedAt: new Date(),
+        })
+        .where(eq(archiveUploadJobsTable.id, jobId));
+    } finally {
+      finishingArchiveJobs.delete(jobId);
+    }
     logger.info({ uploadJobId: jobId, identifier: job.identifier, completed, failed }, "Archive.org upload batch complete");
   } catch (err) {
+    if (cancelledArchiveJobs.has(jobId)) {
+      await db.update(archiveUploadJobsTable)
+        .set({
+          status: "cancelled",
+          error: ARCHIVE_UPLOAD_CANCELLED,
+          currentFileId: null,
+          currentFileFraction: 0,
+          completedAt: new Date(),
+          updatedAt: new Date(),
+        })
+        .where(eq(archiveUploadJobsTable.id, jobId))
+        .catch(() => {});
+      return;
+    }
     const error = err instanceof Error ? err.message : "Unexpected Archive.org upload error";
     logger.error({ uploadJobId: jobId, err: error }, "Unexpected error in Archive.org upload job");
     await db.update(archiveUploadJobsTable)
@@ -346,15 +499,31 @@ async function runArchiveUploadJob(jobId: string): Promise<void> {
       .where(eq(archiveUploadJobsTable.id, jobId))
       .catch(() => {});
   } finally {
+    activeUploadControllers.delete(jobId);
+    finishingArchiveJobs.delete(jobId);
     activeUploadJobs.delete(jobId);
+    cancelledArchiveJobs.delete(jobId);
   }
 }
 
 export async function resumeArchiveUploadJobs(): Promise<void> {
-  const pending = await db.select({ id: archiveUploadJobsTable.id })
+  const pending = await db.select()
     .from(archiveUploadJobsTable)
     .where(eq(archiveUploadJobsTable.status, "uploading"));
   for (const job of pending) {
+    if ((job.attempts ?? 0) >= MAX_ARCHIVE_UPLOAD_ATTEMPTS) {
+      await db.update(archiveUploadJobsTable)
+        .set({
+          status: "error",
+          error: `Upload paused after ${MAX_ARCHIVE_UPLOAD_ATTEMPTS} attempts. Start a new upload after checking Archive.org.`,
+          currentFileId: null,
+          currentFileFraction: 0,
+          completedAt: new Date(),
+          updatedAt: new Date(),
+        })
+        .where(eq(archiveUploadJobsTable.id, job.id));
+      continue;
+    }
     setImmediate(() => {
       void runArchiveUploadJob(job.id);
     });
@@ -407,6 +576,7 @@ router.post("/archive/upload", async (req, res) => {
     total: uploadable.length,
     completed: 0,
     failed: 0,
+    attempts: 0,
     currentFileFraction: 0,
     results: [],
     iaPageUrl,
@@ -436,10 +606,20 @@ router.post("/archive/retry/:jobId", async (req, res) => {
     res.status(401).json({ error: "Archive.org credentials are not configured. Add credentials and retry." });
     return;
   }
-  if (job.failed === 0 && job.status !== "error" && job.results.length >= job.total) {
+  const completedIds = new Set((job.results ?? [])
+    .filter((result: ArchiveUploadResult) => Boolean(result.url) && !result.error)
+    .map((result: ArchiveUploadResult) => result.id));
+  if (completedIds.size >= job.total) {
     res.status(400).json({ error: "This upload has no failed files to retry" });
     return;
   }
+  if ((job.attempts ?? 0) >= MAX_ARCHIVE_UPLOAD_ATTEMPTS) {
+    res.status(409).json({
+      error: `This upload reached the ${MAX_ARCHIVE_UPLOAD_ATTEMPTS}-attempt limit. Start a new upload after checking Archive.org.`,
+    });
+    return;
+  }
+  cancelledArchiveJobs.delete(jobId);
 
   await db.update(archiveUploadJobsTable)
     .set({

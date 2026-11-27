@@ -502,6 +502,19 @@ export interface DiskSpace {
   uploadsDirBytes: number;
 }
 
+export type ArchiveUploadCancellationStatus =
+  (typeof ArchiveUploadCancellationStatus)[keyof typeof ArchiveUploadCancellationStatus];
+
+export const ArchiveUploadCancellationStatus = {
+  cancelled: "cancelled",
+} as const;
+
+export interface ArchiveUploadCancellation {
+  cancelled: boolean;
+  status: ArchiveUploadCancellationStatus;
+  attemptsRemaining: number;
+}
+
 export interface ErrorResponse {
   error: string;
 }

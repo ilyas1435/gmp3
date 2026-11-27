@@ -6,6 +6,8 @@
  * OpenAPI spec version: 0.1.0
  */
 
+export * from "./archiveUploadCancellation";
+export * from "./archiveUploadCancellationStatus";
 export * from "./audioProfile";
 export * from "./audioProfileBitrate";
 export * from "./audioProfileBitrateType";

@@ -233,7 +233,17 @@ export default function Home() {
   const { mutateAsync: checkPlaylist, isPending: isChecking } = usePlaylistInfo();
   const { mutate: bulkDownload, isPending: isZipping } = useBulkDownload();
   const { mutate: renameConversion, isPending: isRenaming, variables: renamingId } = useRenameConversion();
-  const { startUpload, retryUpload, isUploading, isRetrying, activeJobId, jobStatus, clearJob } = useArchiveUpload();
+  const {
+    startUpload,
+    retryUpload,
+    cancelUpload,
+    isUploading,
+    isRetrying,
+    isCancelling,
+    activeJobId,
+    jobStatus,
+    clearJob,
+  } = useArchiveUpload();
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
   const { data: groups, isLoading: groupsLoading, error: groupsError, refetch: refetchGroups, isFetching: groupsFetching } = useConversionGroups();
   const createGroup = useCreateGroup();
@@ -297,6 +307,8 @@ export default function Home() {
       setSelectedIds(new Set());
     } else if (jobStatus.status === "error") {
       toast({ title: "Archive.org upload failed", description: jobStatus.error ?? "Unknown error", variant: "destructive" });
+    } else if (jobStatus.status === "cancelled") {
+      toast({ title: "Archive.org upload cancelled", description: "Completed files were kept. Resume the remaining files when ready." });
     }
   }, [jobStatus?.status]);
 
@@ -441,6 +453,16 @@ export default function Home() {
     retryUpload(activeJobId, {
       onError: (err: Error) => toast({ title: "Retry failed", description: err.message, variant: "destructive" }),
     });
+  };
+
+  const handleCancelArchiveUpload = () => {
+    if (!activeJobId) return;
+    cancelUpload(
+      { jobId: activeJobId },
+      {
+        onError: (err: Error) => toast({ title: "Could not cancel upload", description: err.message, variant: "destructive" }),
+      },
+    );
   };
 
   const toggleSelectId = (id: number) => {
@@ -1211,7 +1233,19 @@ export default function Home() {
                 <span className="ml-0.5 text-xs opacity-70">({selectedDoneCount})</span>
               )}
             </button>
-            {jobStatus && jobStatus.status !== "uploading" && (jobStatus.failed > 0 || jobStatus.status === "error") && (
+            {jobStatus?.status === "uploading" && activeJobId && (
+              <button
+                onClick={handleCancelArchiveUpload}
+                data-testid="button-cancel-archive-upload"
+                disabled={isCancelling}
+                title="Stop the active Archive.org upload"
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-medium text-destructive hover:bg-destructive/10 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+              >
+                {isCancelling ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <X className="w-3.5 h-3.5" />}
+                {isCancelling ? "Stopping…" : "Cancel upload"}
+              </button>
+            )}
+            {jobStatus && jobStatus.status !== "uploading" && (jobStatus.failed > 0 || jobStatus.status === "error" || jobStatus.status === "cancelled") && jobStatus.attempts < jobStatus.maxAttempts && (
               <button
                 onClick={handleRetryArchiveUpload}
                 data-testid="button-retry-archive-upload"
@@ -1220,8 +1254,13 @@ export default function Home() {
                 className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-medium text-amber-700 hover:bg-amber-50 dark:text-amber-400 dark:hover:bg-amber-900/20 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
               >
                 {isRetrying ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Archive className="w-3.5 h-3.5" />}
-                Retry failed ({jobStatus.failed || jobStatus.total})
+                {jobStatus.status === "cancelled" ? "Resume upload" : `Retry failed (${jobStatus.failed || jobStatus.total})`}
               </button>
+            )}
+            {jobStatus && jobStatus.status !== "uploading" && (jobStatus.failed > 0 || jobStatus.status === "error" || jobStatus.status === "cancelled") && jobStatus.attempts >= jobStatus.maxAttempts && (
+              <span className="px-2 py-1 text-xs text-muted-foreground" role="status">
+                Retry limit reached · start a new upload
+              </span>
             )}
 
             {/* Delete selected */}

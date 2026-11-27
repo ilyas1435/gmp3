@@ -54,11 +54,12 @@ export interface ArchiveUploadResult {
 
 export interface ArchiveUploadJob {
   id: string;
-  status: "uploading" | "done" | "error";
+  status: "uploading" | "done" | "error" | "cancelled";
   conversionIds: number[];
   total: number;
   completed: number;
   failed: number;
+  attempts: number;
   currentFileId: number | null;
   currentFileFraction: number;
   results: ArchiveUploadResult[];
@@ -123,7 +124,7 @@ export const conversionsTable = defineTable<Conversion>("conversions", [
 export const settingsTable = defineTable<SettingRow>("settings", ["key", "value", "updatedAt"]);
 
 export const archiveUploadJobsTable = defineTable<ArchiveUploadJob>("archiveUploadJobs", [
-  "id", "status", "conversionIds", "total", "completed", "failed", "currentFileId",
+  "id", "status", "conversionIds", "total", "completed", "failed", "attempts", "currentFileId",
   "currentFileFraction", "results", "iaPageUrl", "identifier", "error",
   "createdAt", "updatedAt", "completedAt",
 ]);
@@ -198,6 +199,7 @@ function normalizeState(value: unknown): StateFile {
   })) as SettingRow[];
   const archiveUploadJobs = source.archiveUploadJobs.map((row) => ({
     ...row,
+    attempts: Number.isSafeInteger(row.attempts) && row.attempts >= 0 ? row.attempts : 0,
     createdAt: restoreDate(row.createdAt, "upload createdAt")!,
     updatedAt: restoreDate(row.updatedAt, "upload updatedAt")!,
     completedAt: restoreDate(row.completedAt, "upload completedAt", true),

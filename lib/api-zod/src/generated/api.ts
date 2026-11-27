@@ -504,6 +504,19 @@ export const GetUpdateStatusResponse = zod.object({
 });
 
 /**
+ * @summary Cancel an active Archive.org upload
+ */
+export const CancelArchiveUploadParams = zod.object({
+  jobId: zod.coerce.string(),
+});
+
+export const CancelArchiveUploadResponse = zod.object({
+  cancelled: zod.boolean(),
+  status: zod.enum(["cancelled"]),
+  attemptsRemaining: zod.number(),
+});
+
+/**
  * @summary List all conversions
  */
 export const listConversionsResponseSourceEntriesItemTitleMax = 500;

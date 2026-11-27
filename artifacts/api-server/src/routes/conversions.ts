@@ -1,8 +1,8 @@
 import { Router, type IRouter } from "express";
 import { spawn, execFileSync, execSync } from "child_process";
 import { availableParallelism } from "node:os";
-import { existsSync, mkdirSync, statSync, unlinkSync, renameSync, readdirSync, rmSync, writeFileSync } from "fs";
-import { basename, dirname, extname, join } from "path";
+import { existsSync, mkdirSync, statSync, unlinkSync, renameSync, readdirSync, rmSync, readFileSync, writeFileSync } from "fs";
+import { basename, dirname, extname, isAbsolute, join, relative, resolve } from "path";
 import { Readable } from "stream";
 import { pipeline } from "stream/promises";
 import archiver from "archiver";
@@ -1228,6 +1228,33 @@ function walkForAudio(dir: string): string[] {
   return result;
 }
 
+function getArchiveAudioFiles(extractDir: string): string[] {
+  const manifestPath = join(extractDir, ".gmp3-audio-manifest.json");
+  if (existsSync(manifestPath)) {
+    const entries: unknown = JSON.parse(readFileSync(manifestPath, "utf-8"));
+    if (!Array.isArray(entries) || !entries.every((entry) => typeof entry === "string")) {
+      throw new Error("Archive audio manifest is invalid");
+    }
+    const root = resolve(extractDir);
+    return entries.map((entry) => {
+      const filePath = resolve(root, entry);
+      const pathFromRoot = relative(root, filePath);
+      if (!entry || isAbsolute(entry) || pathFromRoot === ".." || pathFromRoot.startsWith(`..${process.platform === "win32" ? "\\" : "/"}`)) {
+        throw new Error("Archive audio manifest contains an unsafe path");
+      }
+      return filePath;
+    });
+  }
+
+  const audioFiles = walkForAudio(extractDir).sort();
+  if (audioFiles.length > 0) {
+    const manifestPathPart = `${manifestPath}.part`;
+    writeFileSync(manifestPathPart, JSON.stringify(audioFiles.map((filePath) => relative(extractDir, filePath))));
+    renameSync(manifestPathPart, manifestPath);
+  }
+  return audioFiles;
+}
+
 async function runArchiveConversion(jobId: number, url: string, job: Conversion): Promise<void> {
   const archiveExt = getArchiveExt(url);
   const archivePath = join(UPLOADS_DIR, `${jobId}_archive${archiveExt}`);
@@ -1250,8 +1277,9 @@ async function runArchiveConversion(jobId: number, url: string, job: Conversion)
     return;
   }
 
-  let audioFiles = existsSync(markerPath) ? walkForAudio(extractDir).sort() : [];
-  if (audioFiles.length === 0) {
+  const alreadyExtracted = existsSync(markerPath);
+  let audioFiles = alreadyExtracted ? getArchiveAudioFiles(extractDir) : [];
+  if (!alreadyExtracted) {
     await db.update(conversionsTable)
       .set({
         statusLabel: isNonEmptyFile(`${archivePath}.part`) ? "Resuming archive download..." : "Downloading archive...",
@@ -1286,7 +1314,7 @@ async function runArchiveConversion(jobId: number, url: string, job: Conversion)
     writeFileSync(markerPath, new Date().toISOString());
     safeUnlink(archivePath);
     throwIfCancelled(jobId);
-    audioFiles = walkForAudio(extractDir).sort();
+    audioFiles = getArchiveAudioFiles(extractDir);
   }
 
   if (audioFiles.length === 0) {
@@ -1325,6 +1353,7 @@ async function runArchiveConversion(jobId: number, url: string, job: Conversion)
     if (completedItems.has(i) && isNonEmptyFile(outputMp3)) {
       mp3Files[i] = outputMp3;
       completed++;
+      safeUnlink(audioFile);
       return;
     }
     completedItems.delete(i);
@@ -1345,10 +1374,15 @@ async function runArchiveConversion(jobId: number, url: string, job: Conversion)
       logger.warn({ jobId, audioFile, err: err?.message }, "Skipped archive audio track");
     }
 
+    let checkpointSaved = false;
     await saveMultiCheckpoint(jobId, completedItems, completed, failed, audioFiles.length, "tracks")
+      .then(() => { checkpointSaved = true; })
       .catch((checkpointError) => {
         logger.warn({ jobId, item: i + 1, err: (checkpointError as Error).message }, "Could not save archive track checkpoint");
       });
+    if (checkpointSaved && completedItems.has(i) && isNonEmptyFile(outputMp3)) {
+      safeUnlink(audioFile);
+    }
   });
 
   throwIfCancelled(jobId);
