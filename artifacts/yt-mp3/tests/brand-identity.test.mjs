@@ -18,6 +18,10 @@ test("browser title and favicon use the MP3Coffee identity", () => {
   assert.match(favicon, /#261A32/);
   assert.match(favicon, /#E9A563/);
   assert.match(favicon, /#FFF0D5/);
+  assert.match(mark, /M13\.5 25V19a10\.5 10\.5 0 0 1 21 0v6/);
+  assert.match(favicon, /M13\.5 25V19a10\.5 10\.5 0 0 1 21 0v6/);
+  assert.doesNotMatch(mark, /<circle cx="18\.3"/);
+  assert.doesNotMatch(favicon, /<circle cx="18\.3"/);
 });
 
 test("home and settings headers share the reusable SVG mark and brand name", () => {
