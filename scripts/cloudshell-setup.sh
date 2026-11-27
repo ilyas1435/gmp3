@@ -23,9 +23,8 @@ if ! command -v node >/dev/null 2>&1; then
   exit 1
 fi
 
-NODE_MAJOR="$(node -p 'Number(process.versions.node.split(".")[0])')"
-if [[ "$NODE_MAJOR" -lt 20 ]]; then
-  echo "Node.js 20 or newer is required; found $(node --version)." >&2
+if ! node -e 'const [major, minor] = process.versions.node.split(".").map(Number); const supported = (major === 20 && minor >= 19) || (major >= 22 && (major !== 22 || minor >= 12)); process.exit(supported ? 0 : 1)'; then
+  echo "Node.js 20.19+ or 22.12+ is required; found $(node --version)." >&2
   exit 1
 fi
 

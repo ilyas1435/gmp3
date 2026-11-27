@@ -8,6 +8,11 @@ for command_name in node pnpm python3 ffmpeg aria2c curl; do
   fi
 done
 
+if ! node -e 'const [major, minor] = process.versions.node.split(".").map(Number); const supported = (major === 20 && minor >= 19) || (major >= 22 && (major !== 22 || minor >= 12)); process.exit(supported ? 0 : 1)'; then
+  echo "Node.js 20.19+ or 22.12+ is required; found $(node --version). Run ./scripts/cloudshell-setup.sh after upgrading Node.js." >&2
+  exit 1
+fi
+
 API_PORT="${GMP3_API_PORT:-8081}"
 WEB_PORT="${GMP3_WEB_PORT:-8080}"
 LOG_REQUESTS="${GMP3_LOG_REQUESTS:-0}"

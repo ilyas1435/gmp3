@@ -5,7 +5,7 @@
 ## المتطلبات
 
 - Google Cloud Shell أو Ubuntu/Debian
-- Node.js 20 أو أحدث
+- Node.js 20.19+ أو 22.12+
 - pnpm 10
 - Python 3
 - `ffmpeg` و`aria2`
@@ -43,7 +43,7 @@ cd gmp3
 pnpm version:show
 ```
 
-للانتقال من الإصدار `1.0.4` إلى النسخة الحالية `1.0.5`، أوقف التطبيق بـ `Ctrl+C` ثم نفّذ:
+للانتقال من الإصدار `1.0.5` إلى النسخة الحالية `1.0.6`، أوقف التطبيق بـ `Ctrl+C` ثم نفّذ:
 
 ```bash
 pnpm update:cloudshell

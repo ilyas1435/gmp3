@@ -43,6 +43,11 @@ if ! command -v node >/dev/null 2>&1; then
   exit 1
 fi
 
+if ! node -e 'const [major, minor] = process.versions.node.split(".").map(Number); const supported = (major === 20 && minor >= 19) || (major >= 22 && (major !== 22 || minor >= 12)); process.exit(supported ? 0 : 1)'; then
+  echo "Node.js 20.19+ or 22.12+ is required; found $(node --version). Upgrade Node.js before updating." >&2
+  exit 1
+fi
+
 current_version="$(tr -d '[:space:]' < VERSION)"
 if [[ ! "$current_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
   echo "The local VERSION file is invalid: '${current_version}'." >&2
