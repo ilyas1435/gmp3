@@ -1,0 +1,31 @@
+const LANGUAGE_TAG = /^[a-z]{2,3}(?:-[a-z0-9]{2,8})*$/i;
+
+function audioChoices(filter: string): string[] {
+  const constraint = filter ? `[${filter}]` : "";
+  return [`bestaudio${constraint}`, `best${constraint}`];
+}
+
+/**
+ * Choose a requested YouTube dub first and the explicitly marked original
+ * track second. For an explicit Original selection, accept YouTube's marked
+ * default track and then yt-dlp's ordinary audio choice when YouTube omits
+ * track labels. A specific dub request never gets an unfiltered fallback.
+ */
+export function buildYouTubeAudioFormat(language: string | null | undefined): string {
+  const requested = language?.trim().toLowerCase() || "original";
+  const originalOnly = audioChoices("language_preference=10");
+  if (requested === "original") {
+    return [
+      ...originalOnly,
+      ...audioChoices("language_preference=5"),
+      ...audioChoices(""),
+    ].join("/");
+  }
+  if (!LANGUAGE_TAG.test(requested)) {
+    throw new Error(`Unsupported YouTube audio language: ${language}`);
+  }
+  return [
+    ...audioChoices(`language^=${requested}`),
+    ...originalOnly,
+  ].join("/");
+}

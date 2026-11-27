@@ -1,0 +1,2435 @@
+import { Router, type IRouter } from "express";
+import { spawn, execFileSync, execSync } from "child_process";
+import { availableParallelism } from "node:os";
+import { existsSync, mkdirSync, statSync, unlinkSync, renameSync, readdirSync, rmSync, writeFileSync } from "fs";
+import { basename, dirname, extname, join } from "path";
+import { Readable } from "stream";
+import { pipeline } from "stream/promises";
+import archiver from "archiver";
+import { createWriteStream } from "fs";
+import { jsonState as db, conversionsTable, eq, inArray, type Conversion } from "../lib/state-store";
+import {
+  CreateConversionBody,
+  GetConversionParams,
+  DownloadConversionParams,
+} from "@workspace/api-zod";
+import { logger } from "../lib/logger";
+import {
+  isYouTubeUrl,
+  isYouTubeChannelUrl,
+  buildYouTubeChannelTabUrl,
+  resolvePipedChannel,
+  extractYouTubeId,
+  extractYouTubePlaylistId,
+  fetchPipedVideo,
+  fetchPipedPlaylist,
+  fetchPlaylistTitleViaPage,
+  pickLowestBitrateAudio,
+  downloadPipedStream,
+  type PipedPlaylistResult,
+} from "../lib/piped";
+import { getRandomUserAgent } from "../lib/useragents";
+import { youtubePlaylistQueue } from "../lib/youtube-playlist-queue";
+import { fetchPublicChannelVideos, channelCacheKey, isPublicListingEntry } from "../lib/youtube-channel";
+import { buildYouTubeAudioFormat } from "../lib/youtube-audio-format";
+
+const router: IRouter = Router();
+
+const UPLOADS_DIR = join(process.cwd(), "uploads");
+if (!existsSync(UPLOADS_DIR)) mkdirSync(UPLOADS_DIR, { recursive: true });
+
+const BIN_DIR = join(process.cwd(), "bin");
+const YTDLP_BIN = join(BIN_DIR, "yt-dlp");
+export const COOKIES_FILE = join(process.cwd(), "cookies.txt");
+
+// Use the available CPU workers for independent playlist and channel tracks,
+// while capping fan-out so a batch does not create excessive YouTube traffic.
+const CPU_WORKERS = Math.max(1, Math.min(availableParallelism(), 4));
+const PLAYLIST_CONCURRENCY = CPU_WORKERS;
+const CHANNEL_CONCURRENCY = Math.min(PLAYLIST_CONCURRENCY, 2);
+const YTDLP_FRAGMENT_CONCURRENCY = 8;
+const FFMPEG_THREADS = 1;
+const MAX_ACTIVE_FFMPEG_PROCESSES = CPU_WORKERS;
+let aria2cAvailable: boolean | undefined;
+
+// Per-track download + convert timeout — generous to handle slow servers
+const TRACK_TIMEOUT_MS = 5 * 60 * 1000; // 5 minutes
+// Pace manually supplied multi-URL jobs; channel selections use the bounded
+// playlist concurrency above instead of serial per-video delays.
+const YOUTUBE_INTER_TRACK_DELAY_MS = 900;
+
+// ─── Active job tracking (for cancel) ───────────────────────────────────────
+
+interface ActiveJob {
+  procs: Set<ReturnType<typeof spawn>>;
+  aborters: Set<AbortController>;
+  cancelled: boolean;
+}
+const activeJobs = new Map<number, ActiveJob>();
+const checkpointTails = new Map<number, Promise<void>>();
+
+function registerProc(jobId: number, proc: ReturnType<typeof spawn>): ReturnType<typeof spawn> {
+  const job = activeJobs.get(jobId);
+  if (job) {
+    job.procs.add(proc);
+    proc.on("close", () => job.procs.delete(proc));
+  }
+  return proc;
+}
+
+function registerAborter(jobId: number): AbortController {
+  const ctrl = new AbortController();
+  const job = activeJobs.get(jobId);
+  if (job) job.aborters.add(ctrl);
+  return ctrl;
+}
+
+function releaseAborter(jobId: number, ctrl: AbortController): void {
+  activeJobs.get(jobId)?.aborters.delete(ctrl);
+}
+
+function throwIfCancelled(jobId: number): void {
+  if (activeJobs.get(jobId)?.cancelled) throw new Error("Cancelled");
+}
+
+interface FfmpegWaiter {
+  signal: AbortSignal;
+  resolve: () => void;
+  reject: (error: Error) => void;
+  onAbort: () => void;
+}
+
+let activeFfmpegProcesses = 0;
+const ffmpegWaiters: FfmpegWaiter[] = [];
+
+function makeFfmpegPermitRelease(): () => void {
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    while (ffmpegWaiters.length > 0) {
+      const next = ffmpegWaiters.shift()!;
+      next.signal.removeEventListener("abort", next.onAbort);
+      if (next.signal.aborted) {
+        next.reject(new Error("Cancelled"));
+        continue;
+      }
+      // Transfer this permit directly to the next waiting job.
+      next.resolve();
+      return;
+    }
+    activeFfmpegProcesses--;
+  };
+}
+
+async function acquireFfmpegPermit(jobId: number): Promise<() => void> {
+  throwIfCancelled(jobId);
+  if (activeFfmpegProcesses < MAX_ACTIVE_FFMPEG_PROCESSES) {
+    activeFfmpegProcesses++;
+    return makeFfmpegPermitRelease();
+  }
+
+  const controller = registerAborter(jobId);
+  let transferredPermit: (() => void) | undefined;
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const waiter: FfmpegWaiter = {
+        signal: controller.signal,
+        resolve,
+        reject,
+        onAbort: () => {
+          const index = ffmpegWaiters.indexOf(waiter);
+          if (index >= 0) ffmpegWaiters.splice(index, 1);
+          controller.signal.removeEventListener("abort", waiter.onAbort);
+          reject(new Error("Cancelled"));
+        },
+      };
+      controller.signal.addEventListener("abort", waiter.onAbort, { once: true });
+      ffmpegWaiters.push(waiter);
+    });
+    transferredPermit = makeFfmpegPermitRelease();
+    throwIfCancelled(jobId);
+    return transferredPermit;
+  } catch (error) {
+    transferredPermit?.();
+    throw error;
+  } finally {
+    releaseAborter(jobId, controller);
+  }
+}
+
+async function spawnFfmpegLimited(jobId: number, args: string[]): Promise<ReturnType<typeof spawn>> {
+  const releasePermit = await acquireFfmpegPermit(jobId);
+  try {
+    const proc = registerProc(jobId, spawn("ffmpeg", args));
+    proc.once("close", releasePermit);
+    proc.once("error", releasePermit);
+    return proc;
+  } catch (error) {
+    releasePermit();
+    throw error;
+  }
+}
+
+// ─── Cookies enabled state (togglable via settings) ───────────────────────
+
+let _cookiesEnabled = true;
+export function setCookiesEnabled(enabled: boolean): void { _cookiesEnabled = enabled; }
+export function getCookiesEnabled(): boolean { return _cookiesEnabled; }
+
+// ─── Generic retry helper (for 403/429/transient errors) ─────────────────
+
+async function withRetry<T>(
+  fn: () => Promise<T>,
+  retries = 3,
+  baseDelayMs = 2000,
+  label = "",
+): Promise<T> {
+  let lastErr: Error = new Error("Unknown");
+  for (let attempt = 1; attempt <= retries; attempt++) {
+    try {
+      return await fn();
+    } catch (e: any) {
+      lastErr = e;
+      const msg: string = e?.message ?? "";
+      // Never retry a cancellation — propagate immediately
+      if (msg === "Cancelled" || msg.includes("Cancelled")) throw e;
+      if (attempt === retries) break;
+      // Retry everything except hard "not available" signals that won't change
+      const isFatal = isPermanentAvailabilityError(msg);
+      if (isFatal) break;
+      const delay = Math.min(baseDelayMs * attempt, 8000);
+      logger.warn({ attempt, retries, label, err: msg, delayMs: delay }, "Retrying after error");
+      await new Promise((r) => setTimeout(r, delay));
+    }
+  }
+  throw lastErr;
+}
+
+function isPermanentAvailabilityError(message: string): boolean {
+  return /private video|video is private|members[\s.-]*only|sign in to confirm|not available in your country|video (?:is )?unavailable|removed by (?:the )?uploader/i.test(message);
+}
+
+function cancelJob(jobId: number): void {
+  const job = activeJobs.get(jobId);
+  if (!job) return;
+  job.cancelled = true;
+  for (const proc of job.procs) {
+    try { proc.kill("SIGTERM"); } catch (_) {}
+  }
+  for (const ctrl of job.aborters) {
+    try { ctrl.abort(); } catch (_) {}
+  }
+  job.procs.clear();
+  job.aborters.clear();
+  // Keep the cancellation marker until the runner's finally block. This is
+  // important for queued playlists and also lets an active runner observe the
+  // cancellation instead of reporting a process kill as a generic failure.
+}
+
+function isYouTubePlaylistOperation(
+  job: Pick<Conversion, "youtubeUrl" | "sourceUrls">,
+): boolean {
+  const urls = Array.isArray(job.sourceUrls) && job.sourceUrls.length > 0
+    ? job.sourceUrls
+    : [job.youtubeUrl];
+  return (isYouTubeChannelUrl(job.youtubeUrl) && Boolean(job.sourceUrls?.length))
+    || urls.some((url) => Boolean(extractYouTubePlaylistId(url)))
+    || (urls.length > 1 && urls.every((url) => isYouTubeUrl(url)));
+}
+
+// ─── Timeout helper for frozen tracks ────────────────────────────────────────
+
+async function withTrackTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeoutPromise = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`Track timed out after ${Math.round(ms / 1000)}s: ${label}`)), ms);
+  });
+  try {
+    const result = await Promise.race([promise, timeoutPromise]);
+    clearTimeout(timer);
+    return result;
+  } catch (e) {
+    clearTimeout(timer);
+    throw e;
+  }
+}
+
+// ─── Helpers ────────────────────────────────────────────────────────────────
+
+function getPythonPath(): string {
+  // Use the workspace's stable Python runtime. The old nix-profile Python 3.10
+  // candidate can be an unreleased/broken build that segfaults before yt-dlp
+  // starts, which surfaces as the misleading "exit code null" error.
+  return "python3";
+}
+
+function isAria2cAvailable(): boolean {
+  if (aria2cAvailable !== undefined) return aria2cAvailable;
+  try {
+    execFileSync("aria2c", ["--version"], { stdio: "ignore", timeout: 2000 });
+    aria2cAvailable = true;
+  } catch {
+    aria2cAvailable = false;
+  }
+  return aria2cAvailable;
+}
+
+function getAria2cArgs(): string[] {
+  if (!isAria2cAvailable()) return [];
+  return [
+    "--downloader", "aria2c",
+    "--downloader", "dash,m3u8:native",
+    "--downloader-args", "aria2c:-c -x8 -s8 -k1M --file-allocation=none --auto-file-renaming=false --allow-overwrite=true",
+  ];
+}
+
+// Player-client args per download server mode — bypass YouTube bot detection.
+// yt-dlp tries clients left-to-right and stops at the first that works.
+const PLAYER_CLIENT_ARGS: Record<string, string[]> = {
+  // Single-client modes (user-selectable)
+  // NOTE: tv_embedded is excluded because when combined with stale/expired cookies
+  // it causes "Requested format is not available" on every video. 
+  // If cookies are fresh, the user can use "best" mode which still works.
+  android:           ["--extractor-args", "youtube:player_client=android,web"],
+  ios:               ["--extractor-args", "youtube:player_client=ios,web"],
+  tv:                ["--extractor-args", "youtube:player_client=tv_embedded,web"],
+  mweb:              ["--extractor-args", "youtube:player_client=mweb,web"],
+  android_testsuite: ["--extractor-args", "youtube:player_client=android_testsuite,web"],
+  // "best" = yt-dlp tries all viable clients automatically; most robust option.
+  // tv_embedded is intentionally excluded because it fails when cookies are stale.
+  best: [
+    "--extractor-args",
+    "youtube:player_client=android_testsuite,ios,android,mweb,web",
+    "--geo-bypass",
+  ],
+};
+
+function runYtDlp(args: string[], extraArgs: string[] = []): ReturnType<typeof spawn> {
+  const cookieArgs = (_cookiesEnabled && existsSync(COOKIES_FILE) && !extraArgs.includes("--no-cookies")) ? ["--cookies", COOKIES_FILE] : [];
+  // Keep yt-dlp's own UA for YouTube so player-client and media-CDN headers stay aligned.
+  // Continue rotating browser UAs for other extractors.
+  const isYoutubeRequest = args.some((arg) => isYouTubeUrl(arg));
+  const uaArgs = extraArgs.some(a => a === "--user-agent") || isYoutubeRequest
+    ? []
+    : ["--user-agent", getRandomUserAgent()];
+  // Current yt-dlp builds disable JavaScript runtimes unless one is explicitly enabled.
+  // YouTube then exposes only storyboards, so select the installed Node runtime for YouTube.
+  const jsRuntimeArgs = isYoutubeRequest && !extraArgs.includes("--js-runtimes")
+    ? ["--js-runtimes", "node"]
+    : [];
+  // Always add geo-bypass unless already present
+  const geoArgs = extraArgs.includes("--geo-bypass") ? [] : ["--geo-bypass"];
+  // Avoid format-availability probes and noisy warnings unless explicitly overridden.
+  const perfArgs = [
+    ...(extraArgs.some((arg) => arg === "--no-check-formats" || arg === "--check-formats") ? [] : ["--no-check-formats"]),
+    ...(extraArgs.includes("--no-warnings") ? [] : ["--no-warnings"]),
+  ];
+  const finalArgs = [...cookieArgs, ...uaArgs, ...geoArgs, ...perfArgs, ...jsRuntimeArgs, ...extraArgs, ...args];
+  if (existsSync(YTDLP_BIN)) {
+    return spawn(getPythonPath(), [YTDLP_BIN, ...finalArgs]);
+  }
+  return spawn("yt-dlp", finalArgs);
+}
+
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function sanitizeFilename(name: string): string {
+  return name
+    .replace(/[<>:"/\\|?*\x00-\x1f]/g, "")
+    .replace(/\s+/g, "_")
+    .slice(0, 180)
+    .trim() || "audio";
+}
+
+function sanitizeDownloadFilename(name: string): string {
+  return name
+    .replace(/[<>:"/\\|?*\x00-\x1f]/g, "")
+    .replace(/\s+/g, " ")
+    .slice(0, 180)
+    .trim() || "audio";
+}
+
+function contentDisposition(filename: string): string {
+  const asciiOnly = filename.replace(/[^\x20-\x7e]/g, "_").replace(/["\\]/g, "_");
+  const encoded = encodeURIComponent(filename).replace(/'/g, "%27");
+  return `attachment; filename="${asciiOnly}"; filename*=UTF-8''${encoded}`;
+}
+
+function cleanJobFiles(jobId: number): void {
+  try {
+    const files = readdirSync(UPLOADS_DIR).filter(f => f.startsWith(`${jobId}_`) || f.startsWith(`${jobId}-`));
+    for (const f of files) {
+      try { unlinkSync(join(UPLOADS_DIR, f)); } catch (_) {}
+    }
+  } catch (_) {}
+}
+
+function safeUnlink(f: string): void {
+  try { if (f && existsSync(f)) unlinkSync(f); } catch (_) {}
+}
+
+function isNonEmptyFile(filePath: string): boolean {
+  try {
+    return statSync(filePath).isFile() && statSync(filePath).size > 0;
+  } catch {
+    return false;
+  }
+}
+
+function findCompletedMultiFile(jobId: number, itemIndex: number): string | undefined {
+  try {
+    const prefix = `${jobId}_multi${itemIndex}_`;
+    const match = readdirSync(UPLOADS_DIR)
+      .filter((file) => file.startsWith(prefix) && file.endsWith(".mp3") && !file.endsWith(".part.mp3"))
+      .sort()[0];
+    if (!match) return undefined;
+    const path = join(UPLOADS_DIR, match);
+    return isNonEmptyFile(path) ? path : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function removeStaleMultiPartialMp3Files(jobId: number, itemIndex: number): void {
+  try {
+    const prefix = `${jobId}_multi${itemIndex}_`;
+    for (const file of readdirSync(UPLOADS_DIR)) {
+      if (file.startsWith(prefix) && file.endsWith(".part.mp3")) safeUnlink(join(UPLOADS_DIR, file));
+    }
+  } catch {}
+}
+
+function findYtDlpOutput(outputTemplate: string): string | undefined {
+  const prefix = basename(outputTemplate).replace(/%\([^)]+\)s/g, "");
+  try {
+    const match = readdirSync(dirname(outputTemplate))
+      .filter((file) => file.startsWith(prefix) && !file.includes(".part"))
+      .sort()[0];
+    if (!match) return undefined;
+    const path = join(dirname(outputTemplate), match);
+    return isNonEmptyFile(path) ? path : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function isValidZip(filePath: string): boolean {
+  if (!isNonEmptyFile(filePath)) return false;
+  try {
+    execFileSync("unzip", ["-tq", filePath], { stdio: "ignore", timeout: 60_000 });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function downloadArchiveToFile(jobId: number, url: string, archivePath: string): Promise<void> {
+  const partialPath = `${archivePath}.part`;
+  const existingBytes = isNonEmptyFile(partialPath) ? statSync(partialPath).size : 0;
+  const ctrl = registerAborter(jobId);
+  try {
+    const response = await fetch(url, {
+      signal: ctrl.signal,
+      headers: existingBytes > 0 ? { Range: `bytes=${existingBytes}-` } : undefined,
+    });
+
+    if (response.status === 416 && isValidZip(partialPath)) {
+      renameSync(partialPath, archivePath);
+      return;
+    }
+    if (!response.ok || !response.body) {
+      throw new Error(`Download failed: HTTP ${response.status}`);
+    }
+
+    let offset = 0;
+    let expectedTotal = 0;
+    let flags: "a" | "w" = "w";
+    if (existingBytes > 0 && response.status === 206) {
+      const range = response.headers.get("content-range")?.match(/^bytes (\d+)-\d+\/(\d+)$/i);
+      if (!range || Number(range[1]) !== existingBytes) {
+        throw new Error("Archive server returned an invalid byte range; retry the download");
+      }
+      offset = existingBytes;
+      expectedTotal = Number(range[2]);
+      flags = "a";
+    } else {
+      // Servers that ignore Range must restart from byte zero, not append a
+      // second full copy to the partial file.
+      offset = 0;
+      expectedTotal = Number(response.headers.get("content-length")) || 0;
+    }
+
+    let received = offset;
+    const nodeStream = Readable.fromWeb(response.body as any);
+    nodeStream.on("data", (chunk: Buffer) => {
+      received += chunk.length;
+      if (expectedTotal > 0) {
+        const pct = Math.round((received / expectedTotal) * 17);
+        void db.update(conversionsTable)
+          .set({
+            statusLabel: `Downloading archive... ${Math.round((received / expectedTotal) * 100)}%`,
+            progress: 3 + pct,
+          })
+          .where(eq(conversionsTable.id, jobId))
+          .catch(() => {});
+      }
+    });
+    await pipeline(nodeStream, createWriteStream(partialPath, { flags }));
+
+    const actualBytes = statSync(partialPath).size;
+    if (expectedTotal > 0 && actualBytes !== expectedTotal) {
+      throw new Error(`Archive download incomplete (${actualBytes}/${expectedTotal} bytes); retry to resume`);
+    }
+    if (!isValidZip(partialPath)) {
+      safeUnlink(partialPath);
+      throw new Error("Downloaded archive is incomplete or invalid; retry the download");
+    }
+
+    renameSync(partialPath, archivePath);
+  } finally {
+    releaseAborter(jobId, ctrl);
+  }
+}
+
+async function createZipAtomically(zipPath: string, files: string[]): Promise<void> {
+  await createNamedZipAtomically(
+    zipPath,
+    files
+      .filter((file): file is string => typeof file === "string" && isNonEmptyFile(file))
+      .map((file) => ({ path: file, name: basename(file) })),
+  );
+}
+
+async function createNamedZipAtomically(
+  zipPath: string,
+  files: Array<{ path: string; name: string }>,
+): Promise<void> {
+  const partialPath = `${zipPath}.part`;
+  safeUnlink(partialPath);
+  await new Promise<void>((resolve, reject) => {
+    const output = createWriteStream(partialPath);
+    const archive = archiver("zip", { zlib: { level: 0 } });
+    let settled = false;
+    const fail = (error: Error) => {
+      if (settled) return;
+      settled = true;
+      output.destroy();
+      safeUnlink(partialPath);
+      reject(error);
+    };
+    output.on("close", () => {
+      if (settled) return;
+      try {
+        renameSync(partialPath, zipPath);
+        settled = true;
+        resolve();
+      } catch (error) {
+        fail(error as Error);
+      }
+    });
+    output.on("error", fail);
+    archive.on("error", fail);
+    archive.pipe(output);
+    for (const file of files) {
+      if (isNonEmptyFile(file.path)) archive.file(file.path, { name: file.name });
+    }
+    void archive.finalize().catch(fail);
+  });
+}
+
+async function saveMultiCheckpoint(
+  jobId: number,
+  completedItems: Set<number>,
+  completed: number,
+  failed: number,
+  totalItems: number,
+  noun = "URLs",
+  failedItems?: Map<number, Conversion["failedItems"][number]>,
+): Promise<void> {
+  const processed = completed + failed;
+  const values = {
+    completedItems: [...completedItems].sort((a, b) => a - b),
+    ...(failedItems ? { failedItems: [...failedItems.values()].sort((a, b) => a.index - b.index) } : {}),
+    statusLabel: failed > 0
+      ? `Processed ${completed}/${totalItems} (${failed} failed)`
+      : `Processed ${completed}/${totalItems} ${noun}`,
+    progress: Math.round((processed / totalItems) * 88),
+  };
+  const previous = checkpointTails.get(jobId) ?? Promise.resolve();
+  const next = previous.catch(() => {}).then(async () => {
+    await db.update(conversionsTable).set(values).where(eq(conversionsTable.id, jobId));
+  });
+  checkpointTails.set(jobId, next);
+  try {
+    await next;
+  } finally {
+    if (checkpointTails.get(jobId) === next) checkpointTails.delete(jobId);
+  }
+}
+
+function getFfmpegBitrateArgs(bitrate: number, bitrateType: string): string[] {
+  switch (bitrateType) {
+    case "cbr":
+      return ["-b:a", `${bitrate}k`, "-minrate", `${bitrate}k`, "-maxrate", `${bitrate}k`, "-bufsize", `${bitrate * 2}k`];
+    case "vbr": {
+      const qMap: Record<number, number> = { 8: 9, 16: 9, 32: 8, 64: 6, 128: 2, 192: 1, 320: 0 };
+      const closest = Object.keys(qMap).map(Number).sort((a, b) => Math.abs(a - bitrate) - Math.abs(b - bitrate))[0];
+      return ["-q:a", String(qMap[closest] ?? 9)];
+    }
+    default:
+      return ["-b:a", `${bitrate}k`];
+  }
+}
+
+function buildAtempoChain(speed: number): string {
+  if (speed <= 0 || Math.abs(speed - 1) < 0.001) return "";
+  const filters: string[] = [];
+  let remaining = speed;
+  while (remaining > 2.0) { filters.push("atempo=2.0"); remaining /= 2.0; }
+  while (remaining < 0.5) { filters.push("atempo=0.5"); remaining /= 0.5; }
+  filters.push(`atempo=${remaining.toFixed(4)}`);
+  return filters.join(",");
+}
+
+// ─── yt-dlp wrappers ─────────────────────────────────────────────────────────
+
+async function fetchTitle(url: string): Promise<string> {
+  return new Promise((resolve) => {
+    const proc = runYtDlp(["--no-playlist", "--no-warnings", "--no-check-formats", "--print", "%(title)s", url]);
+    let out = "";
+    proc.stdout?.on("data", (chunk: Buffer) => { out += chunk.toString(); });
+    proc.stderr?.on("data", () => {});
+    proc.on("close", () => resolve(out.trim().split("\n")[0] ?? ""));
+    proc.on("error", () => resolve(""));
+  });
+}
+
+async function downloadSingleAttempt(
+  jobId: number,
+  url: string,
+  outputTemplate: string,
+  onProgress?: (pct: number) => void,
+  extraArgs: string[] = [],
+  audioFormat = buildYouTubeAudioFormat("original"),
+  useAria2c = true,
+): Promise<string> {
+  // YouTube format fields (worstaudio, language_preference, etc.) must never be
+  // sent to other extractors. Sites such as Internet Archive expose arbitrary
+  // format IDs, so use the lowest generic audio format there.
+  const format = isYouTubeUrl(url) ? audioFormat : "worstaudio/worst";
+  const dlArgs = [
+    "--no-playlist", "--no-warnings",
+    "-f", format,
+    ...(isYouTubeUrl(url) ? ["--format-sort-force", "-S", "+abr,+size,+asr,+tbr"] : []),
+    // Download the selected source as-is; FFmpeg encodes the final MP3 once.
+    // This avoids a redundant extraction pass and saves both time and disk space.
+    "-N", String(YTDLP_FRAGMENT_CONCURRENCY),
+    "--buffer-size", "1M",
+    "--socket-timeout", "15",
+    "--retries", "5",
+    "--fragment-retries", "5",
+    // Keep yt-dlp's resumable .part file; it promotes the file only after a
+    // successful download, so a restart never treats a partial source as done.
+    "--print", "after_move:filepath",
+    "--newline", "--progress",
+    "-o", outputTemplate,
+    url,
+  ];
+
+
+  return new Promise((resolve, reject) => {
+    const downloaderArgs = useAria2c ? getAria2cArgs() : [];
+    // Check only selected candidates and advance to the next small format when
+    // a CDN stream cannot be fetched. Other extractors retain their old policy.
+    const checkArgs = isYouTubeUrl(url) ? ["--check-formats"] : [];
+    const dl = registerProc(jobId, runYtDlp(dlArgs, [...extraArgs, ...downloaderArgs, ...checkArgs]));
+    let rawFile = "";
+    const allLines: string[] = [];
+
+    const handleLine = (line: string) => {
+      const t = line.trim();
+      if (!t) return;
+      if (allLines.length >= 40) allLines.shift();
+      allLines.push(t);
+      if (onProgress) {
+        const m = t.match(/(\d+(?:\.\d+)?)%/);
+        if (m) onProgress(parseFloat(m[1]));
+      }
+      const destMatch = t.match(/\[ExtractAudio\] Destination: (.+)/);
+      if (destMatch) rawFile = destMatch[1].trim();
+      const mergeMatch = t.match(/\[Merger\] Merging formats into "(.+)"/);
+      if (mergeMatch) rawFile = mergeMatch[1].trim();
+      const dlDestMatch = t.match(/\[download\] Destination: (.+)/);
+      if (dlDestMatch && !rawFile) rawFile = dlDestMatch[1].trim();
+      if (existsSync(t) && isNonEmptyFile(t)) rawFile = t;
+    };
+
+    dl.stdout?.on("data", (c: Buffer) => c.toString().split("\n").forEach(handleLine));
+    dl.stderr?.on("data", (c: Buffer) => c.toString().split("\n").forEach(handleLine));
+
+    dl.on("close", (code, signal) => {
+      if (activeJobs.get(jobId)?.cancelled) { reject(new Error("Cancelled")); return; }
+      if (code === null) {
+        reject(new Error(`yt-dlp terminated${signal ? ` by ${signal}` : " unexpectedly"}`));
+        return;
+      }
+      if (code !== 0) {
+        // Find the most useful error line — prefer lines with ERROR:, then any non-progress line
+        const errLine = allLines.slice().reverse().find(l => /^ERROR:/i.test(l))
+          ?? allLines.slice().reverse().find(l => !/^\[download\]/.test(l) && !/^\d+\.\d+%/.test(l))
+          ?? allLines[allLines.length - 1];
+        const cleaned = errLine
+          ? errLine.replace(/^ERROR:\s*/i, "").replace(/^\[[^\]]+\]\s*/, "").trim()
+          : "";
+        logger.warn({ jobId, url, code, lastLines: allLines.slice(-6) }, "yt-dlp failed");
+        reject(new Error(cleaned ? `yt-dlp: ${cleaned}` : `yt-dlp exited with code ${code}`));
+        return;
+      }
+
+      if (!rawFile || !isNonEmptyFile(rawFile)) rawFile = findYtDlpOutput(outputTemplate) ?? "";
+
+      if (!rawFile || !isNonEmptyFile(rawFile)) {
+        reject(new Error(`Downloaded audio file not found. Template: ${outputTemplate}`));
+        return;
+      }
+      resolve(rawFile);
+    });
+
+    dl.on("error", reject);
+  });
+}
+
+async function downloadSingle(
+  jobId: number,
+  url: string,
+  outputTemplate: string,
+  onProgress?: (pct: number) => void,
+  extraArgs: string[] = [],
+  audioFormat = buildYouTubeAudioFormat("original"),
+): Promise<string> {
+  let useAria2c = isAria2cAvailable();
+  let lastError: unknown;
+  try {
+    return await downloadSingleAttempt(jobId, url, outputTemplate, onProgress, extraArgs, audioFormat, useAria2c);
+  } catch (error) {
+    lastError = error;
+    let message = error instanceof Error ? error.message : String(error);
+    if (activeJobs.get(jobId)?.cancelled || message === "Cancelled") throw error;
+
+    if (useAria2c && !isPermanentAvailabilityError(message) && !/requested format is not available/i.test(message)) {
+      logger.warn({ jobId, url, err: message }, "aria2c download failed; retrying with yt-dlp's native downloader");
+      useAria2c = false;
+      try {
+        return await downloadSingleAttempt(jobId, url, outputTemplate, onProgress, extraArgs, audioFormat, false);
+      } catch (nativeError) {
+        lastError = nativeError;
+        message = nativeError instanceof Error ? nativeError.message : String(nativeError);
+        if (activeJobs.get(jobId)?.cancelled || message === "Cancelled") throw nativeError;
+      }
+    }
+
+    const isYoutube = isYouTubeUrl(url);
+    const selectedFormat = isYoutube ? audioFormat : "worstaudio/worst";
+    const fallbackFormat = isYoutube ? buildYouTubeAudioFormat("original") : "worst";
+    if (isYoutube && /requested format is not available/i.test(message)) {
+      const audioReason = selectedFormat === fallbackFormat
+        ? "YouTube did not expose a downloadable audio format for this video; it may be unavailable or blocked."
+        : "The selected YouTube audio language and the original audio are not available.";
+      throw new Error(`${audioReason} No other language was downloaded.`);
+    }
+    throw lastError;
+  }
+}
+
+async function convertToMp3(
+  jobId: number,
+  rawFile: string,
+  outputMp3: string,
+  job: { bitrate: number; bitrateType: string; sampleRate: number; channels: number; speed: number },
+  onProgress?: (frac: number) => void,
+): Promise<void> {
+  const atempo = buildAtempoChain(job.speed);
+  const filterArgs = atempo ? ["-filter:a", atempo] : [];
+  const partialOutput = outputMp3.endsWith(".part.mp3")
+    ? outputMp3
+    : outputMp3.replace(/\.mp3$/i, ".part.mp3");
+  const ffArgs = [
+    "-i", rawFile,
+    "-vn",
+    ...filterArgs,
+    "-ar", job.sampleRate.toString(),
+    "-ac", job.channels === 1 ? "1" : "2",
+    ...getFfmpegBitrateArgs(job.bitrate, job.bitrateType),
+    "-codec:a", "libmp3lame",
+    // LAME level 9 prioritizes encoding speed; the low-bitrate profile already
+    // controls the requested output size and quality.
+    "-compression_level", "9",
+    "-threads", String(FFMPEG_THREADS),
+    "-y", partialOutput,
+  ];
+
+  const ff = await spawnFfmpegLimited(jobId, ffArgs);
+  try {
+    await new Promise<void>((resolve, reject) => {
+    let duration = 0;
+
+    ff.stderr?.on("data", (chunk: Buffer) => {
+      const text = chunk.toString();
+      const durMatch = text.match(/Duration:\s*(\d+):(\d+):(\d+\.\d+)/);
+      if (durMatch) {
+        duration = parseInt(durMatch[1]) * 3600 + parseInt(durMatch[2]) * 60 + parseFloat(durMatch[3]);
+      }
+      const timeMatch = text.match(/time=(\d+):(\d+):(\d+\.\d+)/);
+      if (timeMatch && duration > 0 && onProgress) {
+        const cur = parseInt(timeMatch[1]) * 3600 + parseInt(timeMatch[2]) * 60 + parseFloat(timeMatch[3]);
+        onProgress(Math.min(cur / duration, 1));
+      }
+    });
+
+    ff.on("close", (code) => {
+      if (activeJobs.get(jobId)?.cancelled) { reject(new Error("Cancelled")); return; }
+      if (code === 0) resolve();
+      else reject(new Error(`ffmpeg exited with code ${code}`));
+    });
+    ff.on("error", reject);
+    });
+    if (partialOutput !== outputMp3) renameSync(partialOutput, outputMp3);
+  } catch (error) {
+    safeUnlink(partialOutput);
+    throw error;
+  }
+}
+
+
+async function detectPlaylistEntries(
+  url: string,
+  limit?: number,
+): Promise<{ id: string; title: string; url: string }[] | null> {
+  const playlistEndArgs = Number.isFinite(limit) && limit! > 0
+    ? ["--playlist-end", String(Math.floor(limit!))]
+    : [];
+  return new Promise((resolve) => {
+    const proc = runYtDlp([
+      "--flat-playlist",
+      ...playlistEndArgs,
+      "--no-warnings",
+      "--no-check-formats",
+      "--print", "%(id)s\t%(title)s\t%(url)s",
+      url,
+    ]);
+    let output = "";
+    proc.stdout?.on("data", (c: Buffer) => { output += c.toString(); });
+
+    proc.on("close", (code) => {
+      const lines = output.trim().split("\n").filter(Boolean);
+      const entries = lines.map(line => {
+        const parts = line.split("\t");
+        return { id: parts[0] ?? "", title: parts[1] ?? "", url: parts[2] ?? "" };
+      }).filter(e => e.id && e.url);
+
+      // هنا المفتاح: هل هناك احتمالية لوجود المزيد؟
+      // إذا كان العدد 100 بالضبط، فهذا يعني غالباً أن هناك pagination لم يتم جلبه
+      if (entries.length >= 100) {
+        // نصيحة: إذا استمرت المشكلة هنا، يجب إضافة "--playlist-random" 
+        // أو التحقق من وجود ملف cookies.txt في المجلد الرئيسي
+      }
+
+      resolve(entries.length > 0 ? entries : null);
+    });
+
+    proc.on("error", () => resolve(null));
+  });
+}
+
+
+async function fetchPlaylistTitleViaYtDlp(url: string): Promise<string | undefined> {
+  return new Promise((resolve) => {
+    const proc = runYtDlp(["--flat-playlist", "--no-playlist-items", "--no-warnings", "--no-check-formats", "--print", "%(playlist_title)s", url]);
+    let output = "";
+    proc.stdout?.on("data", (c: Buffer) => { output += c.toString(); });
+    proc.stderr?.on("data", () => {});
+    proc.on("close", () => {
+      const title = output.trim().split("\n")[0]?.trim();
+      resolve(title && title !== "NA" && title !== "None" ? title : undefined);
+    });
+    proc.on("error", () => resolve(undefined));
+  });
+}
+
+// ─── Smart wrappers: prefer Piped for YouTube (bypasses bot detection) ──────
+
+interface PlaylistMeta {
+  entries: { id: string; title: string; url: string }[];
+  name?: string;
+}
+
+// In-memory cache for playlist-info scans to speed up repeated URL checks
+const playlistInfoCache = new Map<string, { meta: PlaylistMeta | null; ts: number; error?: string }>();
+const PLAYLIST_INFO_CACHE_TTL_MS = 5 * 60_000; // 5 minutes for successful scans
+const PLAYLIST_INFO_EMPTY_CACHE_TTL_MS = 15_000; // brief negative cache for transient failures
+
+function deriveNameFromUrl(url: string): string | undefined {
+  try {
+    const u = new URL(url);
+    // Don't use the raw `list=` playlist ID as a name — it's not human-readable.
+    // Returning undefined here lets callers fall through to a friendlier default
+    // like "Playlist (N tracks)".
+    if (u.searchParams.get("list")) return undefined;
+    const parts = u.pathname.split("/").filter(Boolean);
+    const last = parts[parts.length - 1];
+    return last ? decodeURIComponent(last).replace(/[-_]/g, " ") : undefined;
+  } catch { return undefined; }
+}
+
+// YouTube's innertube continuation page size — if a source returns exactly
+// this many items, it's a strong signal that pagination stopped early
+// (broken `nextpage` cursor, instance quirk, etc.) rather than the playlist
+// genuinely having 100 items. We cross-check against the other source in
+// that case instead of trusting it blindly.
+const SUSPICIOUS_PAGE_SIZE = 100;
+
+async function detectYouTubeChannelEntries(
+  url: string,
+  sort: "latest" | "popular",
+  limit: number,
+): Promise<PlaylistMeta | null> {
+  try {
+    return await fetchPublicChannelVideos(buildYouTubeChannelTabUrl(url, sort), sort, limit);
+  } catch (error) {
+    // A popular-source failure must never silently substitute latest uploads.
+    if (sort === "popular" || (error instanceof Error && error.name === "TimeoutError")) throw error;
+    logger.warn({ err: (error as Error).message }, "Public channel tab failed; trying latest public uploads");
+    const channel = await resolvePipedChannel(url);
+    if (!channel?.id) throw error;
+    return { entries: await detectPublicUploads(channel.id, limit), name: channel.name || undefined };
+  }
+}
+
+async function detectPublicUploads(channelId: string, limit: number): Promise<PlaylistMeta["entries"]> {
+  return new Promise((resolve, reject) => {
+    const proc = runYtDlp([
+      "--flat-playlist", "--lazy-playlist", "--dump-json", "--skip-download",
+      `https://www.youtube.com/playlist?list=UU${channelId.slice(2)}`,
+    ], ["--no-cookies"]);
+    const entries: PlaylistMeta["entries"] = [];
+    const seen = new Set<string>();
+    let buffer = "";
+    let timedOut = false;
+    const timer = setTimeout(() => { timedOut = true; proc.kill("SIGTERM"); }, 15_000);
+    const consume = (line: string) => {
+      if (!line.trim() || entries.length >= limit) return;
+      try {
+        const entry = JSON.parse(line);
+        if (!isPublicListingEntry(entry) || !/^[\w-]{11}$/.test(entry.id ?? "") || seen.has(entry.id)) return;
+        seen.add(entry.id);
+        entries.push({
+          id: entry.id, title: entry.title || `Video ${entry.id}`,
+          url: `https://www.youtube.com/watch?v=${entry.id}`,
+        });
+        if (entries.length === limit) proc.kill("SIGTERM");
+      } catch { /* Ignore non-JSON diagnostic lines, never partial JSON records. */ }
+    };
+    proc.stdout?.setEncoding("utf8");
+    proc.stdout?.on("data", (chunk: string) => {
+      buffer += chunk;
+      const lines = buffer.split("\n");
+      buffer = lines.pop() ?? "";
+      lines.forEach(consume);
+    });
+    proc.stderr?.on("data", () => {});
+    proc.on("close", (code) => {
+      clearTimeout(timer);
+      consume(buffer);
+      if (timedOut || (code !== 0 && entries.length < limit)) {
+        reject(new Error("Could not finish listing public uploads. Please try again."));
+      } else {
+        resolve(entries);
+      }
+    });
+    proc.on("error", (error) => { clearTimeout(timer); reject(error); });
+  });
+}
+
+async function detectPlaylistEntriesSmart(url: string): Promise<PlaylistMeta | null> {
+  const ytPlaylistId = extractYouTubePlaylistId(url);
+  if (ytPlaylistId) {
+    let pipedResult: PipedPlaylistResult | null = null;
+    try {
+      pipedResult = await fetchPipedPlaylist(ytPlaylistId);
+    } catch (e) {
+      logger.warn({ url, err: (e as Error).message }, "Piped playlist failed, falling back to yt-dlp");
+    }
+
+    const pipedItems = pipedResult?.items ?? [];
+    const pipedLooksTruncated = pipedItems.length === SUSPICIOUS_PAGE_SIZE;
+
+    // Fast path: Piped returned a believable (non-100, non-empty) count — trust it, no extra calls.
+    if (pipedItems.length > 1 && !pipedLooksTruncated) {
+      const name = pipedResult!.name
+        || await fetchPlaylistTitleViaYtDlp(url).catch(() => undefined)
+        || await fetchPlaylistTitleViaPage(ytPlaylistId).catch(() => undefined);
+      return { entries: pipedItems, name: name || deriveNameFromUrl(url) };
+    }
+
+    // Piped failed, returned ≤1 item, or hit the suspicious 100-item cap — cross-check with yt-dlp,
+    // which paginates the full playlist independently of Piped's instance/cursor behavior.
+    const [ytEntries, ytTitle] = await Promise.all([
+      detectPlaylistEntries(url),
+      fetchPlaylistTitleViaYtDlp(url),
+    ]);
+
+    const ytCount = ytEntries?.length ?? 0;
+    const pipedCount = pipedItems.length;
+    if (pipedLooksTruncated && ytCount <= pipedCount) {
+      logger.warn({ url, pipedCount, ytCount }, "Piped playlist count looked truncated at 100, but yt-dlp didn't return more");
+    }
+
+    const finalEntries = ytCount > pipedCount ? ytEntries : (pipedCount > 0 ? pipedItems : ytEntries);
+    if (!finalEntries || finalEntries.length === 0) return null;
+
+    const resolvedName = pipedResult?.name
+      || ytTitle
+      || await fetchPlaylistTitleViaPage(ytPlaylistId).catch(() => undefined);
+    return { entries: finalEntries, name: resolvedName || deriveNameFromUrl(url) };
+  }
+  // Not a YouTube playlist URL (no `list=` param): non-YouTube sites handled below
+  if (isYouTubeUrl(url)) return null; // single YouTube video
+  // For non-YouTube (e.g. Archive.org), fetch entries and playlist title concurrently
+  const [entries, nonYtTitle] = await Promise.all([
+    detectPlaylistEntries(url),
+    fetchPlaylistTitleViaYtDlp(url),
+  ]);
+  return entries ? { entries, name: nonYtTitle || deriveNameFromUrl(url) } : null;
+}
+
+async function fetchTitleSmart(url: string): Promise<string> {
+  const id = extractYouTubeId(url);
+  if (id) {
+    try {
+      const v = await fetchPipedVideo(id);
+      if (v.title) return v.title;
+    } catch (e) {
+      logger.debug({ url, err: (e as Error).message }, "Piped title fetch failed; trying yt-dlp");
+    }
+  }
+  return fetchTitle(url);
+}
+
+/**
+ * downloadServer options:
+ *   "auto"             — Piped → Invidious → yt-dlp best-clients → direct
+ *   "piped"            — Piped only
+ *   "invidious"        — Invidious only
+ *   "best"             — yt-dlp cycling all player clients
+ *   "android"          — yt-dlp Android client
+ *   "android_testsuite"— yt-dlp Android test suite client
+ *   "ios"              — yt-dlp iOS client
+ *   "tv"               — yt-dlp TV Embedded client
+ *   "mweb"             — yt-dlp Mobile Web client
+ *   "direct"           — yt-dlp, no client override
+ */
+async function downloadSingleSmart(
+  jobId: number,
+  url: string,
+  outputTemplate: string,
+  downloadServer: string,
+  onProgress?: (pct: number) => void,
+  opts: { skipStreaming?: boolean; audioLanguage?: string } = {},
+): Promise<string> {
+  const audioFormat = buildYouTubeAudioFormat(opts.audioLanguage ?? "original");
+  const id = extractYouTubeId(url);
+  const isYoutube = !!id;
+  // yt-dlp-only modes — skip all streaming backends
+  if (isYoutube && downloadServer in PLAYER_CLIENT_ARGS) {
+    return downloadSingle(jobId, url, outputTemplate, onProgress, PLAYER_CLIENT_ARGS[downloadServer], audioFormat);
+  }
+  if (downloadServer === "direct") {
+    try {
+      return await downloadSingle(jobId, url, outputTemplate, onProgress, [], audioFormat);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (!isYoutube || !/HTTP Error 403:\s*Forbidden/i.test(message)) throw error;
+      throwIfCancelled(jobId);
+      logger.warn({ jobId, url }, "Direct YouTube download was forbidden; retrying alternate player clients");
+      return downloadSingle(jobId, url, outputTemplate, onProgress, PLAYER_CLIENT_ARGS.best, audioFormat);
+    }
+  }
+
+  // Invidious-only mode: no instances are currently available, fall back to yt-dlp
+  if (downloadServer === "invidious") {
+    logger.warn({ jobId, url }, "Invidious mode selected but no instances available; using yt-dlp");
+    return downloadSingle(jobId, url, outputTemplate, onProgress, isYoutube ? PLAYER_CLIENT_ARGS.best : [], audioFormat);
+  }
+
+  // Piped doesn't expose language-tagged tracks — skip it when a non-original language is requested
+  const useLanguageFilter = !!opts.audioLanguage && opts.audioLanguage !== "original";
+
+  // Streaming paths (Piped only) — skipped when caller already tried them upstream or language filter requested
+  // Do not use Piped for an explicit original-language request. Piped returns its
+  // preferred stream and can select a dub; yt-dlp is required for exact track choice.
+  const useExactOriginal = !opts.audioLanguage || opts.audioLanguage === "original";
+  if (!opts.skipStreaming && !useLanguageFilter && !useExactOriginal && id) {
+    // Piped path
+    try {
+      const v = await fetchPipedVideo(id);
+      throwIfCancelled(jobId);
+      const audio = pickLowestBitrateAudio(v.audioStreams);
+      const ctrl = registerAborter(jobId);
+      try {
+        const outBase = outputTemplate.replace(/\.%\(ext\)s$/, "");
+        const dl = await downloadPipedStream(audio, outBase, { signal: ctrl.signal, onProgress });
+        return dl.filePath;
+      } finally {
+        releaseAborter(jobId, ctrl);
+      }
+    } catch (e: any) {
+      if (e?.name === "AbortError" || activeJobs.get(jobId)?.cancelled) throw new Error("Cancelled");
+      logger.warn({ jobId, url, err: e?.message }, "Piped failed, falling back to yt-dlp");
+    }
+  }
+
+  // yt-dlp: for YouTube use all viable player clients; for others use plain download
+  if (id) {
+    try {
+      throwIfCancelled(jobId);
+      return await downloadSingle(jobId, url, outputTemplate, onProgress, PLAYER_CLIENT_ARGS.best, audioFormat);
+    } catch (e: any) {
+      if (e?.message === "Cancelled" || activeJobs.get(jobId)?.cancelled) throw e;
+      if (id && isPermanentAvailabilityError(e?.message ?? String(e))) throw e;
+      logger.warn({ jobId, url, err: e?.message }, "All-clients yt-dlp failed, trying plain fallback");
+    }
+  }
+
+  // Final fallback: plain yt-dlp (non-YouTube or all clients failed)
+  return downloadSingle(jobId, url, outputTemplate, onProgress, [], audioFormat);
+}
+
+// ─── Pipe Piped audio stream directly to ffmpeg (no temp file) ──────────────
+
+async function pipePipedStreamToMp3(
+  jobId: number,
+  audioUrl: string,
+  duration: number,
+  outputMp3: string,
+  job: { bitrate: number; bitrateType: string; sampleRate: number; channels: number; speed: number },
+  onProgress?: (frac: number) => void,
+): Promise<void> {
+  const atempo = buildAtempoChain(job.speed);
+  const filterArgs = atempo ? ["-filter:a", atempo] : [];
+  const partialOutput = outputMp3.replace(/\.mp3$/i, ".part.mp3");
+  const ffArgs = [
+    "-i", "pipe:0",
+    "-vn",
+    ...filterArgs,
+    "-ar", job.sampleRate.toString(),
+    "-ac", job.channels === 1 ? "1" : "2",
+    ...getFfmpegBitrateArgs(job.bitrate, job.bitrateType),
+    "-codec:a", "libmp3lame",
+    "-compression_level", "9",
+    "-threads", String(FFMPEG_THREADS),
+    "-y", partialOutput,
+  ];
+
+  const ctrl = registerAborter(jobId);
+  try {
+    const fetchRes = await fetch(audioUrl, {
+      signal: ctrl.signal,
+      headers: { "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36" },
+    });
+    if (!fetchRes.ok || !fetchRes.body) {
+      throw new Error(`Audio CDN returned HTTP ${fetchRes.status}`);
+    }
+
+    const ff = await spawnFfmpegLimited(jobId, ffArgs);
+
+    ff.stderr?.on("data", (chunk: Buffer) => {
+      const text = chunk.toString();
+      const m = text.match(/time=(\d+):(\d+):(\d+\.\d+)/);
+      if (m && duration > 0 && onProgress) {
+        const cur = parseInt(m[1]) * 3600 + parseInt(m[2]) * 60 + parseFloat(m[3]);
+        onProgress(Math.min(cur / duration, 1));
+      }
+    });
+
+    if (!ff.stdin) {
+      throw new Error("ffmpeg stdin is unavailable");
+    }
+    Readable.fromWeb(fetchRes.body as any).pipe(ff.stdin);
+
+    await new Promise<void>((resolve, reject) => {
+      ff.on("close", (code) => {
+        if (activeJobs.get(jobId)?.cancelled) { reject(new Error("Cancelled")); return; }
+        if (code === 0) resolve();
+        else reject(new Error(`ffmpeg exited with code ${code}`));
+      });
+      ff.on("error", reject);
+    });
+    renameSync(partialOutput, outputMp3);
+  } catch (error) {
+    safeUnlink(partialOutput);
+    throw error;
+  } finally {
+    releaseAborter(jobId, ctrl);
+  }
+}
+
+// ─── Archive URL detection & conversion (ZIP → audio files → MP3 ZIP) ───────
+
+const ARCHIVE_MEDIA_EXTS = new Set([
+  // Audio formats
+  ".mp3", ".flac", ".wav", ".ogg", ".m4a", ".aac", ".opus", ".wma", ".aiff", ".ape", ".wv", ".dsf", ".dts",
+  // Video formats (extracted to audio via ffmpeg)
+  ".mp4", ".m4v", ".avi", ".mkv", ".mov", ".qt", ".webm", ".flv", ".f4v", ".wmv", ".mpg", ".mpeg", ".ts", ".vob", ".3gp", ".ogv", ".divx", ".xvid", ".rm", ".rmvb", ".asf", ".dv",
+]);
+
+function isArchiveUrl(url: string): boolean {
+  try {
+    const p = new URL(url).pathname.toLowerCase();
+    return [".zip", ".rar", ".7z", ".tar.gz", ".tar.bz2"].some((e) => p.endsWith(e));
+  } catch { return false; }
+}
+
+function getArchiveExt(url: string): string {
+  try {
+    const p = new URL(url).pathname.toLowerCase();
+    if (p.endsWith(".tar.gz")) return ".tar.gz";
+    if (p.endsWith(".tar.bz2")) return ".tar.bz2";
+    return extname(p) || ".zip";
+  } catch { return ".zip"; }
+}
+
+function walkForAudio(dir: string): string[] {
+  const result: string[] = [];
+  try {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const full = join(dir, entry.name);
+      if (entry.isDirectory()) result.push(...walkForAudio(full));
+      else if (ARCHIVE_MEDIA_EXTS.has(extname(entry.name).toLowerCase())) result.push(full);
+    }
+  } catch {}
+  return result;
+}
+
+async function runArchiveConversion(jobId: number, url: string, job: Conversion): Promise<void> {
+  const archiveExt = getArchiveExt(url);
+  const archivePath = join(UPLOADS_DIR, `${jobId}_archive${archiveExt}`);
+  const markerPath = join(UPLOADS_DIR, `${jobId}_archive_extracted.complete`);
+  const extractDir = join(UPLOADS_DIR, `${jobId}_extracted`);
+  const zipPath = join(UPLOADS_DIR, `${jobId}_archive_mp3.zip`);
+
+  if (isValidZip(zipPath)) {
+    const totalSize = statSync(zipPath).size;
+    await db.update(conversionsTable)
+      .set({
+        status: "done",
+        statusLabel: `Done (${formatBytes(totalSize)})`,
+        progress: 100,
+        zipPath,
+        fileSizeBytes: totalSize,
+        completedAt: new Date(),
+      })
+      .where(eq(conversionsTable.id, jobId));
+    return;
+  }
+
+  let audioFiles = existsSync(markerPath) ? walkForAudio(extractDir).sort() : [];
+  if (audioFiles.length === 0) {
+    await db.update(conversionsTable)
+      .set({
+        statusLabel: isNonEmptyFile(`${archivePath}.part`) ? "Resuming archive download..." : "Downloading archive...",
+        progress: isNonEmptyFile(`${archivePath}.part`) ? Math.min(20, job.progress ?? 3) : 3,
+      })
+      .where(eq(conversionsTable.id, jobId));
+
+    if (!isValidZip(archivePath)) {
+      safeUnlink(archivePath);
+      if (archiveExt !== ".zip") {
+        throw new Error(`Only ZIP archives are supported (got ${archiveExt}). RAR/7z support coming soon.`);
+      }
+      await downloadArchiveToFile(jobId, url, archivePath);
+    }
+
+    throwIfCancelled(jobId);
+    await db.update(conversionsTable)
+      .set({ statusLabel: "Extracting archive...", progress: Math.max(22, job.progress ?? 0) })
+      .where(eq(conversionsTable.id, jobId));
+
+    rmSync(extractDir, { recursive: true, force: true });
+    mkdirSync(extractDir, { recursive: true });
+    await new Promise<void>((resolve, reject) => {
+      const proc = spawn("unzip", ["-o", archivePath, "-d", extractDir]);
+      proc.on("close", (code) => {
+        if (code === 0 || code === 1) resolve();
+        else reject(new Error(`unzip exited with code ${code}`));
+      });
+      proc.on("error", reject);
+    });
+
+    writeFileSync(markerPath, new Date().toISOString());
+    safeUnlink(archivePath);
+    throwIfCancelled(jobId);
+    audioFiles = walkForAudio(extractDir).sort();
+  }
+
+  if (audioFiles.length === 0) {
+    rmSync(extractDir, { recursive: true, force: true });
+    safeUnlink(markerPath);
+    throw new Error("No media files found in the archive (supported audio & video: mp3, mp4, flac, wav, ogg, m4a, aac, opus, wma, aiff, avi, mkv, mov, webm, flv, wmv, mpeg, 3gp, and more)");
+  }
+
+  const archiveName = new URL(url).pathname.split("/").pop()?.replace(/\.zip$/i, "") || "archive";
+
+  await db.update(conversionsTable)
+    .set({
+      isPlaylist: true, itemCount: audioFiles.length,
+      title: `${archiveName} (${audioFiles.length} tracks)`,
+      statusLabel: `Converting ${audioFiles.length} audio files...`,
+      progress: 25,
+    })
+    .where(eq(conversionsTable.id, jobId));
+
+  const completedItems = new Set(
+    Array.isArray(job.completedItems)
+      ? job.completedItems.filter((index) => Number.isInteger(index) && index >= 0 && index < audioFiles.length)
+      : [],
+  );
+  const mp3Files: string[] = new Array(audioFiles.length).fill("");
+  let completed = 0;
+  let failed = 0;
+
+  await runConcurrent(audioFiles, PLAYLIST_CONCURRENCY, async (audioFile, i) => {
+    throwIfCancelled(jobId);
+    const rel = audioFile.replace(extractDir + "/", "").replace(/\.[^.]+$/, "");
+    const safeName = sanitizeFilename(`${String(i + 1).padStart(3, "0")}_${rel}`);
+    const outputMp3 = join(UPLOADS_DIR, `${jobId}_af${i}_${safeName}.mp3`);
+    const partialMp3 = outputMp3.replace(/\.mp3$/i, ".part.mp3");
+
+    if (completedItems.has(i) && isNonEmptyFile(outputMp3)) {
+      mp3Files[i] = outputMp3;
+      completed++;
+      return;
+    }
+    completedItems.delete(i);
+    safeUnlink(outputMp3);
+    safeUnlink(partialMp3);
+
+    try {
+      await convertToMp3(jobId, audioFile, partialMp3, job);
+      throwIfCancelled(jobId);
+      renameSync(partialMp3, outputMp3);
+      mp3Files[i] = outputMp3;
+      completed++;
+      completedItems.add(i);
+    } catch (err: any) {
+      if (err?.message === "Cancelled" || activeJobs.get(jobId)?.cancelled) throw err;
+      safeUnlink(partialMp3);
+      failed++;
+      logger.warn({ jobId, audioFile, err: err?.message }, "Skipped archive audio track");
+    }
+
+    await saveMultiCheckpoint(jobId, completedItems, completed, failed, audioFiles.length, "tracks")
+      .catch((checkpointError) => {
+        logger.warn({ jobId, item: i + 1, err: (checkpointError as Error).message }, "Could not save archive track checkpoint");
+      });
+  });
+
+  throwIfCancelled(jobId);
+
+  if (completed === 0) throw new Error(`All ${audioFiles.length} audio files failed to convert`);
+
+  await db.update(conversionsTable)
+    .set({ status: "zipping", statusLabel: "Creating ZIP archive...", progress: 90 })
+    .where(eq(conversionsTable.id, jobId));
+
+  await createZipAtomically(zipPath, mp3Files);
+
+  const totalSize = (() => { try { return statSync(zipPath).size; } catch { return 0; } })();
+  await db.update(conversionsTable)
+    .set({
+      status: "done",
+      statusLabel: `Done — ${completed} of ${audioFiles.length} tracks (${formatBytes(totalSize)})`,
+      progress: 100, zipPath, fileSizeBytes: totalSize, completedAt: new Date(),
+    })
+    .where(eq(conversionsTable.id, jobId));
+  if (completed === audioFiles.length) {
+    for (const mp3 of mp3Files) safeUnlink(mp3);
+    for (const f of audioFiles) safeUnlink(f);
+    rmSync(extractDir, { recursive: true, force: true });
+    safeUnlink(markerPath);
+  }
+}
+
+// ─── Concurrency helper ──────────────────────────────────────────────────────
+
+async function runConcurrent<T>(
+  items: T[],
+  concurrency: number,
+  fn: (item: T, index: number) => Promise<void>,
+): Promise<void> {
+  let i = 0;
+  async function worker() {
+    while (i < items.length) {
+      const idx = i++;
+      await fn(items[idx], idx);
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(concurrency, items.length) }, worker));
+}
+
+async function runMultiUrlConversion(
+  jobId: number,
+  urls: string[],
+  job: Conversion,
+  downloadServer: string,
+  audioLanguage: string,
+): Promise<void> {
+  const totalItems = urls.length;
+  const isChannelJob = isYouTubeChannelUrl(job.youtubeUrl);
+  const zipPath = join(UPLOADS_DIR, `${jobId}_multiple_urls.zip`);
+  if (isValidZip(zipPath)) {
+    const totalSize = statSync(zipPath).size;
+    await db.update(conversionsTable)
+      .set({
+        status: "done",
+        statusLabel: `Done (${formatBytes(totalSize)})`,
+        progress: 100,
+        zipPath,
+        fileSizeBytes: totalSize,
+        completedAt: new Date(),
+      })
+      .where(eq(conversionsTable.id, jobId));
+    return;
+  }
+
+  const initialTitle = `Multiple URLs (${totalItems} files)`;
+  const [currentJob] = await db.select({ title: conversionsTable.title })
+    .from(conversionsTable)
+    .where(eq(conversionsTable.id, jobId));
+  const requestedTitle = currentJob?.title || job.title;
+
+  const completedItems = new Set(
+    Array.isArray(job.completedItems)
+      ? job.completedItems.filter((index) => Number.isInteger(index) && index >= 0 && index < totalItems)
+      : [],
+  );
+  const mp3Files: string[] = new Array(totalItems).fill("");
+  for (let i = 0; i < totalItems; i++) {
+    const existing = findCompletedMultiFile(jobId, i);
+    if (existing) {
+      mp3Files[i] = existing;
+      completedItems.add(i);
+    } else {
+      completedItems.delete(i);
+    }
+  }
+  const completedAtStart = completedItems.size;
+  const failedItems = new Map(
+    (job.failedItems ?? []).filter((item) => !completedItems.has(item.index)).map((item) => [item.index, item]),
+  );
+
+  await db.update(conversionsTable)
+    .set({
+      isPlaylist: true,
+      itemCount: totalItems,
+      title: requestedTitle || initialTitle,
+      completedItems: [...completedItems].sort((a, b) => a - b),
+      failedItems: [...failedItems.values()],
+      statusLabel: completedAtStart > 0
+        ? `Resuming — ${completedAtStart}/${totalItems} URLs already complete`
+        : `Preparing ${totalItems} URLs...`,
+      progress: Math.round((completedAtStart / totalItems) * 88),
+    })
+    .where(eq(conversionsTable.id, jobId));
+
+  let completed = completedAtStart;
+  let failed = 0;
+
+  await runConcurrent(urls, isChannelJob ? CHANNEL_CONCURRENCY : 1, async (sourceUrl, i) => {
+    throwIfCancelled(jobId);
+    if (mp3Files[i]) {
+      logger.info({ jobId, item: i + 1 }, "Resuming: multi-URL item already complete, skipping");
+      return;
+    }
+    if (i > 0 && isYouTubeUrl(sourceUrl) && !isChannelJob) {
+      await new Promise((resolve) => setTimeout(resolve, YOUTUBE_INTER_TRACK_DELAY_MS));
+      throwIfCancelled(jobId);
+    }
+    removeStaleMultiPartialMp3Files(jobId, i);
+    let rawFile = "";
+    let trackTitle = `Video ${i + 1} (${extractYouTubeId(sourceUrl) ?? "unknown"})`;
+    try {
+      const knownTitle = job.sourceEntries?.find((entry) => entry.url === sourceUrl)?.title;
+      const fetchedTitle = knownTitle || await withTrackTimeout(
+        withRetry(() => fetchTitleSmart(sourceUrl), 2, 1500, sourceUrl),
+        TRACK_TIMEOUT_MS,
+        sourceUrl,
+      );
+      const fallbackName = (() => {
+        return extractYouTubeId(sourceUrl) ?? `file_${i + 1}`;
+      })();
+      trackTitle = fetchedTitle || `Video ${i + 1} (${fallbackName})`;
+      const safeName = sanitizeFilename(`${String(i + 1).padStart(3, "0")}_${trackTitle}`);
+      const rawTemplate = join(UPLOADS_DIR, `${jobId}_multi${i}_raw.%(ext)s`);
+      const outputMp3 = join(UPLOADS_DIR, `${jobId}_multi${i}_${safeName}.mp3`);
+      // Keep .mp3 as the final extension so FFmpeg can select the MP3 muxer.
+      // The separate .part segment still makes incomplete output easy to clean.
+      const partialMp3 = outputMp3.replace(/\.mp3$/i, ".part.mp3");
+
+      await withTrackTimeout(
+        withRetry(async () => {
+          rawFile = await downloadSingleSmart(
+            jobId,
+            sourceUrl,
+            rawTemplate,
+            downloadServer,
+            undefined,
+            { skipStreaming: true, audioLanguage },
+          );
+          throwIfCancelled(jobId);
+          await convertToMp3(jobId, rawFile, partialMp3, job);
+          renameSync(partialMp3, outputMp3);
+          safeUnlink(rawFile);
+          rawFile = "";
+        }, 2, 2000, trackTitle),
+        TRACK_TIMEOUT_MS,
+        trackTitle,
+      );
+       mp3Files[i] = outputMp3;
+       completedItems.add(i);
+        failedItems.delete(i);
+       completed++;
+        await saveMultiCheckpoint(jobId, completedItems, completed, failed, totalItems, "URLs", failedItems).catch((checkpointError) => {
+         logger.warn({ jobId, item: i + 1, err: (checkpointError as Error).message }, "Could not save multi-URL checkpoint");
+       });
+    } catch (err: any) {
+      if (err?.message === "Cancelled" || activeJobs.get(jobId)?.cancelled) throw err;
+      safeUnlink(rawFile);
+      failed++;
+      const reason = String(err?.message ?? err ?? "Unknown error").replace(/\s+/g, " ").slice(0, 220);
+      failedItems.set(i, { index: i, title: trackTitle, url: sourceUrl, error: reason });
+      logger.warn({ jobId, item: i + 1, url: sourceUrl, err: reason }, "Skipped multi-URL item");
+    }
+
+    if (!mp3Files[i]) {
+      await saveMultiCheckpoint(jobId, completedItems, completed, failed, totalItems, "URLs", failedItems).catch(() => {});
+    }
+  });
+
+  throwIfCancelled(jobId);
+  const failureSummary = failed > 0
+    ? [
+        ...[...failedItems.values()].slice(0, 8).map((item) => `${item.index + 1}. ${item.title}: ${item.error}`),
+        ...(failed > 8 ? [`…and ${failed - 8} more failed items`] : []),
+      ].join("\n")
+    : null;
+  if (completed === 0) {
+    throw new Error(`All ${totalItems} URLs failed to download.\n${failureSummary ?? "No per-item error details were captured."}`);
+  }
+
+  await db.update(conversionsTable)
+    .set({ status: "zipping", statusLabel: "Creating ZIP archive...", progress: 90 })
+    .where(eq(conversionsTable.id, jobId));
+
+  await createZipAtomically(zipPath, mp3Files);
+  const totalSize = (() => { try { return statSync(zipPath).size; } catch { return 0; } })();
+  const [finalJob] = await db.select({ title: conversionsTable.title })
+    .from(conversionsTable)
+    .where(eq(conversionsTable.id, jobId));
+  await db.update(conversionsTable)
+    .set({
+      status: "done",
+      title: finalJob?.title || requestedTitle || initialTitle,
+      statusLabel: failed > 0
+        ? `Done — ${completed} of ${totalItems} files (${failed} failed)`
+        : `Done — ${completed} of ${totalItems} files (${formatBytes(totalSize)})`,
+      progress: 100,
+      zipPath,
+      fileSizeBytes: totalSize,
+      error: failureSummary,
+      completedAt: new Date(),
+    })
+    .where(eq(conversionsTable.id, jobId));
+  if (completed === totalItems) {
+    for (const mp3 of mp3Files) safeUnlink(mp3);
+  }
+}
+
+async function runBundleConversion(jobId: number, sourceIds: number[]): Promise<void> {
+  const zipPath = join(UPLOADS_DIR, `${jobId}_bundle.zip`);
+  if (isValidZip(zipPath)) {
+    const totalSize = statSync(zipPath).size;
+    await db.update(conversionsTable)
+       .set({
+        status: "done",
+        statusLabel: `Bundle ready (${formatBytes(totalSize)})`,
+        progress: 100,
+        zipPath,
+        fileSizeBytes: totalSize,
+        completedAt: new Date(),
+      })
+      .where(eq(conversionsTable.id, jobId));
+    await deleteBundleSources(sourceIds);
+    return;
+  }
+  if (sourceIds.length === 0) throw new Error("Bundle source list is missing; cannot resume packaging");
+
+  const sourceRows = await db.select().from(conversionsTable)
+    .where(inArray(conversionsTable.id, sourceIds));
+  const sourceById = new Map(sourceRows.map((row) => [row.id, row]));
+  const seen = new Map<string, number>();
+  const entries: Array<{ path: string; name: string }> = [];
+  for (const sourceId of sourceIds) {
+    const source = sourceById.get(sourceId);
+    if (!source || source.status !== "done") {
+      throw new Error(`Bundle source ${sourceId} is no longer available`);
+    }
+    const path = source.isPlaylist ? source.zipPath : source.outputPath;
+    if (!path || !isNonEmptyFile(path)) throw new Error(`Bundle source ${sourceId} is missing its completed file`);
+    const ext = source.isPlaylist ? ".zip" : ".mp3";
+    let name = `${sanitizeFilename(source.title ?? `audio_${source.id}`)}${ext}`;
+    const count = seen.get(name) ?? 0;
+    if (count > 0) {
+      const dot = name.lastIndexOf(".");
+      name = dot > 0 ? `${name.slice(0, dot)}_${count}${name.slice(dot)}` : `${name}_${count}`;
+    }
+    seen.set(`${sanitizeFilename(source.title ?? `audio_${source.id}`)}${ext}`, count + 1);
+    entries.push({ path, name });
+  }
+
+  await db.update(conversionsTable)
+    .set({ status: "zipping", statusLabel: `Building archive (${entries.length} files)...`, progress: 10 })
+    .where(eq(conversionsTable.id, jobId));
+  await createNamedZipAtomically(zipPath, entries);
+  if (!isValidZip(zipPath)) {
+    safeUnlink(zipPath);
+    throw new Error("Bundle archive failed its integrity check");
+  }
+
+  const totalSize = statSync(zipPath).size;
+  await db.update(conversionsTable)
+    .set({
+      status: "done",
+      statusLabel: `Bundle of ${entries.length} files (${formatBytes(totalSize)})`,
+      progress: 100,
+      zipPath,
+      fileSizeBytes: totalSize,
+      completedAt: new Date(),
+    })
+    .where(eq(conversionsTable.id, jobId));
+  await deleteBundleSources(sourceIds);
+}
+
+async function deleteBundleSources(sourceIds: number[]): Promise<void> {
+  if (sourceIds.length === 0) return;
+  const rows = await db.select().from(conversionsTable)
+    .where(inArray(conversionsTable.id, sourceIds));
+  for (const row of rows) deleteJobAssets(row);
+  if (rows.length > 0) {
+    await db.delete(conversionsTable).where(inArray(conversionsTable.id, rows.map((row) => row.id)));
+  }
+}
+
+// ─── Main conversion runner ──────────────────────────────────────────────────
+
+async function runConversionNow(jobId: number, downloadServer = "auto", audioLanguage = "original") {
+  const existingJob = activeJobs.get(jobId);
+  if (!existingJob) {
+    activeJobs.set(jobId, { procs: new Set(), aborters: new Set(), cancelled: false });
+  }
+  const [job] = await db.select().from(conversionsTable).where(eq(conversionsTable.id, jobId));
+  if (!job) {
+    activeJobs.delete(jobId);
+    return;
+  }
+
+  try {
+    throwIfCancelled(jobId);
+    if (job.youtubeUrl.startsWith("bundle://")) {
+      await runBundleConversion(jobId, job.bundleSourceIds ?? []);
+      logger.info({ jobId }, "Recovered ZIP bundle job");
+      return;
+    }
+    const sourceUrls = Array.isArray(job.sourceUrls) ? job.sourceUrls : null;
+    const multiUrls = sourceUrls && sourceUrls.length > 0
+      && (sourceUrls.length > 1 || isYouTubeChannelUrl(job.youtubeUrl))
+      ? sourceUrls
+      : null;
+    const persistedCompleted = multiUrls
+      ? (job.completedItems?.filter((index: number) => Number.isInteger(index) && index >= 0 && index < multiUrls.length).length ?? 0)
+      : 0;
+    const isResume = job.statusLabel?.toLowerCase().includes("resum") ?? false;
+    await db.update(conversionsTable)
+      .set({
+        status: "downloading",
+        statusLabel: persistedCompleted > 0
+          ? `Resuming — ${persistedCompleted}/${multiUrls?.length ?? 0} URLs already complete`
+          : isResume ? "Resuming from saved progress..." : "Checking URL...",
+        progress: persistedCompleted > 0 && multiUrls
+          ? Math.round((persistedCompleted / multiUrls.length) * 88)
+          : isResume ? job.progress ?? 0 : 0,
+      })
+      .where(eq(conversionsTable.id, jobId));
+
+    throwIfCancelled(jobId);
+
+    if (multiUrls) {
+      await runMultiUrlConversion(jobId, multiUrls, job, downloadServer, audioLanguage);
+      logger.info({ jobId, count: multiUrls.length }, "Multi-URL conversion complete");
+      return;
+    }
+
+    // ── Archive URL: download, extract audio, convert, re-zip ─────────────
+    if (isArchiveUrl(job.youtubeUrl)) {
+      await runArchiveConversion(jobId, job.youtubeUrl, job);
+      logger.info({ jobId }, "Archive conversion complete");
+      return;
+    }
+
+    const playlistMeta = await detectPlaylistEntriesSmart(job.youtubeUrl);
+    const isPlaylist = playlistMeta !== null && playlistMeta.entries.length > 1;
+    throwIfCancelled(jobId);
+
+    if (isPlaylist && playlistMeta) {
+      const { entries, name: playlistName } = playlistMeta;
+      // ── Playlist mode ────────────────────────────────────────────────────
+      const selectedRaw = job.selectedItems;
+      const selected = Array.isArray(selectedRaw) && selectedRaw.length > 0
+        ? entries.map((e, i) => ({ entry: e, originalIndex: i })).filter(x => selectedRaw.includes(x.originalIndex))
+        : entries.map((e, i) => ({ entry: e, originalIndex: i }));
+
+      const totalItems = selected.length;
+      const resolvedTitle = playlistName || deriveNameFromUrl(job.youtubeUrl) || `Playlist (${totalItems} tracks)`;
+      const safePlaylistName = sanitizeFilename(resolvedTitle);
+      const zipPath = join(UPLOADS_DIR, `${jobId}_${safePlaylistName}.zip`);
+      if (isValidZip(zipPath)) {
+        const totalSize = statSync(zipPath).size;
+        await db.update(conversionsTable)
+          .set({
+            status: "done",
+            statusLabel: `Done (${formatBytes(totalSize)})`,
+            progress: 100,
+            zipPath,
+            fileSizeBytes: totalSize,
+            completedAt: new Date(),
+          })
+          .where(eq(conversionsTable.id, jobId));
+        return;
+      }
+
+      const completedItems = new Set<number>(
+        Array.isArray(job.completedItems)
+          ? (job.completedItems as number[]).filter((index: number) => Number.isInteger(index) && index >= 0 && index < totalItems)
+          : [],
+      );
+      const failedItems = new Map<number, Conversion["failedItems"][number]>(
+        (job.failedItems ?? []).map((item: Conversion["failedItems"][number]) => [item.index, item]),
+      );
+      await db.update(conversionsTable)
+        .set({
+          isPlaylist: true,
+          itemCount: totalItems,
+          completedItems: [...completedItems].sort((a, b) => a - b),
+          failedItems: [...failedItems.values()],
+          statusLabel: completedItems.size > 0
+            ? `Resuming — ${completedItems.size}/${totalItems} tracks already complete`
+            : `Playlist: ${totalItems} tracks`,
+          title: (await db.select({ title: conversionsTable.title }).from(conversionsTable).where(eq(conversionsTable.id, jobId)))[0]?.title || resolvedTitle,
+          progress: Math.round((completedItems.size / totalItems) * 88),
+        })
+        .where(eq(conversionsTable.id, jobId));
+
+      const mp3Files: string[] = new Array(totalItems).fill("");
+      let completed = 0;
+      let failed = 0;
+      for (const index of completedItems) {
+        const item = selected[index];
+        if (!item) {
+          completedItems.delete(index);
+          continue;
+        }
+        const name = sanitizeFilename(`${String(index + 1).padStart(3, "0")}_${item.entry.title || `track_${index + 1}`}`);
+        const output = join(UPLOADS_DIR, `${jobId}_${name}.mp3`);
+        if (!isNonEmptyFile(output)) completedItems.delete(index);
+      }
+
+      await runConcurrent(selected, PLAYLIST_CONCURRENCY, async (item, i) => {
+        throwIfCancelled(jobId);
+
+        const trackTitle = item.entry.title || `track_${i + 1}`;
+        const safeName = sanitizeFilename(`${String(i + 1).padStart(3, "0")}_${trackTitle}`);
+        const outputMp3 = join(UPLOADS_DIR, `${jobId}_${safeName}.mp3`);
+        const partialMp3 = outputMp3.replace(/\.mp3$/i, ".part.mp3");
+
+        // ── Resume: skip tracks already converted (e.g. after server restart) ──
+        if (completedItems.has(i) && isNonEmptyFile(outputMp3)) {
+          failedItems.delete(i);
+          logger.info({ jobId, track: trackTitle }, "Resuming: track already done, skipping");
+          mp3Files[i] = outputMp3;
+          completed++;
+          const pct = Math.round((completed + failed) / totalItems * 88);
+          db.update(conversionsTable)
+            .set({ statusLabel: `Processed ${completed}/${totalItems} tracks`, progress: pct })
+            .where(eq(conversionsTable.id, jobId)).catch(() => {});
+          return;
+        }
+        completedItems.delete(i);
+        safeUnlink(outputMp3);
+        safeUnlink(partialMp3);
+
+        // Fast path: Piped streaming for YouTube tracks (no temp file), with timeout + retry
+        // Skip Piped when a non-original audio language is requested (Piped doesn't expose language-tagged tracks)
+        const ytTrackId = extractYouTubeId(item.entry.url);
+        let trackDone = false;
+        const useLanguageFilter = audioLanguage && audioLanguage !== "original";
+
+        const usePipedForTrack = ytTrackId && !audioLanguage && !useLanguageFilter && downloadServer !== "direct" && !(downloadServer in PLAYER_CLIENT_ARGS);
+        if (usePipedForTrack) {
+          try {
+            await withRetry(() => withTrackTimeout(
+              (async () => {
+                const pv = await fetchPipedVideo(ytTrackId);
+                throwIfCancelled(jobId);
+                const audio = pickLowestBitrateAudio(pv.audioStreams);
+                await pipePipedStreamToMp3(jobId, audio.url, pv.duration, outputMp3, job);
+                throwIfCancelled(jobId);
+                mp3Files[i] = outputMp3;
+                completedItems.add(i);
+                completed++;
+                trackDone = true;
+              })(),
+              TRACK_TIMEOUT_MS,
+              trackTitle,
+            ), 1, 1000, trackTitle);
+          } catch (e: any) {
+            if (e?.message === "Cancelled" || activeJobs.get(jobId)?.cancelled) throw e;
+            logger.warn({ jobId, track: trackTitle, err: e?.message }, "Piped streaming failed for track, falling back to yt-dlp");
+          }
+        }
+
+        if (!trackDone) {
+          const rawTemplate = join(UPLOADS_DIR, `${jobId}_item${i}_raw.%(ext)s`);
+          let rawFile = "";
+          try {
+            await withTrackTimeout(
+              withRetry(async () => {
+                rawFile = await downloadSingleSmart(jobId, item.entry.url, rawTemplate, downloadServer, undefined, { skipStreaming: true, audioLanguage });
+                throwIfCancelled(jobId);
+                await convertToMp3(jobId, rawFile, partialMp3, job);
+                renameSync(partialMp3, outputMp3);
+                safeUnlink(rawFile);
+                throwIfCancelled(jobId);
+                mp3Files[i] = outputMp3;
+                completedItems.add(i);
+                failedItems.delete(i);
+                completed++;
+              }, 2, 2000, trackTitle),
+              TRACK_TIMEOUT_MS,
+              trackTitle,
+            );
+          } catch (err: any) {
+            if (err?.message === "Cancelled" || activeJobs.get(jobId)?.cancelled) throw err;
+            safeUnlink(rawFile);
+            safeUnlink(partialMp3);
+            completedItems.delete(i);
+            failed++;
+            failedItems.set(i, {
+              index: i, url: item.entry.url, title: trackTitle,
+              error: String(err?.message ?? "Unknown error").replace(/\s+/g, " ").slice(0, 500),
+            });
+            logger.warn({ jobId, track: item.entry.title, err: err?.message }, "Skipped playlist track");
+          }
+        }
+
+        if (trackDone) failedItems.delete(i);
+        await saveMultiCheckpoint(jobId, completedItems, completed, failed, totalItems, "tracks", failedItems)
+          .catch((checkpointError) => {
+            logger.warn({ jobId, item: i + 1, err: (checkpointError as Error).message }, "Could not save playlist track checkpoint");
+          });
+      });
+
+      throwIfCancelled(jobId);
+
+      if (completed === 0) {
+        throw new Error(`All ${totalItems} tracks failed to download (likely paid/unavailable)`);
+      }
+
+      await db.update(conversionsTable)
+        .set({ status: "zipping", statusLabel: "Creating ZIP archive...", progress: 90 })
+        .where(eq(conversionsTable.id, jobId));
+
+      await createZipAtomically(zipPath, mp3Files);
+
+      const totalSize = (() => { try { return statSync(zipPath).size; } catch { return 0; } })();
+
+      await db.update(conversionsTable)
+        .set({ status: "done", statusLabel: `Done — ${completed} of ${totalItems} tracks (${formatBytes(totalSize)})`, progress: 100, zipPath, fileSizeBytes: totalSize, completedAt: new Date() })
+        .where(eq(conversionsTable.id, jobId));
+  if (completed === totalItems) {
+    for (const mp3 of mp3Files) safeUnlink(mp3);
+  }
+
+    } else {
+      // ── Single video mode ─────────────────────────────────────────────────
+      const ytVideoId = extractYouTubeId(job.youtubeUrl);
+      const useLanguageFilter = audioLanguage && audioLanguage !== "original";
+      // Skip Piped when language filter is active — Piped doesn't expose language-tagged tracks
+      const usePiped = ytVideoId && !audioLanguage && !useLanguageFilter && downloadServer !== "direct" && !(downloadServer in PLAYER_CLIENT_ARGS);
+      if (usePiped) {
+        try {
+          const pipedVideo = await fetchPipedVideo(ytVideoId);
+          throwIfCancelled(jobId);
+          const title = pipedVideo.title || `audio_${jobId}`;
+           const [currentJob] = await db.select({ title: conversionsTable.title })
+             .from(conversionsTable)
+             .where(eq(conversionsTable.id, jobId));
+           const outputTitle = currentJob?.title || title;
+          const audio = pickLowestBitrateAudio(pipedVideo.audioStreams);
+          await db.update(conversionsTable)
+            .set({ title: outputTitle, status: "converting", statusLabel: "Streaming & converting...", progress: 5 })
+            .where(eq(conversionsTable.id, jobId));
+           const safeName = sanitizeFilename(outputTitle);
+          const finalMp3 = join(UPLOADS_DIR, `${jobId}_${safeName}.mp3`);
+          await pipePipedStreamToMp3(jobId, audio.url, pipedVideo.duration, finalMp3, job, (frac) => {
+            db.update(conversionsTable)
+              .set({ statusLabel: `Converting... ${Math.round(frac * 100)}%`, progress: Math.round(5 + frac * 93) })
+              .where(eq(conversionsTable.id, jobId)).catch(() => {});
+          });
+          throwIfCancelled(jobId);
+          const stat = statSync(finalMp3);
+          await db.update(conversionsTable)
+            .set({ status: "done", statusLabel: `Done (${formatBytes(stat.size)})`, progress: 100, outputPath: finalMp3, fileSizeBytes: stat.size, completedAt: new Date() })
+            .where(eq(conversionsTable.id, jobId));
+          logger.info({ jobId }, "Conversion complete (Piped streaming)");
+          return;
+        } catch (e: any) {
+          if (e?.message === "Cancelled" || activeJobs.get(jobId)?.cancelled) throw e;
+          logger.warn({ jobId, err: (e as Error).message }, "Piped streaming failed, falling back to yt-dlp");
+        }
+      }
+
+      // Fallback / direct path: yt-dlp
+      await db.update(conversionsTable)
+        .set({ statusLabel: "Fetching video info..." })
+        .where(eq(conversionsTable.id, jobId));
+
+      const fetchedTitle = job.title || await fetchTitleSmart(job.youtubeUrl);
+      throwIfCancelled(jobId);
+
+      const rawTemplate = join(UPLOADS_DIR, `${jobId}_raw.%(ext)s`);
+
+      const rawFile = await downloadSingleSmart(jobId, job.youtubeUrl, rawTemplate, downloadServer, (pct) => {
+        db.update(conversionsTable)
+          .set({ statusLabel: `Downloading... ${Math.round(pct)}%`, progress: Math.round(pct * 0.6) })
+          .where(eq(conversionsTable.id, jobId)).catch(() => {});
+      }, { audioLanguage });
+
+      throwIfCancelled(jobId);
+      const videoTitle = fetchedTitle || `audio_${jobId}`;
+       const [currentJob] = await db.select({ title: conversionsTable.title })
+         .from(conversionsTable)
+         .where(eq(conversionsTable.id, jobId));
+       const outputTitle = currentJob?.title || videoTitle;
+      await db.update(conversionsTable)
+         .set({ title: outputTitle, status: "converting", statusLabel: "Converting to MP3...", progress: 62 })
+        .where(eq(conversionsTable.id, jobId));
+
+       const safeName = sanitizeFilename(outputTitle);
+      const finalMp3 = join(UPLOADS_DIR, `${jobId}_${safeName}.mp3`);
+
+      await convertToMp3(jobId, rawFile, finalMp3, job, (frac) => {
+        db.update(conversionsTable)
+          .set({ statusLabel: `Converting... ${Math.round(frac * 100)}%`, progress: Math.round(62 + frac * 36) })
+          .where(eq(conversionsTable.id, jobId)).catch(() => {});
+      });
+
+      throwIfCancelled(jobId);
+
+      const stat = statSync(finalMp3);
+      await db.update(conversionsTable)
+        .set({ status: "done", statusLabel: `Done (${formatBytes(stat.size)})`, progress: 100, outputPath: finalMp3, fileSizeBytes: stat.size, completedAt: new Date() })
+        .where(eq(conversionsTable.id, jobId));
+      safeUnlink(rawFile);
+    }
+
+    logger.info({ jobId }, "Conversion complete");
+  } catch (err: any) {
+    const isCancelled = err?.message === "Cancelled" || activeJobs.get(jobId)?.cancelled;
+    if (isCancelled) {
+      logger.info({ jobId }, "Conversion cancelled");
+      await db.update(conversionsTable)
+        .set({ status: "cancelled", statusLabel: "Cancelled", completedAt: new Date() })
+        .where(eq(conversionsTable.id, jobId)).catch(() => {});
+      cleanJobFiles(jobId);
+    } else {
+      logger.error({ jobId, err: err?.message }, "Conversion failed");
+      await db.update(conversionsTable)
+        .set({ status: "error", statusLabel: "Error", error: err?.message ?? "Unknown error", completedAt: new Date() })
+        .where(eq(conversionsTable.id, jobId)).catch(() => {});
+    }
+  } finally {
+    activeJobs.delete(jobId);
+  }
+}
+
+/**
+ * YouTube playlist URLs enter a single FIFO queue. The lock wraps the whole
+ * conversion process rather than individual tracks, so playlist A fully
+ * finishes (including ZIP creation) before playlist B starts. Other jobs run
+ * immediately and are not affected.
+ */
+export async function runConversion(jobId: number, downloadServer = "auto", audioLanguage = "original") {
+  const [job] = await db
+    .select({
+      youtubeUrl: conversionsTable.youtubeUrl,
+      sourceUrls: conversionsTable.sourceUrls,
+      progress: conversionsTable.progress,
+    })
+    .from(conversionsTable)
+    .where(eq(conversionsTable.id, jobId));
+  if (!job) return;
+
+  if (!isYouTubePlaylistOperation(job)) {
+    return runConversionNow(jobId, downloadServer, audioLanguage);
+  }
+
+  activeJobs.set(jobId, { procs: new Set(), aborters: new Set(), cancelled: false });
+  await db.update(conversionsTable)
+    .set({
+      status: "pending",
+      statusLabel: "Waiting for YouTube playlist queue...",
+      progress: job.progress ?? 0,
+    })
+    .where(eq(conversionsTable.id, jobId))
+    .catch(() => {});
+
+  return youtubePlaylistQueue.enqueue(jobId, () => runConversionNow(jobId, downloadServer, audioLanguage));
+}
+
+// ─── Routes ──────────────────────────────────────────────────────────────────
+
+router.get("/disk-space", async (_req, res) => {
+  try {
+    const dfOut = execSync(`df -k "${UPLOADS_DIR}" 2>/dev/null || df -k /`).toString().trim();
+    const lines = dfOut.split("\n");
+    const parts = lines[lines.length - 1].split(/\s+/);
+    const total = parseInt(parts[1] ?? "0") * 1024;
+    const used = parseInt(parts[2] ?? "0") * 1024;
+    const free = parseInt(parts[3] ?? "0") * 1024;
+    let uploadsDirBytes = 0;
+    try {
+      for (const f of readdirSync(UPLOADS_DIR)) {
+        try { uploadsDirBytes += statSync(join(UPLOADS_DIR, f)).size; } catch (_) {}
+      }
+    } catch (_) {}
+    res.json({ freeBytes: free, totalBytes: total, usedBytes: used, uploadsDirBytes });
+  } catch {
+    res.json({ freeBytes: 0, totalBytes: 0, usedBytes: 0, uploadsDirBytes: 0 });
+  }
+});
+
+router.get("/conversions", async (_req, res) => {
+  const rows = await db.select().from(conversionsTable).orderBy(conversionsTable.createdAt);
+  res.json(rows.reverse());
+});
+
+router.post("/conversions", async (req, res) => {
+  const parsed = CreateConversionBody.safeParse(req.body);
+  if (!parsed.success) { res.status(400).json({ error: parsed.error.message }); return; }
+
+  const {
+    youtubeUrl,
+    sourceUrls,
+    sourceEntries,
+    title,
+    bitrate = 24,
+    bitrateType = "vbr",
+    sampleRate = 11025,
+    channels = 1,
+    speed = 1.0,
+    selectedItems,
+    downloadServer = "auto",
+    audioLanguage = "original",
+  } = parsed.data as typeof parsed.data & { speed?: number; selectedItems?: number[] };
+  const normalizedUrls = [...new Set(
+    (Array.isArray(sourceUrls) ? sourceUrls : [youtubeUrl])
+      .map((value) => typeof value === "string" ? value.trim() : "")
+      .filter(Boolean),
+  )];
+  if (normalizedUrls.length === 0 || normalizedUrls.length > 999) {
+    res.status(400).json({ error: "Provide between 1 and 999 valid URLs" });
+    return;
+  }
+  for (const candidate of normalizedUrls) {
+    try {
+      const parsedUrl = new URL(candidate);
+      if (!["http:", "https:"].includes(parsedUrl.protocol)) throw new Error("unsupported protocol");
+    } catch {
+      res.status(400).json({ error: `Invalid URL: ${candidate}` });
+      return;
+    }
+  }
+
+  const [job] = await db.insert(conversionsTable).values({
+    youtubeUrl: isYouTubeChannelUrl(youtubeUrl) ? youtubeUrl.trim() : normalizedUrls[0],
+    sourceUrls: Array.isArray(sourceUrls) && sourceUrls.length > 0 ? normalizedUrls : null,
+    sourceEntries: normalizedUrls.map((url) => ({
+      url,
+      title: sourceEntries?.find((entry) => entry.url === url)?.title.trim().slice(0, 500) || "",
+    })),
+    title: typeof title === "string" ? title.trim().slice(0, 160) || null : null,
+    bitrate, bitrateType, sampleRate, channels, speed,
+    downloadServer,
+    audioLanguage,
+    selectedItems: Array.isArray(selectedItems) && selectedItems.length > 0 ? selectedItems : null,
+  }).returning();
+  res.status(201).json(job);
+
+  setImmediate(() => {
+    runConversion(job.id, downloadServer, audioLanguage).catch((err) => {
+      logger.error({ jobId: job.id, err: err?.message }, "Unhandled conversion error");
+    });
+  });
+});
+
+const itemRetryLocks = new Set<string>();
+
+router.post("/conversions/:id/items/:index/retry", async (req, res) => {
+  const id = Number(req.params.id);
+  const index = Number(req.params.index);
+  if (!Number.isInteger(id) || id < 1 || !Number.isInteger(index) || index < 0) {
+    res.status(400).json({ error: "Invalid conversion or item index" });
+    return;
+  }
+  const key = `${id}:${index}`;
+  if (itemRetryLocks.has(key)) {
+    res.status(409).json({ error: "Retry is already being created" });
+    return;
+  }
+  itemRetryLocks.add(key);
+  try {
+    const [parent] = await db.select().from(conversionsTable).where(eq(conversionsTable.id, id));
+    const failed = parent?.failedItems?.find((item: Conversion["failedItems"][number]) => item.index === index);
+    if (!parent || !failed) {
+      res.status(404).json({ error: "Failed audio item not found" });
+      return;
+    }
+    const children = await db.select().from(conversionsTable)
+      .where(eq(conversionsTable.retryOfConversionId, id));
+    const existing = children.find((child) => child.retryOfItemIndex === index
+      && !["error", "cancelled"].includes(child.status));
+    if (existing) {
+      res.json(existing);
+      return;
+    }
+    const [child] = await db.insert(conversionsTable).values({
+      youtubeUrl: failed.url, title: failed.title,
+      bitrate: parent.bitrate, bitrateType: parent.bitrateType,
+      sampleRate: parent.sampleRate, channels: parent.channels, speed: parent.speed,
+      downloadServer: parent.downloadServer, audioLanguage: parent.audioLanguage,
+      retryOfConversionId: id, retryOfItemIndex: index,
+    }).returning();
+    res.status(201).json(child);
+    setImmediate(() => {
+      runConversion(child.id, child.downloadServer, child.audioLanguage).catch((err: unknown) => {
+        logger.error({ jobId: child.id, err }, "Independent track retry failed");
+      });
+    });
+  } finally {
+    itemRetryLocks.delete(key);
+  }
+});
+
+router.patch("/conversions/:id", async (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isFinite(id)) { res.status(400).json({ error: "Invalid id" }); return; }
+  const { title } = req.body ?? {};
+  if (typeof title !== "string" || !title.trim()) {
+    res.status(400).json({ error: "title (non-empty string) required" }); return;
+  }
+  const [updated] = await db
+    .update(conversionsTable)
+    .set({ title: title.trim() })
+    .where(eq(conversionsTable.id, id))
+    .returning();
+  if (!updated) { res.status(404).json({ error: "Not found" }); return; }
+  res.json(updated);
+});
+
+router.get("/playlist-info", async (req, res) => {
+  const url = String(req.query.url ?? "").trim();
+  if (!url) { res.status(400).json({ error: "url required" }); return; }
+  const channelSort = req.query.channelSort === "popular" ? "popular" : "latest";
+  const requestedLimit = Number(req.query.limit ?? 500);
+  const channelLimit = Number.isFinite(requestedLimit)
+    ? Math.min(500, Math.max(1, Math.floor(requestedLimit)))
+    : 100;
+  const isChannel = isYouTubeChannelUrl(url);
+  const cacheKey = isChannel ? channelCacheKey(url, channelSort, channelLimit) : url;
+
+  // Serve recent cached scan instantly for repeated URLs
+  const cached = playlistInfoCache.get(cacheKey);
+  const cacheTtl = cached?.meta ? PLAYLIST_INFO_CACHE_TTL_MS : PLAYLIST_INFO_EMPTY_CACHE_TTL_MS;
+  if (cached && Date.now() - cached.ts < cacheTtl) {
+    if (isChannel && !cached.meta) {
+      res.status(502).json({ error: cached.error || "Could not read public channel videos. Please try again." });
+      return;
+    }
+    const meta = cached.meta;
+    if (!meta || (!isChannel && meta.entries.length <= 1)) {
+      res.json({ isPlaylist: false, entries: [] });
+    } else {
+      res.json({ isPlaylist: true, entries: meta.entries, name: meta.name ?? null });
+    }
+    return;
+  }
+
+  let scanTimer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    // 25-second hard timeout — prevents the Replit proxy from dropping the connection
+    // on slow playlists (Archive.org, large YouTube playlists, etc.)
+    const timeoutPromise = new Promise<null>((_, reject) =>
+      { scanTimer = setTimeout(() => reject(new Error("Public video listing timed out. Please try again.")), 25_000); }
+    );
+    const meta = await Promise.race([
+      isChannel
+        ? detectYouTubeChannelEntries(url, channelSort, channelLimit)
+        : detectPlaylistEntriesSmart(url),
+      timeoutPromise,
+    ]);
+    playlistInfoCache.set(cacheKey, { meta, ts: Date.now() });
+    if (!meta || (!isChannel && meta.entries.length <= 1)) {
+      if (isChannel) {
+        res.status(502).json({ error: "Could not read videos from that YouTube channel. Try again or use a channel /@handle link." });
+        return;
+      }
+      res.json({ isPlaylist: false, entries: [] });
+      return;
+    }
+    res.json({ isPlaylist: true, entries: meta.entries, name: meta.name ?? null });
+  } catch (err: any) {
+    const message = isChannel
+      ? `Could not read ${channelSort === "popular" ? "Popular" : "Latest"} public channel videos: ${String(err?.message ?? "Please try again.").slice(0, 300)}`
+      : undefined;
+    playlistInfoCache.set(cacheKey, { meta: null, ts: Date.now(), error: message });
+    if (isChannel) {
+      res.status(502).json({ error: message });
+      return;
+    }
+    res.json({ isPlaylist: false, entries: [] });
+  } finally {
+    if (scanTimer) clearTimeout(scanTimer);
+  }
+});
+
+// Bundle selected conversions into a ZIP
+router.post("/conversions/bulk-download", async (req, res) => {
+  const ids = Array.isArray(req.body?.ids) ? req.body.ids.filter((x: unknown) => typeof x === "number") as number[] : [];
+  if (ids.length === 0) { res.status(400).json({ error: "ids required" }); return; }
+
+  const rows = await db.select().from(conversionsTable).where(inArray(conversionsTable.id, ids));
+  const done = rows.filter(j => j.status === "done");
+  const files: { src: string; name: string; sourceJob: typeof rows[0] }[] = [];
+  for (const j of done) {
+    const path = j.isPlaylist ? j.zipPath : j.outputPath;
+    if (path && existsSync(path)) {
+      const ext = j.isPlaylist ? ".zip" : ".mp3";
+      const safe = sanitizeFilename(j.title ?? `audio_${j.id}`);
+      files.push({ src: path, name: `${safe}${ext}`, sourceJob: j });
+    }
+  }
+  if (files.length === 0) { res.status(404).json({ error: "No converted files available for the given ids" }); return; }
+
+  const stamp = new Date().toISOString().slice(0, 10);
+  const bundleTitle = `Bundle ${stamp} (${files.length} files)`;
+
+  const [bundleJob] = await db.insert(conversionsTable).values({
+    youtubeUrl: `bundle://${stamp}`,
+    title: bundleTitle,
+    status: "zipping",
+    statusLabel: "Building archive...",
+    progress: 0,
+    isPlaylist: true,
+    itemCount: files.length,
+    bundleSourceIds: files.map((file) => file.sourceJob.id),
+    bitrate: done[0]?.bitrate ?? 24,
+    bitrateType: done[0]?.bitrateType ?? "vbr",
+    sampleRate: done[0]?.sampleRate ?? 11025,
+    channels: done[0]?.channels ?? 1,
+    speed: done[0]?.speed ?? 1.0,
+  }).returning();
+
+  try {
+    await runBundleConversion(bundleJob.id, bundleJob.bundleSourceIds ?? []);
+
+    const [final] = await db.select().from(conversionsTable).where(eq(conversionsTable.id, bundleJob.id));
+    res.json({ bundle: final, bundledCount: files.length });
+  } catch (err: any) {
+    logger.error({ err: err?.message }, "bulk-download failed");
+    await db.update(conversionsTable)
+      .set({
+        status: "error",
+        statusLabel: "Bundle failed; retry to resume packaging",
+        error: err?.message ?? "Bundle failed",
+        completedAt: new Date(),
+      })
+      .where(eq(conversionsTable.id, bundleJob.id))
+      .catch(() => {});
+    res.status(500).json({ error: err?.message ?? "Bundle failed" });
+  }
+});
+
+router.post("/conversions/:id/cancel", async (req, res) => {
+  const id = parseInt(req.params.id ?? "");
+  if (isNaN(id)) { res.status(400).json({ error: "Invalid id" }); return; }
+
+  cancelJob(id);
+
+  await db.update(conversionsTable)
+    .set({ status: "cancelled", statusLabel: "Cancelled", completedAt: new Date() })
+    .where(eq(conversionsTable.id, id));
+
+  cleanJobFiles(id);
+  res.json({ ok: true });
+});
+
+router.post("/conversions/:id/retry", async (req, res) => {
+  const id = parseInt(req.params.id ?? "");
+  if (isNaN(id)) { res.status(400).json({ error: "Invalid id" }); return; }
+  if (activeJobs.has(id)) {
+    res.status(409).json({ error: "This conversion is already running" });
+    return;
+  }
+
+  const [job] = await db.select().from(conversionsTable).where(eq(conversionsTable.id, id));
+  if (!job) { res.status(404).json({ error: "Conversion not found" }); return; }
+  if (["pending", "downloading", "converting", "zipping"].includes(job.status)) {
+    res.status(409).json({ error: "This conversion is already running" });
+    return;
+  }
+
+  const isBundle = job.youtubeUrl.startsWith("bundle://");
+  const hasUnfinishedItems = (job.itemCount ?? 0) > 0
+    && (job.completedItems?.length ?? 0) < (job.itemCount ?? 0);
+  const canRetry = job.status === "error"
+    || job.status === "cancelled"
+    || (!isBundle && job.status === "done" && hasUnfinishedItems);
+  if (!canRetry) {
+    res.status(400).json({ error: "This conversion has no unfinished work to retry" });
+    return;
+  }
+
+  const completedItems = job.status === "cancelled" ? [] : (job.completedItems ?? []);
+  if (job.zipPath) safeUnlink(job.zipPath);
+  if (job.status === "cancelled" && job.outputPath) safeUnlink(job.outputPath);
+  const progress = completedItems.length > 0 && job.itemCount
+    ? Math.min(88, Math.round((completedItems.length / job.itemCount) * 88))
+    : 0;
+  await db.update(conversionsTable)
+    .set({
+      status: "pending",
+      statusLabel: completedItems.length > 0 ? "Resuming saved progress..." : "Retry queued...",
+      progress,
+      completedItems,
+      outputPath: job.status === "cancelled" ? null : job.outputPath,
+      zipPath: null,
+      fileSizeBytes: null,
+      error: null,
+      completedAt: null,
+    })
+    .where(eq(conversionsTable.id, id));
+
+  res.json({ ok: true, id, resumedItems: completedItems.length });
+  setImmediate(() => {
+    runConversion(id, job.downloadServer, job.audioLanguage).catch((err: unknown) => {
+      logger.error({ jobId: id, err }, "Unhandled error retrying conversion");
+    });
+  });
+});
+
+function deleteJobAssets(job: Conversion): void {
+  if (job.outputPath) safeUnlink(job.outputPath);
+  if (job.zipPath) safeUnlink(job.zipPath);
+  cleanJobFiles(job.id);
+}
+
+router.delete("/conversions", async (req, res) => {
+  const requestedIds = Array.isArray(req.body?.ids)
+    ? (req.body.ids as unknown[]).filter((x) => typeof x === "number") as number[]
+    : null;
+
+  for (const [jobId] of activeJobs.entries()) {
+    if (requestedIds === null || requestedIds.includes(jobId)) cancelJob(jobId);
+  }
+
+  if (requestedIds === null || requestedIds.length === 0) {
+    try {
+      for (const f of readdirSync(UPLOADS_DIR)) {
+        try { unlinkSync(join(UPLOADS_DIR, f)); } catch (_) {}
+      }
+    } catch (_) {}
+    const all = await db.select().from(conversionsTable);
+    if (all.length > 0) {
+      await db.delete(conversionsTable).where(inArray(conversionsTable.id, all.map(j => j.id)));
+    }
+    res.json({ deleted: all.length });
+    return;
+  }
+
+  const rows = await db.select().from(conversionsTable).where(inArray(conversionsTable.id, requestedIds));
+  for (const job of rows) deleteJobAssets(job);
+  if (rows.length > 0) {
+    await db.delete(conversionsTable).where(inArray(conversionsTable.id, rows.map(j => j.id)));
+  }
+  res.json({ deleted: rows.length });
+});
+
+router.delete("/conversions/:id", async (req, res) => {
+  const id = parseInt(req.params.id ?? "");
+  if (isNaN(id)) { res.status(400).json({ error: "Invalid id" }); return; }
+  cancelJob(id);
+  const [job] = await db.select().from(conversionsTable).where(eq(conversionsTable.id, id));
+  if (!job) { res.status(404).json({ error: "Not found" }); return; }
+  deleteJobAssets(job);
+  await db.delete(conversionsTable).where(eq(conversionsTable.id, id));
+  res.json({ ok: true });
+});
+
+router.get("/conversions/:id", async (req, res) => {
+  const parsed = GetConversionParams.safeParse(req.params);
+  if (!parsed.success) { res.status(400).json({ error: "Invalid id" }); return; }
+
+  const [job] = await db.select().from(conversionsTable).where(eq(conversionsTable.id, parsed.data.id));
+  if (!job) { res.status(404).json({ error: "Not found" }); return; }
+  res.json(job);
+});
+
+router.get("/conversions/:id/download", async (req, res) => {
+  const parsed = DownloadConversionParams.safeParse(req.params);
+  if (!parsed.success) { res.status(400).json({ error: "Invalid id" }); return; }
+
+  const [job] = await db.select().from(conversionsTable).where(eq(conversionsTable.id, parsed.data.id));
+  if (!job || job.status !== "done") { res.status(404).json({ error: "File not found or not ready" }); return; }
+
+  if (job.isPlaylist && job.zipPath) {
+    if (!existsSync(job.zipPath)) { res.status(404).json({ error: "ZIP file missing from disk" }); return; }
+    const safeName = sanitizeDownloadFilename(job.title ?? `playlist_${job.id}`);
+    res.setHeader("Content-Disposition", contentDisposition(`${safeName}.zip`));
+    res.setHeader("Content-Type", "application/zip");
+    res.sendFile(job.zipPath);
+    return;
+  }
+
+  if (!job.outputPath || !existsSync(job.outputPath)) { res.status(404).json({ error: "File missing from disk" }); return; }
+
+  const safeName = sanitizeFilename(job.title ?? `audio_${job.id}`);
+  res.setHeader("Content-Disposition", contentDisposition(`${safeName}.mp3`));
+  res.setHeader("Content-Type", "audio/mpeg");
+  res.sendFile(job.outputPath);
+});
+
+export default router;

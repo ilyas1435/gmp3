@@ -1,0 +1,10 @@
+node_modules/
+**/node_modules/
+**/dist/
+*.tsbuildinfo
+
+artifacts/api-server/bin/yt-dlp
+artifacts/api-server/cookies.txt
+artifacts/api-server/ia-credentials.json
+artifacts/api-server/data/
+artifacts/api-server/uploads/
