@@ -23,6 +23,7 @@ import { useConversionGroups, useCreateGroup, useUpdateGroup, useDissolveGroup, 
 import { getVisibleHistoryIds, removeHiddenGroupSelections, toggleGroupSelection, updateExpandedGroupIds } from "@/lib/history-group-visibility";
 import { AudioProfilePicker } from "@/components/AudioProfilePicker";
 import { createAudioProfileColor, getAudioProfileColor } from "@/lib/audio-profile-colors";
+import { getDiskSpaceDisplay } from "@/lib/disk-space-display";
 import {
   Loader2, Music, Settings2, Link2, ChevronDown, History, ListVideo,
   HardDrive, Trash2, Download, X, CheckSquare, Square, CheckCheck, Archive,
@@ -264,6 +265,7 @@ export default function Home() {
   const [groupName, setGroupName] = useState("");
   const [groupColor, setGroupColor] = useState<string>(GROUP_COLORS[0]);
   const { data: diskSpace } = useDiskSpace();
+  const diskSpaceDisplay = getDiskSpaceDisplay(diskSpace);
   const { data: iaCredentials } = useIACredentials();
   const { toast } = useToast();
   const itemRetry = useRetryConversionItem();
@@ -1183,18 +1185,54 @@ export default function Home() {
           </div>
         )}
 
-        {/* Disk space bar */}
-        {diskSpace && (
-          <div className="flex flex-wrap items-center gap-2 text-xs sm:text-sm text-muted-foreground mb-5 px-3 py-2.5 rounded-xl bg-card/70 border border-border/50">
-            <HardDrive className="w-4 h-4" />
-            <span>
-              <span className="font-medium text-foreground">{formatBytes(diskSpace.freeBytes)}</span> free
-              {diskSpace.uploadsDirBytes > 0 && (
-                <span className="text-xs ml-1.5">
-                  · {formatBytes(diskSpace.uploadsDirBytes)} in converted files
+        {/* Disk space summary and usage */}
+        {diskSpaceDisplay && (
+          <div
+            className="mb-5 flex flex-col gap-2 rounded-xl border border-border/50 bg-card/70 px-3 py-2.5 text-xs text-muted-foreground sm:text-sm"
+            data-testid="disk-space-summary"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+              <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1">
+                <HardDrive className="h-4 w-4 shrink-0" aria-hidden="true" />
+                {diskSpaceDisplay.freeBytes !== null && (
+                  <span><span className="font-medium text-foreground">{formatBytes(diskSpaceDisplay.freeBytes)}</span> free</span>
+                )}
+                {diskSpaceDisplay.usedBytes !== null && (
+                  <span><span className="font-medium text-foreground">{formatBytes(diskSpaceDisplay.usedBytes)}</span> used</span>
+                )}
+                {diskSpaceDisplay.uploadsDirBytes !== null && (
+                  <span className="text-xs">Converted files: {formatBytes(diskSpaceDisplay.uploadsDirBytes)}</span>
+                )}
+              </div>
+              {diskSpaceDisplay.usagePercent !== null && (
+                <span className="shrink-0 font-medium text-foreground" data-testid="disk-usage-percent">
+                  {diskSpaceDisplay.usagePercent}% full
                 </span>
               )}
-            </span>
+            </div>
+            {diskSpaceDisplay.usagePercent !== null && (
+              <div
+                role="progressbar"
+                aria-label="Disk usage"
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuenow={diskSpaceDisplay.usagePercent}
+                aria-valuetext={`${diskSpaceDisplay.usagePercent}% used`}
+                data-testid="disk-usage-progress"
+                className="h-2 w-full overflow-hidden rounded-full bg-muted"
+              >
+                <div
+                  className={`h-full rounded-full transition-[width] duration-300 ${
+                    diskSpaceDisplay.usagePercent >= 90
+                      ? "bg-destructive"
+                      : diskSpaceDisplay.usagePercent >= 75
+                        ? "bg-amber-500"
+                        : "bg-primary"
+                  }`}
+                  style={{ width: `${diskSpaceDisplay.usagePercent}%` }}
+                />
+              </div>
+            )}
           </div>
         )}
 

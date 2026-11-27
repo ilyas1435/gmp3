@@ -1,0 +1,51 @@
+export interface DiskSpaceDisplayInput {
+  freeBytes?: number | null;
+  totalBytes?: number | null;
+  usedBytes?: number | null;
+  uploadsDirBytes?: number | null;
+}
+
+export interface DiskSpaceDisplay {
+  freeBytes: number | null;
+  usedBytes: number | null;
+  uploadsDirBytes: number | null;
+  usagePercent: number | null;
+}
+
+function isFiniteNonNegative(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0;
+}
+
+export function getDiskSpaceDisplay(
+  space: DiskSpaceDisplayInput | null | undefined,
+): DiskSpaceDisplay | null {
+  if (!space) return null;
+
+  const totalIsValid =
+    typeof space.totalBytes === "number" &&
+    Number.isFinite(space.totalBytes) &&
+    space.totalBytes > 0;
+  const usedIsValid =
+    totalIsValid &&
+    isFiniteNonNegative(space.usedBytes) &&
+    space.usedBytes <= space.totalBytes!;
+  const freeIsValid =
+    isFiniteNonNegative(space.freeBytes) &&
+    (totalIsValid ? space.freeBytes <= space.totalBytes! : space.freeBytes > 0);
+
+  const freeBytes = freeIsValid ? space.freeBytes! : null;
+  const usedBytes = usedIsValid ? space.usedBytes! : null;
+  const uploadsDirBytes =
+    isFiniteNonNegative(space.uploadsDirBytes) && space.uploadsDirBytes > 0
+      ? space.uploadsDirBytes
+      : null;
+  const usagePercent = usedIsValid
+    ? Math.round((space.usedBytes! / space.totalBytes!) * 100)
+    : null;
+
+  if (freeBytes === null && usedBytes === null && uploadsDirBytes === null) {
+    return null;
+  }
+
+  return { freeBytes, usedBytes, uploadsDirBytes, usagePercent };
+}
