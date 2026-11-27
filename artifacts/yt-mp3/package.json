@@ -9,6 +9,7 @@
     "serve": "vite preview --config vite.config.ts --host 0.0.0.0",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test:history-groups": "node --experimental-strip-types --test tests/history-group-visibility.test.mjs",
+    "test:group-title": "node --test tests/group-title-layout.test.mjs",
     "test:settings-ui": "node --experimental-strip-types --test tests/settings-ui.test.mjs tests/audio-profile-colors.test.mjs"
   },
   "devDependencies": {

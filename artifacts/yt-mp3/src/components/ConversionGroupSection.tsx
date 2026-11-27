@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from "react";
 import type { Conversion, ConversionGroup } from "@workspace/api-client-react";
-import { ChevronRight, Pencil, Check, X, Loader2, Unlink } from "lucide-react";
+import { ChevronRight, Pencil, Check, X, Loader2, Unlink, CheckSquare, CheckCheck, Trash2 } from "lucide-react";
 import { GROUP_COLORS } from "@/hooks/use-conversion-groups";
 
 interface Props {
@@ -12,6 +12,10 @@ interface Props {
   isSaving: boolean;
   onDissolve: () => void;
   isDissolving: boolean;
+  selectedMemberCount: number;
+  onToggleSelectAll: () => void;
+  onDeleteContents: () => void;
+  isDeletingContents: boolean;
   renderCard: (c: Conversion) => ReactNode;
 }
 
@@ -35,12 +39,17 @@ export function ColorPicker({ value, onChange, idPrefix }: { value: string; onCh
   );
 }
 
-export function ConversionGroupSection({ group, members, expanded, onToggle, onSave, isSaving, onDissolve, isDissolving, renderCard }: Props) {
+export function ConversionGroupSection({
+  group, members, expanded, onToggle, onSave, isSaving, onDissolve, isDissolving,
+  selectedMemberCount, onToggleSelectAll, onDeleteContents, isDeletingContents, renderCard,
+}: Props) {
   const [editing, setEditing] = useState(false);
   const [name, setName] = useState(group.name);
   const [color, setColor] = useState(group.color);
   const [confirmDissolve, setConfirmDissolve] = useState(false);
+  const [confirmDeleteContents, setConfirmDeleteContents] = useState(false);
   const panelId = `group-panel-${group.id}`;
+  const allMembersSelected = members.length > 0 && selectedMemberCount === members.length;
 
   const startEdit = () => { setName(group.name); setColor(group.color); setEditing(true); };
   const save = () => {
@@ -52,43 +61,90 @@ export function ConversionGroupSection({ group, members, expanded, onToggle, onS
 
   return (
     <div className="bg-card rounded-2xl border border-border/60 overflow-hidden" style={{ borderLeft: `4px solid ${group.color}` }} data-testid={`group-${group.id}`}>
-      <div className="flex flex-wrap items-center gap-2 px-3 py-2.5 sm:px-4">
+      <div className="flex flex-col gap-2 px-3 py-2.5 sm:flex-row sm:items-start sm:px-4">
         <button
           type="button"
           onClick={onToggle}
           aria-expanded={expanded}
           aria-controls={panelId}
           data-testid={`button-toggle-group-${group.id}`}
-          className="flex items-center gap-2 min-w-0 flex-1 rounded-lg py-1 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+          className="flex w-full min-w-0 items-start gap-2 rounded-lg py-1 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary sm:w-auto sm:flex-1"
         >
-          <ChevronRight className={`w-4 h-4 flex-shrink-0 text-muted-foreground transition-transform ${expanded ? "rotate-90" : ""}`} aria-hidden="true" />
-          <span className="w-2.5 h-2.5 rounded-full flex-shrink-0" style={{ backgroundColor: group.color }} aria-hidden="true" />
-          <span className="font-semibold truncate" style={{ color: group.color }}>{group.name}</span>
+          <ChevronRight className={`mt-0.5 h-4 w-4 shrink-0 text-muted-foreground transition-transform ${expanded ? "rotate-90" : ""}`} aria-hidden="true" />
+          <span className="mt-1 h-2.5 w-2.5 shrink-0 rounded-full" style={{ backgroundColor: group.color }} aria-hidden="true" />
+          <span className="min-w-0 flex-1 whitespace-normal break-words font-semibold leading-snug [overflow-wrap:anywhere]" style={{ color: group.color }}>{group.name}</span>
         </button>
-        {expanded && !editing && (
-          <div className="flex items-center gap-1">
-            <button type="button" onClick={startEdit} aria-label={`Edit group ${group.name}`} title="Edit name and color" data-testid={`button-edit-group-${group.id}`}
-              className="p-2 rounded-lg text-muted-foreground hover:text-primary hover:bg-muted/60">
-              <Pencil className="w-3.5 h-3.5" />
+        {!editing && (
+          <div className="flex w-full flex-wrap items-center justify-start gap-1 sm:w-auto sm:shrink-0 sm:justify-end">
+            <button
+              type="button"
+              onClick={onToggleSelectAll}
+              disabled={members.length === 0 || isDeletingContents || isDissolving}
+              aria-pressed={allMembersSelected}
+              aria-label={`${allMembersSelected ? "Deselect" : "Select"} all files in ${group.name}`}
+              title={`${allMembersSelected ? "Deselect" : "Select"} all ${members.length} group file(s)`}
+              data-testid={`button-select-all-group-${group.id}`}
+              className="flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-2 py-1.5 text-xs font-medium text-muted-foreground hover:bg-primary/10 hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:opacity-40"
+            >
+              {allMembersSelected ? <CheckCheck className="h-3.5 w-3.5" /> : <CheckSquare className="h-3.5 w-3.5" />}
+              {allMembersSelected ? "Deselect all" : "Select all"}
+              <span className="opacity-70">({selectedMemberCount}/{members.length})</span>
             </button>
+            {expanded && (
+              <button type="button" onClick={startEdit} aria-label={`Edit group ${group.name}`} title="Edit name and color" data-testid={`button-edit-group-${group.id}`}
+                className="shrink-0 rounded-lg p-2 text-muted-foreground hover:bg-muted/60 hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
+                <Pencil className="w-3.5 h-3.5" />
+              </button>
+            )}
             <button
               type="button"
               onClick={() => {
-                if (!confirmDissolve) { setConfirmDissolve(true); setTimeout(() => setConfirmDissolve(false), 4000); return; }
-                setConfirmDissolve(false);
-                onDissolve();
+                if (!confirmDeleteContents) {
+                  setConfirmDeleteContents(true);
+                  setTimeout(() => setConfirmDeleteContents(false), 6000);
+                  return;
+                }
+                setConfirmDeleteContents(false);
+                onDeleteContents();
               }}
-              disabled={isDissolving}
-              title="Ungroup. Files are kept."
-              data-testid={`button-dissolve-group-${group.id}`}
-              className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium disabled:opacity-50 ${confirmDissolve ? "bg-amber-500 text-white" : "text-muted-foreground hover:text-foreground hover:bg-muted/60"}`}
+              disabled={isDeletingContents || isDissolving}
+              aria-label={`${confirmDeleteContents ? "Confirm permanent deletion of" : "Permanently delete"} ${members.length} files in ${group.name}`}
+              title={`Permanently delete ${members.length} file(s) and their history records`}
+              data-testid={`button-delete-group-contents-${group.id}`}
+              className={`flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-2 py-1.5 text-xs font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:opacity-50 ${
+                confirmDeleteContents ? "bg-destructive text-destructive-foreground" : "text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+              }`}
             >
-              {isDissolving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Unlink className="w-3.5 h-3.5" />}
-              {confirmDissolve ? "Ungroup? Files kept" : "Ungroup"}
+              {isDeletingContents ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Trash2 className="h-3.5 w-3.5" />}
+              {confirmDeleteContents ? "Confirm delete" : "Delete"}
+              {!confirmDeleteContents && <span className="opacity-70">({members.length})</span>}
             </button>
+            {expanded && (
+              <button
+                type="button"
+                onClick={() => {
+                  if (!confirmDissolve) { setConfirmDissolve(true); setTimeout(() => setConfirmDissolve(false), 4000); return; }
+                  setConfirmDissolve(false);
+                  onDissolve();
+                }}
+                disabled={isDissolving || isDeletingContents}
+                title="Ungroup. Files are kept."
+                data-testid={`button-dissolve-group-${group.id}`}
+                className={`flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-xs font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:opacity-50 ${confirmDissolve ? "bg-amber-500 text-white" : "text-muted-foreground hover:bg-muted/60 hover:text-foreground"}`}
+              >
+                {isDissolving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Unlink className="w-3.5 h-3.5" />}
+                {confirmDissolve ? "Ungroup? Files kept" : "Ungroup"}
+              </button>
+            )}
           </div>
         )}
       </div>
+
+      {confirmDeleteContents && !editing && (
+        <div role="alert" className="mx-3 mb-3 rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-xs text-destructive sm:mx-4">
+          Permanently delete {members.length} file(s) and their conversion history. This cannot be undone. Press “Confirm delete” to continue.
+        </div>
+      )}
 
       {expanded && editing && (
         <div className="px-3 pb-3 sm:px-4 flex flex-col sm:flex-row sm:items-center gap-2">
@@ -105,11 +161,11 @@ export function ConversionGroupSection({ group, members, expanded, onToggle, onS
           <ColorPicker value={color} onChange={setColor} idPrefix={`edit-${group.id}`} />
           <div className="flex gap-1">
             <button type="button" onClick={save} disabled={!name.trim() || isSaving} aria-label="Save group" data-testid={`button-save-group-${group.id}`}
-              className="p-2 rounded-lg text-primary hover:bg-primary/10 disabled:opacity-50">
+              className="rounded-lg p-2 text-primary hover:bg-primary/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:opacity-50">
               {isSaving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />}
             </button>
             <button type="button" onClick={() => setEditing(false)} aria-label="Cancel editing" data-testid={`button-cancel-group-${group.id}`}
-              className="p-2 rounded-lg text-muted-foreground hover:bg-muted/60">
+              className="rounded-lg p-2 text-muted-foreground hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
               <X className="w-4 h-4" />
             </button>
           </div>
