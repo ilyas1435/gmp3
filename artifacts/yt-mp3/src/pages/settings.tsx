@@ -271,7 +271,7 @@ export default function Settings() {
                     <p className="text-xs text-muted-foreground">Applied to YouTube downloads</p>
                   </div>
                 </div>
-                <span className="w-fit rounded-full border border-border/70 px-2.5 py-1 font-mono text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                <span className="hidden w-fit rounded-full border border-border/70 px-2.5 py-1 font-mono text-[10px] font-semibold uppercase tracking-wider text-muted-foreground sm:inline-flex">
                   Provider 01
                 </span>
               </div>
@@ -301,7 +301,7 @@ export default function Settings() {
                     <p className="text-xs text-muted-foreground">A separate profile for every other source</p>
                   </div>
                 </div>
-                <span className="w-fit rounded-full border border-border/70 px-2.5 py-1 font-mono text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                <span className="hidden w-fit rounded-full border border-border/70 px-2.5 py-1 font-mono text-[10px] font-semibold uppercase tracking-wider text-muted-foreground sm:inline-flex">
                   Provider 02
                 </span>
               </div>
@@ -324,9 +324,7 @@ export default function Settings() {
                 <CircleAlert className="h-4 w-4" aria-hidden="true" />
               </span>
               <div className="space-y-1 text-xs leading-5 text-muted-foreground" data-testid="text-connection-guidance">
-                <p>YouTube and other sites can use different values.</p>
-                <p>HTTP connection counts apply only when aria2c handles HTTP/FTP. Fragment concurrency applies to yt-dlp fragmented streams.</p>
-                <p>Higher values may trigger throttling. Values are bounded by the server from 1 to 8.</p>
+                <p>YouTube and other sites use separate values. HTTP counts apply only to aria2c HTTP/FTP; fragment concurrency applies to yt-dlp. Higher values may trigger throttling. Each value is limited to 1–8.</p>
               </div>
             </div>
 
