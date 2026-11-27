@@ -37,5 +37,6 @@ elif ! command -v pnpm >/dev/null 2>&1; then
 fi
 
 pnpm install --frozen-lockfile
+bash scripts/cleanup-generated.sh
 
-echo "Setup finished. Start the app with: pnpm dev"
+echo "Setup finished for gmp3 $(pnpm version:show). Start the app with: pnpm dev"

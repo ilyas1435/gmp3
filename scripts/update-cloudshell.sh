@@ -38,7 +38,23 @@ if ! command -v pnpm >/dev/null 2>&1; then
   exit 1
 fi
 
+if ! command -v node >/dev/null 2>&1; then
+  echo "Node.js is missing. Run ./scripts/cloudshell-setup.sh first." >&2
+  exit 1
+fi
+
 current_version="$(tr -d '[:space:]' < VERSION)"
+if [[ ! "$current_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+  echo "The local VERSION file is invalid: '${current_version}'." >&2
+  exit 1
+fi
+
+package_version="$(node -p "require('./package.json').version")"
+if [[ "$package_version" != "$current_version" ]]; then
+  echo "Local version mismatch: VERSION=${current_version}, package.json=${package_version}." >&2
+  exit 1
+fi
+
 current_commit="$(git rev-parse HEAD)"
 
 echo "Installed version: ${current_version}"
@@ -59,6 +75,7 @@ fi
 echo "Updating to version ${remote_version}..."
 git pull --ff-only origin main
 pnpm install --frozen-lockfile
+bash scripts/cleanup-generated.sh
 
 installed_version="$(tr -d '[:space:]' < VERSION)"
 package_version="$(node -p "require('./package.json').version")"

@@ -635,8 +635,15 @@ export default function Home() {
               <div className="flex items-center justify-center p-2.5 bg-primary/10 text-primary rounded-xl flex-shrink-0">
                 <Music className="w-5 h-5" aria-hidden="true" />
               </div>
-              <div className="min-w-0">
+              <div className="flex min-w-0 items-center gap-2">
                 <h1 className="text-base font-bold text-foreground tracking-tight">MP3 Converter</h1>
+                <span
+                  className="shrink-0 rounded-full border border-border/60 bg-muted/60 px-2 py-0.5 text-[10px] font-semibold tracking-wide text-muted-foreground"
+                  data-testid="text-app-version"
+                  aria-label={`Version ${__APP_VERSION__}`}
+                >
+                  v{__APP_VERSION__}
+                </span>
               </div>
             </div>
             <button
