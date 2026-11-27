@@ -1,0 +1,72 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT_DIR="$(git rev-parse --show-toplevel 2>/dev/null)" || {
+  echo "Run this command from inside the cloned gmp3 repository." >&2
+  exit 1
+}
+cd "$ROOT_DIR"
+
+branch="$(git branch --show-current)"
+if [[ "$branch" != "main" ]]; then
+  echo "The updater only updates the main branch; current branch is '$branch'." >&2
+  exit 1
+fi
+
+origin_url="$(git config --get remote.origin.url)"
+case "$origin_url" in
+  *github.com:ilyas1435/gmp3|*github.com:ilyas1435/gmp3.git|*github.com/ilyas1435/gmp3|*github.com/ilyas1435/gmp3.git)
+    ;;
+  *)
+    echo "The origin remote is not ilyas1435/gmp3; refusing to update the wrong repository." >&2
+    exit 1
+    ;;
+esac
+
+if ! git diff --quiet || ! git diff --cached --quiet || [[ -n "$(git ls-files --others --exclude-standard)" ]]; then
+  echo "There are local source changes. Commit or save them before updating." >&2
+  exit 1
+fi
+
+if [[ ! -f VERSION || ! -f package.json ]]; then
+  echo "VERSION or package.json is missing; this checkout may be incomplete." >&2
+  exit 1
+fi
+
+if ! command -v pnpm >/dev/null 2>&1; then
+  echo "pnpm is missing. Run ./scripts/cloudshell-setup.sh first." >&2
+  exit 1
+fi
+
+current_version="$(tr -d '[:space:]' < VERSION)"
+current_commit="$(git rev-parse HEAD)"
+
+echo "Installed version: ${current_version}"
+git fetch --prune origin main
+remote_commit="$(git rev-parse origin/main)"
+
+if [[ "$current_commit" == "$remote_commit" ]]; then
+  echo "Already up to date (version ${current_version})."
+  exit 0
+fi
+
+remote_version="$(git show origin/main:VERSION | tr -d '[:space:]')"
+if [[ ! "$remote_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+  echo "The GitHub VERSION file is missing or invalid: '${remote_version}'." >&2
+  exit 1
+fi
+
+echo "Updating to version ${remote_version}..."
+git pull --ff-only origin main
+pnpm install --frozen-lockfile
+
+installed_version="$(tr -d '[:space:]' < VERSION)"
+package_version="$(node -p "require('./package.json').version")"
+if [[ "$installed_version" != "$remote_version" || "$package_version" != "$installed_version" ]]; then
+  echo "Version check failed: VERSION=${installed_version}, package.json=${package_version}, GitHub=${remote_version}." >&2
+  exit 1
+fi
+
+echo "Update complete: gmp3 ${installed_version}"
+echo "Start the app with: pnpm dev"
+echo "Your local conversion history and uploads were not changed."

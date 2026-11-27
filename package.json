@@ -1,6 +1,6 @@
 {
   "name": "gmp3",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "private": true,
   "packageManager": "pnpm@10.26.1",
   "engines": {
@@ -8,6 +8,8 @@
   },
   "scripts": {
     "setup:cloudshell": "bash scripts/cloudshell-setup.sh",
+    "update:cloudshell": "bash scripts/update-cloudshell.sh",
+    "version:show": "cat VERSION",
     "dev": "bash scripts/cloudshell-start.sh",
     "build": "pnpm --filter @workspace/yt-mp3 run build && pnpm --filter @workspace/api-server run build",
     "typecheck:libs": "tsc --build",
