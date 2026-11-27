@@ -1,7 +1,8 @@
 export const SETTINGS_TABS = [
-  { value: "connection", label: "Connection", testId: "tab-settings-connection" },
-  { value: "archive", label: "Archive.org", testId: "tab-settings-archive" },
-  { value: "cookies", label: "Cookies", testId: "tab-settings-cookies" },
+  { value: "connection", label: "Connection", mobileLabel: "Connect", testId: "tab-settings-connection" },
+  { value: "archive", label: "Archive.org", mobileLabel: "Archive", testId: "tab-settings-archive" },
+  { value: "cookies", label: "Cookies", mobileLabel: "Cookies", testId: "tab-settings-cookies" },
+  { value: "updates", label: "Updates", mobileLabel: "Updates", testId: "tab-settings-updates" },
 ] as const;
 
 export type SettingsTab = (typeof SETTINGS_TABS)[number]["value"];

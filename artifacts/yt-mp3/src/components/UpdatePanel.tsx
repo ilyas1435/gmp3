@@ -37,13 +37,13 @@ export default function UpdatePanel() {
 
   return (
     <section
-      className="mt-4 rounded-xl border border-border/70 bg-card p-4 shadow-sm sm:p-5"
+      className="rounded-xl border border-border/70 bg-card p-3 shadow-sm sm:p-4"
       aria-labelledby="updates-title"
       data-testid="panel-updates"
     >
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex min-w-0 items-center gap-3">
-          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex min-w-0 items-center gap-2">
+          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
             <Terminal className="h-4 w-4" aria-hidden="true" />
           </span>
           <div>
@@ -72,7 +72,7 @@ export default function UpdatePanel() {
         </p>
       )}
 
-      <div className="mt-4 grid gap-3 sm:grid-cols-2" aria-live="polite" data-testid="status-update-versions">
+      <div className="mt-3 grid gap-2 sm:grid-cols-2" aria-live="polite" data-testid="status-update-versions">
         <VersionCard
           title="Application"
           current={status?.appCurrentVersion ?? __APP_VERSION__}
@@ -98,7 +98,7 @@ export default function UpdatePanel() {
           testId="ytdlp-update"
         />
         {status && (
-          <p className="text-[11px] leading-5 text-muted-foreground sm:col-span-2">
+          <p className="text-[11px] leading-4 text-muted-foreground sm:col-span-2">
             Updates run in the Cloud Shell terminal, not through this page. Stop the app before updating it; the yt-dlp update can run while the app is open. Checked {new Date(status.checkedAt).toLocaleString()}.
           </p>
         )}
@@ -150,7 +150,7 @@ function VersionCard({
   const result = updateResultText(available, error);
 
   return (
-    <div className="rounded-lg border border-border/60 bg-background/70 p-3" data-testid={`card-${testId}`}>
+    <div className="rounded-lg border border-border/60 bg-background/70 p-2.5" data-testid={`card-${testId}`}>
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <p className="text-xs font-semibold">{title}</p>
@@ -162,7 +162,7 @@ function VersionCard({
           {result}
         </p>
       </div>
-      <div className="mt-3 flex items-center justify-between gap-2 rounded-md bg-muted/60 px-2.5 py-2">
+      <div className="mt-2 flex items-center justify-between gap-2 rounded-md bg-muted/60 px-2.5 py-2">
         <code className="min-w-0 select-all truncate font-mono text-[11px]">{command}</code>
         <button
           type="button"

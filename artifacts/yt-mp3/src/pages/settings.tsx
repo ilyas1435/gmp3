@@ -10,6 +10,7 @@ import {
   Moon,
   Music2,
   Network,
+  RefreshCw,
   RotateCcw,
   SlidersHorizontal,
   Sun,
@@ -26,6 +27,7 @@ const SETTINGS_TAB_ICONS = {
   connection: Network,
   archive: Archive,
   cookies: Cookie,
+  updates: RefreshCw,
 } satisfies Record<SettingsTab, typeof Network>;
 
 const THEME_KEY = "mp3conv-theme";
@@ -235,13 +237,21 @@ export default function Settings() {
         </header>
 
         <Tabs defaultValue="connection" className="mt-3" data-testid="settings-tabs">
-          <TabsList aria-label="Settings sections" className="grid h-auto min-h-11 w-full grid-cols-3 gap-1 rounded-xl p-1">
+          <TabsList aria-label="Settings sections" className="grid h-auto min-h-11 w-full grid-cols-4 gap-1 rounded-xl p-1">
             {SETTINGS_TABS.map((tab) => {
               const Icon = SETTINGS_TAB_ICONS[tab.value];
               return (
-                <TabsTrigger key={tab.value} value={tab.value} data-testid={tab.testId} className="min-h-9 gap-1.5 px-1.5 text-[11px] sm:text-sm">
+                <TabsTrigger
+                  key={tab.value}
+                  value={tab.value}
+                  aria-label={tab.label}
+                  title={tab.label}
+                  data-testid={tab.testId}
+                  className="min-w-0 min-h-9 gap-1 px-0.5 text-[10px] sm:gap-1.5 sm:px-1.5 sm:text-sm"
+                >
                   <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                  <span>{tab.label}</span>
+                  <span className="hidden truncate sm:inline">{tab.label}</span>
+                  <span className="truncate sm:hidden">{tab.mobileLabel}</span>
                 </TabsTrigger>
               );
             })}
@@ -445,11 +455,16 @@ export default function Settings() {
             </section>
             <CookiesManager initiallyOpen />
           </TabsContent>
-        </Tabs>
 
-        <div className="mt-4">
-          <UpdatePanel />
-        </div>
+          <TabsContent
+            forceMount
+            value="updates"
+            className="hidden data-[state=active]:block mt-3"
+            data-testid="panel-settings-updates"
+          >
+            <UpdatePanel />
+          </TabsContent>
+        </Tabs>
 
         <footer className="mt-5 flex items-center justify-between border-t border-border/50 pt-3 text-[11px] text-muted-foreground">
           <span>Settings</span>
