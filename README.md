@@ -24,6 +24,21 @@ gmp3 start
 
 يثبّت `install` متطلبات النظام و`pnpm`، ويضيف الاختصار `gmp3` إلى `~/.local/bin` ويحدّث `PATH` في `~/.bashrc`. إذا لم يكن الأمر متاحاً فوراً، نفّذ `source ~/.bashrc` كما في المثال. ويمكنك بدء التشغيل مباشرة بعد التثبيت بالأمر `./gmp3 start`.
 
+### إصلاح نسخة قديمة من Cloud Shell
+
+الإصدار `1.0.13` يضمّ إصلاحات ملف القفل واعتماديات بناء الخادم. إذا كنت مضطراً لإصلاح نسخة أقدم يدوياً وظهرت رسالة `ERR_PNPM_OUTDATED_LOCKFILE`، نفّذ الأوامر التالية مرة واحدة من مجلد `gmp3`. لا تنفذها على `1.0.13`؛ أمر `>>` يضيف إلى الملف وقد يكرر المفاتيح:
+
+```bash
+cat << 'EOF' >> pnpm-workspace.yaml
+  '@replit/vite-plugin-cartographer': ^0.6.1
+  '@replit/vite-plugin-dev-banner': ^0.1.2
+  '@replit/vite-plugin-runtime-error-modal': ^0.0.6
+  framer-motion: ^12.0.0
+EOF
+sed -i 's/"catalog"/"catalog:"/g' artifacts/yt-mp3/package.json
+pnpm install --no-frozen-lockfile && ./gmp3 install && source ~/.bashrc
+```
+
 عند الجاهزية يطبع السكربت رابط `localhost`، ورابط Cloud Shell المؤقت إذا كان `WEB_HOST` متاحاً. بدلاً من ذلك، افتح **Web Preview** واختر المنفذ **8080**. الواجهة تمرر طلبات `/api` إلى الخادم المحلي على المنفذ 8081، لذلك لا تحتاج إلى فتح منفذ ثانٍ في المتصفح.
 
 إذا كان أحد المنفذين مستخدماً، حدّد منفذين آخرين قبل التشغيل، مثلاً: `GMP3_WEB_PORT=3000 GMP3_API_PORT=3001 ./gmp3 start`.
@@ -48,7 +63,7 @@ gmp3 version         # عرض رقم النسخة
 pnpm version:show
 ```
 
-الإصدار الحالي هو `1.0.12`. لتحديث التطبيق:
+الإصدار الحالي هو `1.0.13`. لتحديث التطبيق:
 
 ```bash
 gmp3 update

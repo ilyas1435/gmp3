@@ -52,6 +52,21 @@ export interface ArchiveUploadResult {
   error?: string;
 }
 
+export interface ArchiveMultipartPart {
+  partNumber: number;
+  etag: string;
+  sizeBytes: number;
+}
+
+export interface ArchiveMultipartSession {
+  conversionId: number;
+  remoteFilename: string;
+  fileSize: number;
+  fileMtimeMs: number;
+  uploadId: string;
+  parts: ArchiveMultipartPart[];
+}
+
 export interface ArchiveUploadJob {
   id: string;
   status: "uploading" | "done" | "error" | "cancelled";
@@ -62,6 +77,7 @@ export interface ArchiveUploadJob {
   attempts: number;
   currentFileId: number | null;
   currentFileFraction: number;
+  multipartSessions: ArchiveMultipartSession[];
   results: ArchiveUploadResult[];
   iaPageUrl: string;
   identifier: string;
@@ -125,7 +141,7 @@ export const settingsTable = defineTable<SettingRow>("settings", ["key", "value"
 
 export const archiveUploadJobsTable = defineTable<ArchiveUploadJob>("archiveUploadJobs", [
   "id", "status", "conversionIds", "total", "completed", "failed", "attempts", "currentFileId",
-  "currentFileFraction", "results", "iaPageUrl", "identifier", "error",
+  "currentFileFraction", "multipartSessions", "results", "iaPageUrl", "identifier", "error",
   "createdAt", "updatedAt", "completedAt",
 ]);
 
@@ -200,6 +216,7 @@ function normalizeState(value: unknown): StateFile {
   const archiveUploadJobs = source.archiveUploadJobs.map((row) => ({
     ...row,
     attempts: Number.isSafeInteger(row.attempts) && row.attempts >= 0 ? row.attempts : 0,
+    multipartSessions: Array.isArray(row.multipartSessions) ? row.multipartSessions : [],
     createdAt: restoreDate(row.createdAt, "upload createdAt")!,
     updatedAt: restoreDate(row.updatedAt, "upload updatedAt")!,
     completedAt: restoreDate(row.completedAt, "upload completedAt", true),
@@ -490,6 +507,7 @@ class InsertQuery implements PromiseLike<any[]> {
             failed: 0,
             currentFileId: null,
             currentFileFraction: 0,
+            multipartSessions: [],
             results: [],
             iaPageUrl: "",
             identifier: "",
@@ -644,7 +662,7 @@ export const historyGroupState = {
       ...group, conversionIds: group.conversionIds.filter((id) => doneIds.has(id)),
     }));
   }),
-  mutate: <T>(updater: (groups: ConversionGroup[], conversions: readonly Conversion[]) => T) =>
+  mutate: <T>(updater: (groups: ConversionGroup[], conversions: Conversion[]) => T) =>
     updateState((state) => structuredClone(updater(state.conversionGroups, state.conversions))),
 };
 
