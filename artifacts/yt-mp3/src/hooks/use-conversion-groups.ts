@@ -5,6 +5,7 @@ import {
   useCreateConversionGroup,
   useUpdateConversionGroup,
   useDeleteConversionGroup,
+  useDeleteConversionGroupContents,
 } from "@workspace/api-client-react";
 
 export const GROUP_COLORS = ["#6d5df5", "#0e9f8e", "#e0832b", "#d6456f", "#3b82c4", "#8a9a2b", "#9b59b6", "#7a7f8c"];
@@ -36,6 +37,11 @@ export function useUpdateGroup() {
 export function useDissolveGroup() {
   const invalidate = useInvalidateGroups();
   return useDeleteConversionGroup({ mutation: { onSettled: invalidate } });
+}
+
+export function useDeleteGroupContents() {
+  const invalidate = useInvalidateGroups();
+  return useDeleteConversionGroupContents({ mutation: { onSettled: invalidate } });
 }
 
 export function errorMessage(err: unknown, fallback: string): string {

@@ -28,6 +28,7 @@ import type {
   DiskSpace,
   ErrorResponse,
   GetPlaylistInfoParams,
+  GroupContentsDeletion,
   HealthStatus,
   PlaylistInfo,
   Settings,
@@ -355,6 +356,93 @@ export const useDeleteConversionGroup = <
   TContext
 > => {
   return useMutation(getDeleteConversionGroupMutationOptions(options));
+};
+
+/**
+ * @summary Permanently delete a group's completed files and history records
+ */
+export const getDeleteConversionGroupContentsUrl = (id: string) => {
+  return `/api/conversion-groups/${id}/contents`;
+};
+
+export const deleteConversionGroupContents = async (
+  id: string,
+  options?: RequestInit,
+): Promise<GroupContentsDeletion> => {
+  return customFetch<GroupContentsDeletion>(
+    getDeleteConversionGroupContentsUrl(id),
+    {
+      ...options,
+      method: "DELETE",
+    },
+  );
+};
+
+export const getDeleteConversionGroupContentsMutationOptions = <
+  TError = ErrorType<void>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof deleteConversionGroupContents>>,
+    TError,
+    { id: string },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof deleteConversionGroupContents>>,
+  TError,
+  { id: string },
+  TContext
+> => {
+  const mutationKey = ["deleteConversionGroupContents"];
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation &&
+      "mutationKey" in options.mutation &&
+      options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof deleteConversionGroupContents>>,
+    { id: string }
+  > = (props) => {
+    const { id } = props ?? {};
+
+    return deleteConversionGroupContents(id, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type DeleteConversionGroupContentsMutationResult = NonNullable<
+  Awaited<ReturnType<typeof deleteConversionGroupContents>>
+>;
+
+export type DeleteConversionGroupContentsMutationError = ErrorType<void>;
+
+/**
+ * @summary Permanently delete a group's completed files and history records
+ */
+export const useDeleteConversionGroupContents = <
+  TError = ErrorType<void>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof deleteConversionGroupContents>>,
+    TError,
+    { id: string },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationResult<
+  Awaited<ReturnType<typeof deleteConversionGroupContents>>,
+  TError,
+  { id: string },
+  TContext
+> => {
+  return useMutation(getDeleteConversionGroupContentsMutationOptions(options));
 };
 
 /**

@@ -33,6 +33,16 @@ export function removeHiddenGroupSelections(
   return new Set([...selectedIds].filter(id => !hiddenIds.has(id)));
 }
 
+export function toggleGroupSelection(selectedIds: Set<number>, memberIds: number[]): Set<number> {
+  const allSelected = memberIds.length > 0 && memberIds.every((id) => selectedIds.has(id));
+  const next = new Set(selectedIds);
+  for (const id of memberIds) {
+    if (allSelected) next.delete(id);
+    else next.add(id);
+  }
+  return next;
+}
+
 export function updateExpandedGroupIds(
   current: Set<string>,
   groupIds: string[],
