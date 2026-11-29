@@ -8,6 +8,7 @@
     "build": "node ./build.mjs",
     "start": "node --enable-source-maps ./dist/index.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test:storage-cleanup": "NODE_ENV=production node --test tests/storage-cleanup.test.mjs",
     "test:channels": "node --experimental-strip-types --test tests/youtube-channel.test.mjs",
     "test:groups": "NODE_ENV=production node --test tests/history-groups.test.mjs tests/conversion-groups.test.mjs tests/conversion-group-content-delete.test.mjs tests/conversion-group-archive.test.mjs",
     "test:settings": "node --test tests/audio-profile-settings.test.mjs",

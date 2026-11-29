@@ -6,6 +6,7 @@ import { eq, jsonState, conversionsTable, type Conversion } from "../lib/state-s
 import { historyGroups, HistoryGroupError } from "../lib/history-groups";
 import { createConversionAssetDeleter, deleteConversionAssets } from "../lib/conversion-files";
 import { logger } from "../lib/logger";
+import { isStorageCleanupRunning } from "../lib/storage-cleanup-lock";
 import {
   collectGroupArchivePlan,
   createGroupArchiveZip,
@@ -123,6 +124,10 @@ export function createConversionGroupsRouter(
     res.json(await historyGroups.update(String(req.params.id), parsed.data));
   });
   router.post("/conversion-groups/:id/archive", async (req, res): Promise<void> => {
+    if (isStorageCleanupRunning()) {
+      res.status(409).json({ error: "Safe storage cleanup is running. Try again when it finishes." });
+      return;
+    }
     const groupId = String(req.params.id);
     const snapshot = await historyGroups.archiveSnapshot(groupId);
     let plan: GroupArchivePlan;
@@ -149,6 +154,10 @@ export function createConversionGroupsRouter(
       return;
     }
 
+    if (isStorageCleanupRunning()) {
+      res.status(409).json({ error: "Safe storage cleanup is running. Try again when it finishes." });
+      return;
+    }
     const sourceIds = snapshot.members.map((member) => member.id);
     const started = await historyGroups.beginArchive(groupId, sourceIds);
     const zipPath = join(uploadsDirectory, `${started.archive.id}_${sanitizeGroupZipName(started.group.name)}`);

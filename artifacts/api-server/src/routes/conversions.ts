@@ -38,6 +38,7 @@ import { youtubePlaylistQueue } from "../lib/youtube-playlist-queue";
 import { fetchPublicChannelVideos, channelCacheKey, isPublicListingEntry } from "../lib/youtube-channel";
 import { buildYouTubeAudioFormat } from "../lib/youtube-audio-format";
 import { historyGroups } from "../lib/history-groups";
+import { isStorageCleanupRunning } from "../lib/storage-cleanup-lock";
 import {
   isSoundCloudUrl,
   normalizeSoundCloudPlaylistInfo,
@@ -2145,6 +2146,10 @@ router.get("/conversions", async (_req, res) => {
 });
 
 router.post("/conversions", async (req, res) => {
+  if (isStorageCleanupRunning()) {
+    res.status(409).json({ error: "Safe storage cleanup is running. Try again when it finishes." });
+    return;
+  }
   const parsed = CreateConversionBody.safeParse(req.body);
   if (!parsed.success) { res.status(400).json({ error: parsed.error.message }); return; }
 
@@ -2208,6 +2213,10 @@ router.post("/conversions", async (req, res) => {
 const itemRetryLocks = new Set<string>();
 
 router.post("/conversions/:id/items/:index/retry", async (req, res) => {
+  if (isStorageCleanupRunning()) {
+    res.status(409).json({ error: "Safe storage cleanup is running. Try again when it finishes." });
+    return;
+  }
   const id = Number(req.params.id);
   const index = Number(req.params.index);
   if (!Number.isInteger(id) || id < 1 || !Number.isInteger(index) || index < 0) {
@@ -2233,6 +2242,10 @@ router.post("/conversions/:id/items/:index/retry", async (req, res) => {
       && !["error", "cancelled"].includes(child.status));
     if (existing) {
       res.json(existing);
+      return;
+    }
+    if (isStorageCleanupRunning()) {
+      res.status(409).json({ error: "Safe storage cleanup is running. Try again when it finishes." });
       return;
     }
     const [child] = await db.insert(conversionsTable).values({
@@ -2346,6 +2359,10 @@ router.get("/playlist-info", async (req, res) => {
 
 // Bundle selected conversions into a ZIP
 router.post("/conversions/bulk-download", async (req, res) => {
+  if (isStorageCleanupRunning()) {
+    res.status(409).json({ error: "Safe storage cleanup is running. Try again when it finishes." });
+    return;
+  }
   const ids = Array.isArray(req.body?.ids) ? req.body.ids.filter((x: unknown) => typeof x === "number") as number[] : [];
   if (ids.length === 0) { res.status(400).json({ error: "ids required" }); return; }
 
@@ -2365,6 +2382,10 @@ router.post("/conversions/bulk-download", async (req, res) => {
   const stamp = new Date().toISOString().slice(0, 10);
   const bundleTitle = `Bundle ${stamp} (${files.length} files)`;
 
+  if (isStorageCleanupRunning()) {
+    res.status(409).json({ error: "Safe storage cleanup is running. Try again when it finishes." });
+    return;
+  }
   const [bundleJob] = await db.insert(conversionsTable).values({
     youtubeUrl: `bundle://${stamp}`,
     title: bundleTitle,
@@ -2421,6 +2442,10 @@ router.post("/conversions/:id/cancel", async (req, res) => {
 });
 
 router.post("/conversions/:id/retry", async (req, res) => {
+  if (isStorageCleanupRunning()) {
+    res.status(409).json({ error: "Safe storage cleanup is running. Try again when it finishes." });
+    return;
+  }
   const id = parseInt(req.params.id ?? "");
   if (isNaN(id)) { res.status(400).json({ error: "Invalid id" }); return; }
   if (activeJobs.has(id)) {
@@ -2450,6 +2475,10 @@ router.post("/conversions/:id/retry", async (req, res) => {
     return;
   }
 
+  if (isStorageCleanupRunning()) {
+    res.status(409).json({ error: "Safe storage cleanup is running. Try again when it finishes." });
+    return;
+  }
   const completedItems = job.status === "cancelled" ? [] : (job.completedItems ?? []);
   if (job.zipPath) safeUnlink(job.zipPath);
   if (job.status === "cancelled" && job.outputPath) safeUnlink(job.outputPath);

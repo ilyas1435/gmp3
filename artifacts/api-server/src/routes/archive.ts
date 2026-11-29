@@ -17,6 +17,7 @@ import {
   type ArchiveUploadCredentials,
 } from "../lib/archive-uploader";
 import { logger } from "../lib/logger";
+import { isStorageCleanupRunning } from "../lib/storage-cleanup-lock";
 import { CancelArchiveUploadParams, CancelArchiveUploadResponse } from "@workspace/api-zod";
 
 const router: IRouter = Router();
@@ -502,6 +503,10 @@ export async function finalizeInterruptedArchiveUploadJobs(): Promise<void> {
 
 // POST /api/archive/upload  { ids: number[] }  — starts background job, returns jobId immediately
 router.post("/archive/upload", async (req, res) => {
+  if (isStorageCleanupRunning()) {
+    res.status(409).json({ error: "Safe storage cleanup is running. Try again when it finishes." });
+    return;
+  }
   const creds = loadCredentials();
   if (!creds) {
     res.status(401).json({
@@ -528,6 +533,10 @@ router.post("/archive/upload", async (req, res) => {
     return;
   }
 
+  if (isStorageCleanupRunning()) {
+    res.status(409).json({ error: "Safe storage cleanup is running. Try again when it finishes." });
+    return;
+  }
   const date = new Date().toISOString().slice(0, 10).replace(/-/g, "");
   const identifier = `yt-mp3-${date}-${randomHex(6)}`;
   // Note: Archive.org items typically take 2–5 minutes to become publicly visible after first upload.

@@ -19,6 +19,7 @@ import {
 } from "@/hooks/use-conversions";
 import { ConversionCard } from "@/components/ConversionCard";
 import { ConversionGroupSection, ColorPicker } from "@/components/ConversionGroupSection";
+import { StorageCleanupPanel } from "@/components/StorageCleanupPanel";
 import { useConversionGroups, useCreateGroup, useUpdateGroup, useDissolveGroup, useDeleteGroupContents, useArchiveGroup, errorMessage, GROUP_COLORS } from "@/hooks/use-conversion-groups";
 import { getVisibleHistoryIds, removeHiddenGroupSelections, toggleGroupSelection, updateExpandedGroupIds } from "@/lib/history-group-visibility";
 import { ArchiveManager } from "@/components/ArchiveManager";
@@ -1134,6 +1135,7 @@ export default function Home() {
                   </div>
                   <CookiesManager />
                 </div>
+                <StorageCleanupPanel />
               </div>
             )}
 

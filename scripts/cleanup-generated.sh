@@ -5,20 +5,16 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 cd "$ROOT_DIR"
 
-# These are reproducible build outputs and caches, not user data.
+# This script removes only reproducible build output and TypeScript metadata.
+# Runtime temporary files are cleaned from MP3Coffee's Advanced Settings panel,
+# which checks active jobs before it deletes anything.
 rm -rf \
   artifacts/api-server/dist \
   artifacts/yt-mp3/dist \
   lib/api-client-react/dist \
-  lib/api-zod/dist \
-  artifacts/yt-mp3/node_modules/.vite \
-  node_modules/.cache
+  lib/api-zod/dist
 
 find artifacts lib -type f -name '*.tsbuildinfo' -delete
-rm -f artifacts/api-server/bin/yt-dlp.tmp
 
-# Keep packages required by this repo; remove only unreferenced pnpm store entries.
-pnpm store prune
-
-echo "Removed generated build output and unused pnpm cache entries."
-echo "Conversion data, uploaded MP3s, cookies, credentials, and yt-dlp were kept."
+echo "Removed generated build output and TypeScript metadata."
+echo "Runtime data, active files, node_modules, the pnpm store, cookies, credentials, and yt-dlp were kept."
