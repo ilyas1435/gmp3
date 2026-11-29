@@ -1,4 +1,5 @@
-import { useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import type { Conversion } from "@workspace/api-client-react";
 import {
   getListConversionGroupsQueryKey,
   useListConversionGroups,
@@ -42,6 +43,29 @@ export function useDissolveGroup() {
 export function useDeleteGroupContents() {
   const invalidate = useInvalidateGroups();
   return useDeleteConversionGroupContents({ mutation: { onSettled: invalidate } });
+}
+
+export function useArchiveGroup() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ id }: { id: string }): Promise<{
+      conversion: Conversion;
+      archivedCount: number;
+      requiredBytes: number;
+    }> => {
+      const response = await fetch(`/api/conversion-groups/${encodeURIComponent(id)}/archive`, {
+        method: "POST",
+      });
+      const body = await response.json();
+      if (!response.ok) throw new Error(body.error || "Could not create the group ZIP.");
+      return body;
+    },
+    onSettled: () => {
+      queryClient.invalidateQueries({ queryKey: getListConversionGroupsQueryKey() });
+      queryClient.invalidateQueries({ queryKey: ["conversions"] });
+      queryClient.invalidateQueries({ queryKey: ["disk-space"] });
+    },
+  });
 }
 
 export function errorMessage(err: unknown, fallback: string): string {

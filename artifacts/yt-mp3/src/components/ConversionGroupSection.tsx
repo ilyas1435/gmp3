@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from "react";
 import type { Conversion, ConversionGroup } from "@workspace/api-client-react";
-import { ChevronRight, Pencil, Check, X, Loader2, Unlink, CheckSquare, CheckCheck, Trash2 } from "lucide-react";
+import { ChevronRight, Pencil, Check, X, Loader2, Unlink, CheckSquare, CheckCheck, Trash2, Folder, FolderOpen, Archive } from "lucide-react";
 import { GROUP_COLORS } from "@/hooks/use-conversion-groups";
 
 interface Props {
@@ -16,6 +16,8 @@ interface Props {
   onToggleSelectAll: () => void;
   onDeleteContents: () => void;
   isDeletingContents: boolean;
+  onArchive: () => void;
+  isArchiving: boolean;
   renderCard: (c: Conversion) => ReactNode;
 }
 
@@ -41,15 +43,18 @@ export function ColorPicker({ value, onChange, idPrefix }: { value: string; onCh
 
 export function ConversionGroupSection({
   group, members, expanded, onToggle, onSave, isSaving, onDissolve, isDissolving,
-  selectedMemberCount, onToggleSelectAll, onDeleteContents, isDeletingContents, renderCard,
+  selectedMemberCount, onToggleSelectAll, onDeleteContents, isDeletingContents,
+  onArchive, isArchiving, renderCard,
 }: Props) {
   const [editing, setEditing] = useState(false);
   const [name, setName] = useState(group.name);
   const [color, setColor] = useState(group.color);
   const [confirmDissolve, setConfirmDissolve] = useState(false);
   const [confirmDeleteContents, setConfirmDeleteContents] = useState(false);
+  const [confirmArchive, setConfirmArchive] = useState(false);
   const panelId = `group-panel-${group.id}`;
   const allMembersSelected = members.length > 0 && selectedMemberCount === members.length;
+  const alreadyArchived = members.length === 1 && members[0].youtubeUrl === `group-archive://${group.id}`;
 
   const startEdit = () => { setName(group.name); setColor(group.color); setEditing(true); };
   const save = () => {
@@ -71,7 +76,9 @@ export function ConversionGroupSection({
           className="flex w-full min-w-0 items-start gap-2 rounded-lg py-1 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary sm:w-auto sm:flex-1"
         >
           <ChevronRight className={`mt-0.5 h-4 w-4 shrink-0 text-muted-foreground transition-transform ${expanded ? "rotate-90" : ""}`} aria-hidden="true" />
-          <span className="mt-1 h-2.5 w-2.5 shrink-0 rounded-full" style={{ backgroundColor: group.color }} aria-hidden="true" />
+          {expanded
+            ? <FolderOpen className="mt-0.5 h-4 w-4 shrink-0" style={{ color: group.color }} aria-hidden="true" />
+            : <Folder className="mt-0.5 h-4 w-4 shrink-0" style={{ color: group.color }} aria-hidden="true" />}
           <span className="min-w-0 flex-1 whitespace-normal break-words font-semibold leading-snug [overflow-wrap:anywhere]" style={{ color: group.color }}>{group.name}</span>
         </button>
         {!editing && (
@@ -79,7 +86,7 @@ export function ConversionGroupSection({
             <button
               type="button"
               onClick={onToggleSelectAll}
-              disabled={members.length === 0 || isDeletingContents || isDissolving}
+              disabled={members.length === 0 || isDeletingContents || isDissolving || isArchiving}
               aria-pressed={allMembersSelected}
               aria-label={`${allMembersSelected ? "Deselect" : "Select"} all files in ${group.name}`}
               title={`${allMembersSelected ? "Deselect" : "Select"} all ${members.length} group file(s)`}
@@ -90,9 +97,34 @@ export function ConversionGroupSection({
               {allMembersSelected ? "Deselect all" : "Select all"}
               <span className="opacity-70">({selectedMemberCount}/{members.length})</span>
             </button>
+            <button
+              type="button"
+              onClick={() => {
+                if (!confirmArchive) {
+                  setConfirmArchive(true);
+                  setTimeout(() => setConfirmArchive(false), 7000);
+                  return;
+                }
+                setConfirmArchive(false);
+                onArchive();
+              }}
+              disabled={members.length === 0 || isDeletingContents || isDissolving || isArchiving || alreadyArchived}
+              aria-label={`${confirmArchive ? "Confirm ZIP and replace files in" : "Create ZIP and replace files in"} ${group.name}`}
+              title={alreadyArchived
+                ? "This group already contains its ZIP archive"
+                : "Create and verify one ZIP, then remove the source files and history records"}
+              data-testid={`button-archive-group-${group.id}`}
+              className={`flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-2 py-1.5 text-xs font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:opacity-50 ${
+                confirmArchive ? "bg-amber-500 text-white" : "bg-primary/10 text-primary hover:bg-primary/20"
+              }`}
+            >
+              {isArchiving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Archive className="h-3.5 w-3.5" />}
+              {isArchiving ? "Creating ZIP…" : alreadyArchived ? "ZIP created" : confirmArchive ? "Confirm ZIP" : "ZIP & replace"}
+            </button>
             {expanded && (
               <button type="button" onClick={startEdit} aria-label={`Edit group ${group.name}`} title="Edit name and color" data-testid={`button-edit-group-${group.id}`}
-                className="shrink-0 rounded-lg p-2 text-muted-foreground hover:bg-muted/60 hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
+                disabled={isArchiving}
+                className="shrink-0 rounded-lg p-2 text-muted-foreground hover:bg-muted/60 hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:opacity-40">
                 <Pencil className="w-3.5 h-3.5" />
               </button>
             )}
@@ -107,7 +139,7 @@ export function ConversionGroupSection({
                 setConfirmDeleteContents(false);
                 onDeleteContents();
               }}
-              disabled={isDeletingContents || isDissolving}
+              disabled={isDeletingContents || isDissolving || isArchiving}
               aria-label={`${confirmDeleteContents ? "Confirm permanent deletion of" : "Permanently delete"} ${members.length} files in ${group.name}`}
               title={`Permanently delete ${members.length} file(s) and their history records`}
               data-testid={`button-delete-group-contents-${group.id}`}
@@ -127,7 +159,7 @@ export function ConversionGroupSection({
                   setConfirmDissolve(false);
                   onDissolve();
                 }}
-                disabled={isDissolving || isDeletingContents}
+                disabled={isDissolving || isDeletingContents || isArchiving}
                 title="Ungroup. Files are kept."
                 data-testid={`button-dissolve-group-${group.id}`}
                 className={`flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-xs font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:opacity-50 ${confirmDissolve ? "bg-amber-500 text-white" : "text-muted-foreground hover:bg-muted/60 hover:text-foreground"}`}
@@ -139,6 +171,12 @@ export function ConversionGroupSection({
           </div>
         )}
       </div>
+
+      {confirmArchive && !editing && (
+        <div role="alert" className="mx-3 mb-3 rounded-lg border border-amber-500/30 bg-amber-500/5 px-3 py-2 text-xs text-amber-700 dark:text-amber-300 sm:mx-4">
+          A verified ZIP named after this group will replace its source MP3/ZIP files and history records. If there is not enough space or the ZIP fails validation, the originals stay untouched. Press “Confirm ZIP” to continue.
+        </div>
+      )}
 
       {confirmDeleteContents && !editing && (
         <div role="alert" className="mx-3 mb-3 rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-xs text-destructive sm:mx-4">

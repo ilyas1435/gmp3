@@ -1,8 +1,6 @@
 import { useEffect, useState, type FormEvent, type MouseEvent } from "react";
 import type { AudioProfile } from "@workspace/api-client-react";
-import { BookmarkPlus, Loader2, Trash2 } from "lucide-react";
-import { getAudioProfileColor } from "@/lib/audio-profile-colors";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { BookmarkPlus, ChevronDown, Loader2, Trash2 } from "lucide-react";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -132,43 +130,29 @@ export function AudioProfilePicker({
     <>
       <div className="flex shrink-0 items-center gap-1.5" data-testid="audio-profile-picker">
         <label className="sr-only" htmlFor="audio-profile-select">Audio profile</label>
-        <Select
-          value={selectedProfile?.name ?? ""}
-          disabled={isLoading || profiles.length === 0}
-          onValueChange={(name) => {
-            const profile = profiles.find((item) => item.name === name);
-            if (profile) {
-              setSelectedName(profile.name);
-              onSelect(profile);
-            }
-          }}
-        >
-          <SelectTrigger
+        <div className="relative">
+          <select
             id="audio-profile-select"
+            value={selectedProfile?.name ?? ""}
+            disabled={isLoading || profiles.length === 0}
+            onChange={(event) => {
+              const profile = profiles.find((item) => item.name === event.target.value);
+              if (profile) {
+                setSelectedName(profile.name);
+                onSelect(profile);
+              }
+            }}
             aria-label="Choose an audio profile"
             data-testid="select-audio-profile"
-            className="h-9 w-[132px] rounded-lg border-border/70 bg-background px-2.5 text-xs font-medium sm:w-[168px]"
+            className="h-9 w-[132px] appearance-none truncate rounded-lg border border-border/70 bg-background pl-2.5 pr-7 text-xs font-medium text-foreground outline-none transition-colors focus:border-primary focus:ring-2 focus:ring-primary/20 sm:w-[168px]"
           >
-            <SelectValue placeholder={isLoading ? "Loading…" : "Custom"}>
-              {selectedProfile && (
-                <span className="flex min-w-0 items-center gap-2">
-                  <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ backgroundColor: getAudioProfileColor(selectedProfile) }} aria-hidden="true" />
-                  <span className="truncate">{selectedProfile.name}</span>
-                </span>
-              )}
-            </SelectValue>
-          </SelectTrigger>
-          <SelectContent align="end" className="max-h-64">
+            <option value="" disabled>{profiles.length ? "Custom" : "Profiles"}</option>
             {profiles.map((profile) => (
-              <SelectItem key={profile.name} value={profile.name} data-testid={`option-audio-profile-${profile.name}`}>
-                <span className="flex min-w-0 items-center gap-2">
-                  <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ backgroundColor: getAudioProfileColor(profile) }} aria-hidden="true" />
-                  <span className="truncate">{profile.name}</span>
-                </span>
-              </SelectItem>
+              <option key={profile.name} value={profile.name}>{profile.name}</option>
             ))}
-          </SelectContent>
-        </Select>
+          </select>
+          <ChevronDown className="pointer-events-none absolute right-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
+        </div>
         <button
           type="button"
           onClick={() => setSaveOpen(true)}

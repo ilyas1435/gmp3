@@ -19,8 +19,8 @@ import {
 } from "@/hooks/use-conversions";
 import { ConversionCard } from "@/components/ConversionCard";
 import { ConversionGroupSection, ColorPicker } from "@/components/ConversionGroupSection";
-import { useConversionGroups, useCreateGroup, useUpdateGroup, useDissolveGroup, errorMessage, GROUP_COLORS } from "@/hooks/use-conversion-groups";
-import { getVisibleHistoryIds, removeHiddenGroupSelections, updateExpandedGroupIds } from "@/lib/history-group-visibility";
+import { useConversionGroups, useCreateGroup, useUpdateGroup, useDissolveGroup, useDeleteGroupContents, useArchiveGroup, errorMessage, GROUP_COLORS } from "@/hooks/use-conversion-groups";
+import { getVisibleHistoryIds, removeHiddenGroupSelections, toggleGroupSelection, updateExpandedGroupIds } from "@/lib/history-group-visibility";
 import { ArchiveManager } from "@/components/ArchiveManager";
 import { CookiesManager } from "@/components/CookiesManager";
 import { AudioProfilePicker } from "@/components/AudioProfilePicker";
@@ -277,6 +277,8 @@ export default function Home() {
   const createGroup = useCreateGroup();
   const updateGroup = useUpdateGroup();
   const dissolveGroup = useDissolveGroup();
+  const deleteGroupContents = useDeleteGroupContents();
+  const archiveGroup = useArchiveGroup();
   const [expandedGroups, setExpandedGroups] = useState<Set<string>>(new Set());
   const [groupsSectionExpanded, setGroupsSectionExpanded] = useState(false);
   const [groupPanel, setGroupPanel] = useState(false);
@@ -627,6 +629,16 @@ export default function Home() {
     setExpandedGroups(prev => updateExpandedGroupIds(prev, [groupId], !isOpen));
   };
 
+  const toggleGroupMembersSelection = (groupId: string) => {
+    const memberIds = groupMembers(groupId).map(member => member.id);
+    const allSelected = memberIds.length > 0 && memberIds.every(id => selectedIds.has(id));
+    setSelectedIds(prev => toggleGroupSelection(prev, memberIds));
+    if (!allSelected) {
+      setGroupsSectionExpanded(true);
+      setExpandedGroups(prev => new Set(prev).add(groupId));
+    }
+  };
+
   const toggleGroupsSection = () => {
     if (groupsSectionExpanded) {
       const newlyHiddenGroupIds = groupVisibility
@@ -700,6 +712,75 @@ export default function Home() {
     });
   };
 
+  const deleteGroupContentsPermanently = (groupId: string) => {
+    deleteGroupContents.mutate({ id: groupId }, {
+      onSuccess: result => {
+        const removedIds = new Set(result.deletedIds);
+        setSelectedIds(prev => new Set([...prev].filter(id => !removedIds.has(id))));
+        setDownloadedIds(prev => {
+          const next = new Set([...prev].filter(id => !removedIds.has(id)));
+          try { localStorage.setItem(DOWNLOADED_KEY, JSON.stringify([...next])); } catch {}
+          return next;
+        });
+        if (result.groupDeleted) {
+          setExpandedGroups(prev => {
+            const next = new Set(prev);
+            next.delete(groupId);
+            return next;
+          });
+        }
+        if (result.failed.length > 0) {
+          toast({
+            title: "Some group files could not be deleted",
+            description: `${result.deletedRecords} deleted; ${result.failed.length} kept. ${result.failed[0].error}`,
+            variant: "destructive",
+          });
+        } else {
+          toast({
+            title: result.groupDeleted ? "Group permanently deleted" : "Group contents deleted",
+            description: `${result.deletedRecords} file record(s) removed; ${result.deletedFiles} saved file item(s) deleted.`,
+          });
+        }
+      },
+      onError: err => toast({
+        title: "Could not delete group files",
+        description: errorMessage(err, "Try again."),
+        variant: "destructive",
+      }),
+    });
+  };
+
+  const archiveGroupToZip = (groupId: string) => {
+    archiveGroup.mutate({ id: groupId }, {
+      onSuccess: result => {
+        const sourceIds = new Set(result.conversion.bundleSourceIds ?? []);
+        setSelectedIds(prev => new Set([...prev].filter(id => !sourceIds.has(id))));
+        setGroupsSectionExpanded(true);
+        setExpandedGroups(prev => new Set(prev).add(groupId));
+        toast({
+          title: "Group ZIP started",
+          description: `${result.archivedCount} file(s). Originals are removed only after the ZIP passes validation.`,
+        });
+      },
+      onError: error => toast({
+        title: "Could not create group ZIP",
+        description: errorMessage(error, "Original files were not changed."),
+        variant: "destructive",
+      }),
+    });
+  };
+
+  const isGroupArchiveRunning = (groupId: string) =>
+    (archiveGroup.isPending && archiveGroup.variables?.id === groupId)
+    || Boolean(conversions?.some((job) =>
+      job.youtubeUrl === `group-archive://${groupId}` && job.status === "zipping"));
+
+  const isLockedByGroupArchive = (conversionId: number) =>
+    Boolean(conversions?.some((job) =>
+      job.youtubeUrl.startsWith("group-archive://")
+      && job.status === "zipping"
+      && job.bundleSourceIds?.includes(conversionId)));
+
   const renderHistoryCard = (job: Conversion, groupId?: string) => (
     <ConversionCard
       key={job.id}
@@ -709,16 +790,18 @@ export default function Home() {
       retryingItemIndex={itemRetry.isPending && itemRetry.variables?.id === job.id ? itemRetry.variables.index : undefined}
       isDownloaded={downloadedIds.has(job.id)}
       onDownload={() => markDownloaded(job.id)}
-      selectable
+      selectable={!isLockedByGroupArchive(job.id) && job.status !== "zipping"}
       selected={selectedIds.has(job.id)}
       onToggleSelect={() => toggleSelectId(job.id)}
-      onDelete={() => handleDeleteOne(job.id)}
+      onDelete={isLockedByGroupArchive(job.id) || job.status === "zipping" ? undefined : () => handleDeleteOne(job.id)}
       isDeleting={isDeletingOne && deletingOneId === job.id}
-      onRetry={() => handleRetryConversion(job.id)}
+      onRetry={job.youtubeUrl.startsWith("group-archive://") ? undefined : () => handleRetryConversion(job.id)}
       isRetrying={isRetryPending && retryingConversionId === job.id}
-      onRename={(newTitle) => renameConversion({ id: job.id, title: newTitle })}
+      onRename={job.youtubeUrl.startsWith("group-archive://") || isLockedByGroupArchive(job.id)
+        ? undefined
+        : (newTitle) => renameConversion({ id: job.id, title: newTitle })}
       isRenaming={isRenaming && (renamingId as any)?.id === job.id}
-      onRemoveFromGroup={groupId ? () => removeFromGroup(groupId, job.id) : undefined}
+      onRemoveFromGroup={groupId && !isGroupArchiveRunning(groupId) ? () => removeFromGroup(groupId, job.id) : undefined}
       isRemovingFromGroup={!!groupId && updateGroup.isPending && updateGroup.variables?.id === groupId
         && !!updateGroup.variables?.data.removeConversionIds?.includes(job.id)}
     />
@@ -1533,6 +1616,12 @@ export default function Home() {
                               isSaving={updateGroup.isPending && updateGroup.variables?.id === g.id && !!updateGroup.variables?.data.name}
                               onDissolve={() => dissolve(g.id)}
                               isDissolving={dissolveGroup.isPending && dissolveGroup.variables?.id === g.id}
+                              selectedMemberCount={groupMembers(g.id).filter(member => selectedIds.has(member.id)).length}
+                              onToggleSelectAll={() => toggleGroupMembersSelection(g.id)}
+                              onDeleteContents={() => deleteGroupContentsPermanently(g.id)}
+                              isDeletingContents={deleteGroupContents.isPending && deleteGroupContents.variables?.id === g.id}
+                              onArchive={() => archiveGroupToZip(g.id)}
+                              isArchiving={isGroupArchiveRunning(g.id)}
                               renderCard={(c) => renderHistoryCard(c, g.id)}
                             />
                           ))}

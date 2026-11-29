@@ -4,6 +4,8 @@ import { readNetworkSettings, readPlaylistSettings } from "./lib/download-settin
 import { jsonState as db, conversionsTable, settingsTable, eq, inArray } from "./lib/state-store";
 import { runConversion, setCookiesEnabled, setNetworkSettings, setPlaylistConcurrency } from "./routes/conversions";
 import { finalizeInterruptedArchiveUploadJobs } from "./routes/archive";
+import { join } from "node:path";
+import { removeGroupArchiveFiles, sanitizeGroupZipName } from "./lib/group-archive-files";
 
 const rawPort = process.env["PORT"];
 
@@ -45,6 +47,23 @@ async function resumePendingJobs() {
     if (stuckJobs.length > 0) {
       logger.info({ count: stuckJobs.length }, "Resuming interrupted conversion jobs");
       for (const job of stuckJobs) {
+        if (job.youtubeUrl.startsWith("group-archive://")) {
+          const interruptedZip = join(process.cwd(), "uploads", `${job.id}_${sanitizeGroupZipName(job.title ?? "group")}`);
+          try { removeGroupArchiveFiles(interruptedZip); } catch (err) {
+            logger.warn({ jobId: job.id, err }, "Could not remove interrupted group ZIP output");
+          }
+          await db.update(conversionsTable)
+            .set({
+              status: "error",
+              statusLabel: "ZIP interrupted by restart; original files were kept",
+              progress: null,
+              bundleSourceIds: null,
+              error: "The app restarted before group ZIP validation completed. Original files are still in the group.",
+              completedAt: new Date(),
+            })
+            .where(eq(conversionsTable.id, job.id));
+          continue;
+        }
         await db
           .update(conversionsTable)
           .set({ status: "pending", statusLabel: "Resuming after server restart..." })

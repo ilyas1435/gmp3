@@ -382,6 +382,18 @@ export function useArchiveUpload() {
       queryClient.invalidateQueries({ queryKey: ["archive-job", data.jobId] });
     },
   });
+  const retryMutation = useMutation({
+    mutationFn: async (jobId: string) => {
+      const res = await fetch(`/api/archive/retry/${encodeURIComponent(jobId)}`, { method: "POST" });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data?.error ?? "Retry failed");
+      return data as ArchiveUploadStart;
+    },
+    onSuccess: (data) => {
+      setActiveJobId(data.jobId);
+      queryClient.invalidateQueries({ queryKey: ["archive-job", data.jobId] });
+    },
+  });
   const cancelMutation = useCancelArchiveUpload({
     mutation: {
       onSuccess: (_data, variables) => {
@@ -407,11 +419,13 @@ export function useArchiveUpload() {
 
   const clearJob = useCallback(() => setActiveJobId(null), []);
 
-  const isUploading = startMutation.isPending || (!!activeJobId && jobStatus?.status === "uploading");
+  const isUploading = startMutation.isPending || retryMutation.isPending || (!!activeJobId && jobStatus?.status === "uploading");
 
   return {
     startUpload: startMutation.mutate,
     isPending: startMutation.isPending,
+    retryUpload: retryMutation.mutate,
+    isRetrying: retryMutation.isPending,
     cancelUpload: cancelMutation.mutate,
     isCancelling: cancelMutation.isPending,
     isUploading,

@@ -688,8 +688,19 @@ export const historyGroupState = {
       ...group, conversionIds: group.conversionIds.filter((id) => doneIds.has(id)),
     }));
   }),
+  snapshot: () => readState((state) => ({
+    groups: structuredClone(state.conversionGroups),
+    conversions: structuredClone(state.conversions),
+  })),
   mutate: <T>(updater: (groups: ConversionGroup[], conversions: Conversion[]) => T) =>
     updateState((state) => structuredClone(updater(state.conversionGroups, state.conversions))),
+  mutateWithNextConversionId: <T>(
+    updater: (groups: ConversionGroup[], conversions: Conversion[], nextId: () => number) => T,
+  ) => updateState((state) => structuredClone(updater(
+    state.conversionGroups,
+    state.conversions,
+    () => state.nextConversionId++,
+  ))),
 };
 
 export const jsonState = {

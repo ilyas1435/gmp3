@@ -36,21 +36,24 @@ export function ConversionCard({
   const isDone = conversion.status === "done";
   const isError = conversion.status === "error";
   const isCancelled = conversion.status === "cancelled";
+  const isGroupArchive = conversion.youtubeUrl.startsWith("group-archive://");
   const isPartialDone = isDone
     && (conversion.itemCount ?? 0) > 0
     && Array.isArray(conversion.completedItems)
     && conversion.completedItems.length < (conversion.itemCount ?? 0);
-  const canRetry = isError || isCancelled || isPartialDone;
+  const canRetry = !isGroupArchive && (isError || isCancelled || isPartialDone);
 
   const [editing, setEditing] = useState(false);
   const [showFailures, setShowFailures] = useState(false);
   const failuresId = `failures-${conversion.id}`;
   const failedCount = conversion.failedItems?.length
     || (isPartialDone ? (conversion.itemCount ?? 0) - (conversion.completedItems?.length ?? 0) : 0);
-  const hasFailureDetails = isError || failedCount > 0;
-  const failureSummary = isError
-    ? (failedCount > 0 ? `Failed · ${failedCount} failed` : "Failed")
-    : `${failedCount} failed`;
+  const hasFailureDetails = isError || failedCount > 0 || Boolean(conversion.error);
+  const failureSummary = conversion.status === "done" && conversion.error
+    ? "ZIP ready · cleanup warning"
+    : isError
+      ? (failedCount > 0 ? `Failed · ${failedCount} failed` : "Failed")
+      : `${failedCount} failed`;
   const [editValue, setEditValue] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
 
@@ -181,8 +184,8 @@ export function ConversionCard({
 
               {conversion.isPlaylist && !editing && (
                 <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-primary/10 text-primary text-xs font-semibold flex-shrink-0">
-                  <ListMusic className="w-3 h-3" />
-                  Playlist{conversion.itemCount ? ` · ${conversion.itemCount}` : ""}
+                  {isGroupArchive ? <Archive className="w-3 h-3" /> : <ListMusic className="w-3 h-3" />}
+                  {isGroupArchive ? "Group ZIP" : "Playlist"}{conversion.itemCount ? ` · ${conversion.itemCount}` : ""}
                 </span>
               )}
               {isDone && isDownloaded && !editing && (

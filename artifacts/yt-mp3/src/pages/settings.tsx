@@ -1,34 +1,21 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "wouter";
 import {
-  Archive,
   ArrowLeft,
   Check,
+  ChevronRight,
   CircleAlert,
-  Cookie,
   Loader2,
   Moon,
+  Music2,
   Network,
-  RefreshCw,
   RotateCcw,
   SlidersHorizontal,
   Sun,
   Youtube,
 } from "lucide-react";
 import { useSettings, useSaveSettings } from "@/hooks/use-conversions";
-import { BrandMark } from "@/components/BrandMark";
 import UpdatePanel from "@/components/UpdatePanel";
-import { ArchiveManager } from "@/components/ArchiveManager";
-import { CookiesManager } from "@/components/CookiesManager";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { getConnectionSaveStatus, getSettingsLoadStatus, SETTINGS_TABS, type SettingsTab } from "@/lib/settings-ui-state";
-
-const SETTINGS_TAB_ICONS = {
-  connection: Network,
-  archive: Archive,
-  cookies: Cookie,
-  updates: RefreshCw,
-} satisfies Record<SettingsTab, typeof Network>;
 
 const THEME_KEY = "mp3conv-theme";
 const SETTING_KEYS = [
@@ -90,12 +77,8 @@ function errorText(error: unknown) {
 export default function Settings() {
   const settingsQuery = useSettings();
   const saveMutation = useSaveSettings();
-  const cookieSaveMutation = useSaveSettings();
   const initialized = useRef(false);
   const [darkMode, setDarkMode] = useState(getInitialDark);
-  const [cookieSaveError, setCookieSaveError] = useState("");
-  const [cookieSavedMessage, setCookieSavedMessage] = useState(false);
-  const cookiesEnabled = settingsQuery.data?.cookiesEnabled ?? false;
   const [values, setValues] = useState<Values>({
     youtubeFragmentConcurrency: "",
     youtubeHttpConnections: "",
@@ -131,18 +114,6 @@ export default function Settings() {
   ) as Record<SettingKey, boolean>, [values]);
   const allValid = SETTING_KEYS.every((key) => validity[key]);
   const hasChanges = !!savedValues && SETTING_KEYS.some((key) => values[key] !== savedValues[key]);
-  const loadStatus = getSettingsLoadStatus({
-    isLoading: settingsQuery.isLoading,
-    isError: settingsQuery.isError,
-    hasData: !!settingsQuery.data,
-  });
-  const saveStatus = getConnectionSaveStatus({
-    isSaving: saveMutation.isPending,
-    hasError: saveMutation.isError,
-    errorMessage: saveMutation.error ? errorText(saveMutation.error) : "",
-    isSaved: savedMessage,
-    isValid: allValid,
-  });
 
   const updateValue = (key: SettingKey, value: string) => {
     setValues((current) => ({ ...current, [key]: value }));
@@ -182,19 +153,6 @@ export default function Settings() {
     void settingsQuery.refetch();
   };
 
-  const toggleCookiesEnabled = () => {
-    if (!settingsQuery.data || cookieSaveMutation.isPending) return;
-    setCookieSaveError("");
-    setCookieSavedMessage(false);
-    cookieSaveMutation.mutate(
-      { data: { cookiesEnabled: !cookiesEnabled } },
-      {
-        onSuccess: () => setCookieSavedMessage(true),
-        onError: (error) => setCookieSaveError(errorText(error)),
-      },
-    );
-  };
-
   return (
     <main className="min-h-[100dvh] bg-background text-foreground">
       <div className="mx-auto max-w-5xl px-3 py-3 sm:px-5 sm:py-5">
@@ -204,9 +162,11 @@ export default function Settings() {
             data-testid="link-back-converter"
             className="inline-flex min-w-0 items-center gap-3 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
           >
-              <BrandMark className="h-9 w-9 shrink-0" />
+              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
+              <Music2 className="h-5 w-5" aria-hidden="true" />
+            </span>
             <span className="min-w-0">
-              <span className="block text-sm font-bold tracking-tight">MP3Coffee</span>
+              <span className="block text-sm font-bold tracking-tight">MP3 Converter</span>
               <span className="block text-xs text-muted-foreground">Back to converter</span>
             </span>
           </Link>
@@ -234,45 +194,50 @@ export default function Settings() {
           </div>
         </header>
 
-        <Tabs defaultValue="connection" className="mt-3" data-testid="settings-tabs">
-          <TabsList aria-label="Settings sections" className="grid h-auto min-h-11 w-full grid-cols-4 gap-1 rounded-xl p-1">
-            {SETTINGS_TABS.map((tab) => {
-              const Icon = SETTINGS_TAB_ICONS[tab.value];
-              return (
-                <TabsTrigger
-                  key={tab.value}
-                  value={tab.value}
-                  aria-label={tab.label}
-                  title={tab.label}
-                  data-testid={tab.testId}
-                  className="min-w-0 min-h-9 gap-1 px-0.5 text-[10px] sm:gap-1.5 sm:px-1.5 sm:text-sm"
-                >
-                  <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                  <span className="hidden truncate sm:inline">{tab.label}</span>
-                  <span className="truncate sm:hidden">{tab.mobileLabel}</span>
-                </TabsTrigger>
-              );
-            })}
-          </TabsList>
-
-          <TabsContent value="connection" className="mt-3 space-y-3">
-            <section className="border-b border-border/50 pb-3 pt-1">
-              <div className="mb-1 flex items-center gap-2 text-[10px] font-semibold uppercase tracking-[0.14em] text-primary">
-                <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Connection</span>
+        <section className="grid gap-3 pb-3 pt-4 sm:pt-5 lg:grid-cols-[minmax(0,1fr)_220px] lg:gap-6">
+          <div>
+            <div className="mb-3 flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.14em] text-primary">
+              <SlidersHorizontal className="h-4 w-4" aria-hidden="true" />
+              <span>Connection settings</span>
+            </div>
+            <h1 className="max-w-2xl text-xl font-bold leading-tight tracking-tight sm:text-2xl">
+              Connection settings
+            </h1>
+            <p className="mt-1 max-w-xl text-sm leading-5 text-muted-foreground">
+              Tune parallel work for YouTube and other sites separately.
+            </p>
+          </div>
+            <aside className="relative hidden min-h-36 overflow-hidden rounded-xl border border-border/70 bg-card p-4 lg:block" aria-label="Connection profile illustration">
+            <div className="absolute -right-4 -top-7 h-36 w-36 rounded-full border border-primary/20" />
+            <div className="absolute -right-1 top-0 h-28 w-28 rounded-full border border-primary/15" />
+            <div className="relative flex h-full flex-col justify-between">
+              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-primary/10 text-primary">
+                <Network className="h-5 w-5" aria-hidden="true" />
               </div>
-              <h1 className="text-lg font-bold leading-tight tracking-tight sm:text-xl">Connection settings</h1>
-              <p className="mt-1 text-xs leading-4 text-muted-foreground">Tune parallel downloads for YouTube and other sites separately.</p>
-            </section>
+              <div>
+                <p className="font-mono text-2xl font-semibold tracking-tight">01—08</p>
+                <p className="mt-1 text-xs text-muted-foreground">Bounded by the server</p>
+              </div>
+              <div className="flex gap-1.5" aria-hidden="true">
+                {[1, 2, 3, 4, 5, 6, 7, 8].map((bar) => (
+                  <span
+                    key={bar}
+                    className={`h-1.5 flex-1 rounded-full ${bar < 6 ? "bg-primary/70" : "bg-muted"}`}
+                  />
+                ))}
+              </div>
+            </div>
+          </aside>
+        </section>
 
-        {loadStatus === "loading" && (
+        {settingsQuery.isLoading && (
           <div className="space-y-3" aria-label="Loading connection settings" data-testid="status-settings-loading">
             <div className="h-32 animate-pulse rounded-xl border border-border/60 bg-card" />
             <div className="h-32 animate-pulse rounded-xl border border-border/60 bg-card" />
           </div>
         )}
 
-        {loadStatus === "error" && (
+        {settingsQuery.isError && !settingsQuery.data && (
           <div className="rounded-2xl border border-destructive/30 bg-destructive/5 p-5 sm:p-6" role="alert" data-testid="status-settings-error">
             <div className="flex items-start gap-3">
               <CircleAlert className="mt-0.5 h-5 w-5 shrink-0 text-destructive" aria-hidden="true" />
@@ -374,10 +339,12 @@ export default function Settings() {
                 Back to converter
               </Link>
               <div className="flex flex-col items-stretch gap-3 sm:flex-row sm:items-center">
-                <span role="status" aria-live="polite" data-testid="status-settings-saved" className={`min-h-5 text-center text-sm sm:text-right ${saveStatus.state === "error" ? "text-destructive" : "text-muted-foreground"}`}>
-                  {saveStatus.state === "saved" ? (
-                    <span className="inline-flex items-center gap-1.5 text-primary"><Check className="h-4 w-4" aria-hidden="true" /> {saveStatus.message}</span>
-                  ) : saveStatus.message}
+                <span role="status" aria-live="polite" data-testid="status-settings-saved" className="min-h-5 text-center text-sm text-muted-foreground sm:text-right">
+                  {saveMutation.isPending ? "Saving your connection settings…" : savedMessage ? (
+                    <span className="inline-flex items-center gap-1.5 text-primary"><Check className="h-4 w-4" aria-hidden="true" /> Saved</span>
+                  ) : saveMutation.isError ? (
+                    <span className="text-destructive">{errorText(saveMutation.error)}</span>
+                  ) : !allValid ? "Enter a whole number from 1 to 16 for each setting." : ""}
                 </span>
                 <button
                   type="submit"
@@ -386,87 +353,21 @@ export default function Settings() {
                   className="inline-flex min-h-10 items-center justify-center gap-2 rounded-lg bg-primary px-5 py-2.5 text-sm font-semibold text-primary-foreground shadow-sm transition-colors hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-45 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2"
                 >
                   {saveMutation.isPending ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <Check className="h-4 w-4" aria-hidden="true" />}
-                  {saveStatus.state === "saving" ? "Saving" : "Save settings"}
+                  {saveMutation.isPending ? "Saving" : "Save settings"}
                 </button>
               </div>
             </div>
           </form>
         )}
 
-          </TabsContent>
+        <UpdatePanel />
 
-          <TabsContent forceMount value="archive" className="hidden data-[state=active]:block mt-3 space-y-3" data-testid="panel-settings-archive">
-            <section className="space-y-1">
-              <h2 className="text-lg font-bold tracking-tight">Archive.org backup</h2>
-              <p className="text-xs leading-4 text-muted-foreground">Manage the credentials used when you back up audio files.</p>
-            </section>
-            <ArchiveManager defaultOpen />
-          </TabsContent>
-
-          <TabsContent forceMount value="cookies" className="hidden data-[state=active]:block mt-3 space-y-3" data-testid="panel-settings-cookies">
-            <section className="space-y-1">
-              <h2 className="text-lg font-bold tracking-tight">YouTube cookies</h2>
-              <p className="text-xs leading-4 text-muted-foreground">Choose whether conversions use your saved cookies file.</p>
-            </section>
-
-            <section className="rounded-xl border border-border/60 bg-card px-3 py-2.5" aria-label="Cookies usage setting">
-              <div className="flex items-center justify-between gap-3">
-                <div className="min-w-0">
-                  <h3 className="text-sm font-semibold">Use cookies for YouTube</h3>
-                  <p className="text-[11px] text-muted-foreground">Applies to future YouTube downloads.</p>
-                </div>
-                {settingsQuery.data && (
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={cookiesEnabled}
-                    aria-label={`Use a cookies.txt file. ${cookiesEnabled ? "Enabled" : "Disabled"}`}
-                    data-testid="switch-cookies-enabled"
-                    onClick={toggleCookiesEnabled}
-                    disabled={cookieSaveMutation.isPending}
-                    className={`inline-flex min-h-10 shrink-0 items-center gap-2 rounded-lg px-2 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:opacity-50 ${
-                      cookiesEnabled ? "text-primary" : "text-muted-foreground"
-                    }`}
-                  >
-                    <span>{cookieSaveMutation.isPending ? "Saving…" : cookiesEnabled ? "Enabled" : "Disabled"}</span>
-                    <span className={`relative inline-flex h-6 w-10 items-center rounded-full transition-colors ${cookiesEnabled ? "bg-primary" : "bg-muted-foreground/30"}`}>
-                      <span className={`inline-block h-3.5 w-3.5 rounded-full bg-white shadow transition-transform ${cookiesEnabled ? "translate-x-[1.125rem]" : "translate-x-1"}`} />
-                    </span>
-                  </button>
-                )}
-              </div>
-              {settingsQuery.isLoading && (
-                <p role="status" data-testid="status-cookie-setting-loading" className="mt-2 text-xs text-muted-foreground">Loading cookie settings…</p>
-              )}
-              {settingsQuery.isError && !settingsQuery.data && (
-                <div role="alert" data-testid="status-cookie-setting-error" className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs text-destructive">
-                  <span>{errorText(settingsQuery.error)}</span>
-                  <button type="button" onClick={retrySettings} data-testid="button-retry-cookie-setting" className="font-semibold underline">Retry</button>
-                </div>
-              )}
-              {cookieSaveError && <p role="alert" data-testid="status-cookie-setting-save-error" className="mt-2 text-xs text-destructive">{cookieSaveError}</p>}
-              {cookieSavedMessage && !cookieSaveMutation.isPending && (
-                <p role="status" data-testid="status-cookie-setting-saved" className="mt-2 inline-flex items-center gap-1 text-xs text-primary">
-                  <Check className="h-3.5 w-3.5" aria-hidden="true" /> Cookie setting saved
-                </p>
-              )}
-            </section>
-            <CookiesManager initiallyOpen />
-          </TabsContent>
-
-          <TabsContent
-            forceMount
-            value="updates"
-            className="hidden data-[state=active]:block mt-3"
-            data-testid="panel-settings-updates"
-          >
-            <UpdatePanel />
-          </TabsContent>
-        </Tabs>
-
-        <footer className="mt-5 flex items-center justify-between border-t border-border/50 pt-3 text-[11px] text-muted-foreground">
-          <span>Settings</span>
-          <span>Saved settings are shared with the converter.</span>
+        <footer className="mt-6 flex items-center justify-between border-t border-border/50 pt-4 text-xs text-muted-foreground">
+          <span>Connection profile</span>
+          <span className="inline-flex items-center gap-1.5">
+            Settings are shared with the converter
+            <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
+          </span>
         </footer>
       </div>
     </main>

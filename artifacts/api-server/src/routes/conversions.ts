@@ -37,6 +37,7 @@ import { getRandomUserAgent } from "../lib/useragents";
 import { youtubePlaylistQueue } from "../lib/youtube-playlist-queue";
 import { fetchPublicChannelVideos, channelCacheKey, isPublicListingEntry } from "../lib/youtube-channel";
 import { buildYouTubeAudioFormat } from "../lib/youtube-audio-format";
+import { historyGroups } from "../lib/history-groups";
 import {
   isSoundCloudUrl,
   normalizeSoundCloudPlaylistInfo,
@@ -1720,6 +1721,10 @@ async function runBundleConversion(jobId: number, sourceIds: number[]): Promise<
 
 async function deleteBundleSources(sourceIds: number[]): Promise<void> {
   if (sourceIds.length === 0) return;
+  const lockedIds = await historyGroups.getLockedSourceIds(sourceIds);
+  if (lockedIds.length > 0) {
+    throw new Error("A source file is currently being compressed into its group ZIP.");
+  }
   const rows = await db.select().from(conversionsTable)
     .where(inArray(conversionsTable.id, sourceIds));
   for (const row of rows) deleteJobAssets(row);
@@ -2251,6 +2256,10 @@ router.post("/conversions/:id/items/:index/retry", async (req, res) => {
 router.patch("/conversions/:id", async (req, res) => {
   const id = Number(req.params.id);
   if (!Number.isFinite(id)) { res.status(400).json({ error: "Invalid id" }); return; }
+  if ((await historyGroups.getLockedSourceIds([id])).length > 0) {
+    res.status(409).json({ error: "This file is being compressed into a group ZIP and cannot be renamed yet." });
+    return;
+  }
   const { title } = req.body ?? {};
   if (typeof title !== "string" || !title.trim()) {
     res.status(400).json({ error: "title (non-empty string) required" }); return;
@@ -2395,6 +2404,11 @@ router.post("/conversions/bulk-download", async (req, res) => {
 router.post("/conversions/:id/cancel", async (req, res) => {
   const id = parseInt(req.params.id ?? "");
   if (isNaN(id)) { res.status(400).json({ error: "Invalid id" }); return; }
+  const [job] = await db.select().from(conversionsTable).where(eq(conversionsTable.id, id));
+  if (job?.youtubeUrl.startsWith("group-archive://") && job.status === "zipping") {
+    res.status(409).json({ error: "An active group ZIP cannot be cancelled; original files are still being read." });
+    return;
+  }
 
   cancelJob(id);
 
@@ -2416,6 +2430,10 @@ router.post("/conversions/:id/retry", async (req, res) => {
 
   const [job] = await db.select().from(conversionsTable).where(eq(conversionsTable.id, id));
   if (!job) { res.status(404).json({ error: "Conversion not found" }); return; }
+  if (job.youtubeUrl.startsWith("group-archive://")) {
+    res.status(400).json({ error: "Group ZIP jobs cannot be retried as audio conversions. The original group files are still available." });
+    return;
+  }
   if (["pending", "downloading", "converting", "zipping"].includes(job.status)) {
     res.status(409).json({ error: "This conversion is already running" });
     return;
@@ -2471,6 +2489,17 @@ router.delete("/conversions", async (req, res) => {
     ? (req.body.ids as unknown[]).filter((x) => typeof x === "number") as number[]
     : null;
 
+  const deletingAll = requestedIds === null || requestedIds.length === 0;
+  if (deletingAll && await historyGroups.hasActiveArchives()) {
+    res.status(409).json({ error: "Wait for the active group ZIP to finish before clearing history." });
+    return;
+  }
+  const lockedIds = deletingAll ? [] : await historyGroups.getLockedSourceIds(requestedIds);
+  if (lockedIds.length > 0) {
+    res.status(409).json({ error: "A selected file is being compressed into a group ZIP and cannot be deleted yet." });
+    return;
+  }
+
   for (const [jobId] of activeJobs.entries()) {
     if (requestedIds === null || requestedIds.includes(jobId)) cancelJob(jobId);
   }
@@ -2500,9 +2529,17 @@ router.delete("/conversions", async (req, res) => {
 router.delete("/conversions/:id", async (req, res) => {
   const id = parseInt(req.params.id ?? "");
   if (isNaN(id)) { res.status(400).json({ error: "Invalid id" }); return; }
-  cancelJob(id);
   const [job] = await db.select().from(conversionsTable).where(eq(conversionsTable.id, id));
   if (!job) { res.status(404).json({ error: "Not found" }); return; }
+  if (job.youtubeUrl.startsWith("group-archive://") && job.status === "zipping") {
+    res.status(409).json({ error: "An active group ZIP cannot be deleted." });
+    return;
+  }
+  if ((await historyGroups.getLockedSourceIds([id])).length > 0) {
+    res.status(409).json({ error: "This file is being compressed into a group ZIP and cannot be deleted yet." });
+    return;
+  }
+  cancelJob(id);
   deleteJobAssets(job);
   await db.delete(conversionsTable).where(eq(conversionsTable.id, id));
   res.json({ ok: true });

@@ -24,6 +24,4 @@ export interface AudioProfile {
   channels: AudioProfileChannels;
   speed: AudioProfileSpeed;
   audioLanguage: string;
-  /** @pattern ^#[0-9a-fA-F]{6}$ */
-  color?: string;
 }

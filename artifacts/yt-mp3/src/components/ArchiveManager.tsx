@@ -1,18 +1,14 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Archive, ChevronDown, Loader2, CheckCircle2, Trash2, ExternalLink, Key } from "lucide-react";
 import { useIACredentials, useSaveIACredentials, useDeleteIACredentials } from "@/hooks/use-conversions";
 import { useToast } from "@/hooks/use-toast";
 
-interface Props {
-  defaultOpen?: boolean;
-}
-
-export function ArchiveManager({ defaultOpen = false }: Props) {
-  const { data: status, isLoading: isStatusLoading, isError: isStatusError, error: statusError, refetch: refetchStatus } = useIACredentials();
+export function ArchiveManager() {
+  const { data: status } = useIACredentials();
   const { mutate: save, isPending: isSaving } = useSaveIACredentials();
   const { mutate: clear, isPending: isClearing } = useDeleteIACredentials();
   const { toast } = useToast();
-  const [open, setOpen] = useState(defaultOpen);
+  const [open, setOpen] = useState(false);
   const [access, setAccess] = useState("");
   const [secret, setSecret] = useState("");
 
@@ -53,11 +49,7 @@ export function ArchiveManager({ defaultOpen = false }: Props) {
         <div className="flex items-center gap-2 min-w-0">
           <Archive className="w-4 h-4 text-muted-foreground flex-shrink-0" />
           <span className="font-medium text-foreground">Archive.org backup</span>
-          {isStatusLoading ? (
-            <span className="rounded-full bg-muted px-2 py-0.5 text-xs text-muted-foreground">Loading…</span>
-          ) : isStatusError ? (
-            <span className="rounded-full bg-destructive/10 px-2 py-0.5 text-xs font-medium text-destructive">Status unavailable</span>
-          ) : configured ? (
+          {configured ? (
             <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 text-xs font-semibold">
               <CheckCircle2 className="w-3 h-3" />
               Configured
@@ -73,14 +65,6 @@ export function ArchiveManager({ defaultOpen = false }: Props) {
 
       {open && (
         <div id="archive-manager-content" className="px-4 pb-4 space-y-3 border-t border-border/40">
-          {isStatusError && (
-            <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-destructive/5 p-2 text-xs text-destructive">
-              <span>{statusError instanceof Error ? statusError.message : "Could not load Archive.org status."}</span>
-              <button type="button" onClick={() => void refetchStatus()} data-testid="button-retry-archive-status" className="font-semibold underline">
-                Retry
-              </button>
-            </div>
-          )}
           <a
             href="https://archive.org/account/s3.php"
             target="_blank"
@@ -90,50 +74,47 @@ export function ArchiveManager({ defaultOpen = false }: Props) {
             Get Archive.org keys <ExternalLink className="w-3 h-3" />
           </a>
 
-          <form
-            onSubmit={(event) => { event.preventDefault(); handleSave(); }}
-            className="space-y-3"
-          >
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-              <div>
-                <label htmlFor="archive-access-key" className="mb-1 block text-xs font-semibold text-foreground">Access Key</label>
-                <input
-                  id="archive-access-key"
-                  data-testid="input-archive-access-key"
-                  type="text"
-                  value={access}
-                  onChange={(e) => setAccess(e.target.value)}
-                  placeholder="your-access-key"
-                  autoComplete="off"
-                  className="w-full rounded-lg border border-border/80 bg-background px-3 py-2 text-xs text-foreground placeholder:text-muted-foreground/60 focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
-                />
-              </div>
-              <div>
-                <label htmlFor="archive-secret-key" className="mb-1 block text-xs font-semibold text-foreground">Secret Key</label>
-                <input
-                  id="archive-secret-key"
-                  data-testid="input-archive-secret-key"
-                  type="password"
-                  value={secret}
-                  onChange={(e) => setSecret(e.target.value)}
-                  placeholder="your-secret-key"
-                  autoComplete="new-password"
-                  className="w-full rounded-lg border border-border/80 bg-background px-3 py-2 text-xs text-foreground placeholder:text-muted-foreground/60 focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
-                />
-              </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <div>
+              <label htmlFor="archive-access-key" className="block text-xs font-semibold text-foreground mb-1">Access Key</label>
+              <input
+                id="archive-access-key"
+                data-testid="input-archive-access-key"
+                type="text"
+                value={access}
+                onChange={(e) => setAccess(e.target.value)}
+                placeholder="your-access-key"
+                autoComplete="off"
+                className="w-full px-3 py-2 rounded-lg bg-background border border-border/80 focus:border-primary focus:ring-2 focus:ring-primary/20 text-xs text-foreground placeholder:text-muted-foreground/60 focus-visible:outline-none"
+              />
             </div>
+            <div>
+              <label htmlFor="archive-secret-key" className="block text-xs font-semibold text-foreground mb-1">Secret Key</label>
+              <input
+                id="archive-secret-key"
+                data-testid="input-archive-secret-key"
+                type="password"
+                value={secret}
+                onChange={(e) => setSecret(e.target.value)}
+                placeholder="your-secret-key"
+                autoComplete="new-password"
+                className="w-full px-3 py-2 rounded-lg bg-background border border-border/80 focus:border-primary focus:ring-2 focus:ring-primary/20 text-xs text-foreground placeholder:text-muted-foreground/60 focus-visible:outline-none"
+              />
+            </div>
+          </div>
 
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="submit"
-                data-testid="button-save-archive-credentials"
-                disabled={isSaving || (!access.trim() && !secret.trim())}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-3 py-1.5 text-xs font-semibold text-primary-foreground transition-colors hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                {isSaving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Key className="h-3.5 w-3.5" />}
-                {configured ? "Update keys" : "Save keys"}
-              </button>
-              {configured && (
+          <div className="flex items-center gap-2 flex-wrap">
+            <button
+              type="button"
+              onClick={handleSave}
+              data-testid="button-save-archive-credentials"
+              disabled={isSaving || (!access.trim() && !secret.trim())}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-primary text-primary-foreground hover:bg-primary/90 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+            >
+              {isSaving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Key className="w-3.5 h-3.5" />}
+              {configured ? "Update keys" : "Save keys"}
+            </button>
+            {configured && (
               <button
                 type="button"
                 onClick={handleClear}
@@ -144,9 +125,8 @@ export function ArchiveManager({ defaultOpen = false }: Props) {
                 {isClearing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Trash2 className="w-3.5 h-3.5" />}
                 Clear
               </button>
-              )}
-            </div>
-          </form>
+            )}
+          </div>
         </div>
       )}
     </div>
