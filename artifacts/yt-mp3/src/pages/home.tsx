@@ -19,13 +19,11 @@ import {
 } from "@/hooks/use-conversions";
 import { ConversionCard } from "@/components/ConversionCard";
 import { ConversionGroupSection, ColorPicker } from "@/components/ConversionGroupSection";
-import { BrandMark } from "@/components/BrandMark";
-import { useConversionGroups, useCreateGroup, useUpdateGroup, useDissolveGroup, useDeleteGroupContents, errorMessage, GROUP_COLORS } from "@/hooks/use-conversion-groups";
-import { getVisibleHistoryIds, removeHiddenGroupSelections, toggleGroupSelection, updateExpandedGroupIds } from "@/lib/history-group-visibility";
+import { useConversionGroups, useCreateGroup, useUpdateGroup, useDissolveGroup, errorMessage, GROUP_COLORS } from "@/hooks/use-conversion-groups";
+import { getVisibleHistoryIds, removeHiddenGroupSelections, updateExpandedGroupIds } from "@/lib/history-group-visibility";
+import { ArchiveManager } from "@/components/ArchiveManager";
+import { CookiesManager } from "@/components/CookiesManager";
 import { AudioProfilePicker } from "@/components/AudioProfilePicker";
-import { createAudioProfileColor, getAudioProfileColor } from "@/lib/audio-profile-colors";
-import { shouldNotifyArchiveTerminalStatus } from "@/lib/archive-terminal-notice";
-import { getDiskSpaceDisplay } from "@/lib/disk-space-display";
 import {
   Loader2, Music, Settings2, Link2, ChevronDown, History, ListVideo,
   HardDrive, Trash2, Download, X, CheckSquare, Square, CheckCheck, Archive,
@@ -76,6 +74,8 @@ interface PlaylistPreview {
   entries: { id: string; title: string; url: string }[];
   selected: Set<number>;
 }
+
+type PlaylistDownloadMode = "all" | "select";
 
 function isYouTubeChannelUrl(value: string): boolean {
   try {
@@ -130,7 +130,10 @@ export default function Home() {
   const [speed, setSpeed] = useState<number>(1.0);
   const [downloadServer, setDownloadServer] = useState<string>("best");
   const [audioLanguage, setAudioLanguage] = useState<string>("original");
+  const [playlistDownloadMode, setPlaylistDownloadMode] = useState<PlaylistDownloadMode>("all");
+  const [playlistConcurrency, setPlaylistConcurrency] = useState(2);
   const [audioProfiles, setAudioProfiles] = useState<AudioProfile[]>([]);
+  const [cookiesEnabled, setCookiesEnabled] = useState<boolean>(false);
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [confirmDeleteKey, setConfirmDeleteKey] = useState<string | null>(null);
   const [downloadedIds, setDownloadedIds] = useState<Set<number>>(loadDownloaded);
@@ -160,7 +163,10 @@ export default function Home() {
     if (dbSettings.channels != null) setChannels(dbSettings.channels);
     if (dbSettings.speed != null) setSpeed(dbSettings.speed);
     if (dbSettings.downloadServer) setDownloadServer(dbSettings.downloadServer);
+    if (dbSettings.cookiesEnabled != null) setCookiesEnabled(dbSettings.cookiesEnabled);
     if (dbSettings.audioLanguage) setAudioLanguage(dbSettings.audioLanguage);
+    if (dbSettings.playlistDownloadMode) setPlaylistDownloadMode(dbSettings.playlistDownloadMode);
+    if (dbSettings.playlistConcurrency != null) setPlaylistConcurrency(dbSettings.playlistConcurrency);
     setAudioProfiles(dbSettings.audioProfiles ?? []);
   }, [settingsLoaded, dbSettings]);
 
@@ -168,9 +174,31 @@ export default function Home() {
   useEffect(() => {
     if (!settingsApplied.current) return;
     saveSettings({
-      data: { bitrate, bitrateType, sampleRate, channels, speed, downloadServer, audioLanguage } as SettingsUpdate,
+      data: {
+        bitrate,
+        bitrateType,
+        sampleRate,
+        channels,
+        speed,
+        downloadServer,
+        cookiesEnabled,
+        audioLanguage,
+        playlistDownloadMode,
+        playlistConcurrency,
+      } as SettingsUpdate,
     });
-  }, [bitrate, bitrateType, sampleRate, channels, speed, downloadServer, audioLanguage]);
+  }, [
+    bitrate,
+    bitrateType,
+    sampleRate,
+    channels,
+    speed,
+    downloadServer,
+    cookiesEnabled,
+    audioLanguage,
+    playlistDownloadMode,
+    playlistConcurrency,
+  ]);
 
   const saveAudioProfile = async (name: string) => {
     const normalizedName = name.trim();
@@ -189,11 +217,6 @@ export default function Home() {
       channels: channels as AudioProfile["channels"],
       speed: speed as AudioProfile["speed"],
       audioLanguage,
-      color: audioProfiles[matchingIndex]?.color ?? createAudioProfileColor(
-        audioProfiles
-          .filter((_, index) => index !== matchingIndex)
-          .map(getAudioProfileColor),
-      ),
     };
     const nextProfiles = [...audioProfiles];
     if (matchingIndex >= 0) nextProfiles[matchingIndex] = profile;
@@ -240,20 +263,20 @@ export default function Home() {
   const { mutate: renameConversion, isPending: isRenaming, variables: renamingId } = useRenameConversion();
   const {
     startUpload,
+    retryUpload,
     cancelUpload,
     isUploading,
+    isRetrying,
     isCancelling,
     activeJobId,
     jobStatus,
     clearJob,
   } = useArchiveUpload();
-  const archiveUploadObservedThisPageRef = useRef(false);
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
   const { data: groups, isLoading: groupsLoading, error: groupsError, refetch: refetchGroups, isFetching: groupsFetching } = useConversionGroups();
   const createGroup = useCreateGroup();
   const updateGroup = useUpdateGroup();
   const dissolveGroup = useDissolveGroup();
-  const deleteGroupContents = useDeleteGroupContents();
   const [expandedGroups, setExpandedGroups] = useState<Set<string>>(new Set());
   const [groupsSectionExpanded, setGroupsSectionExpanded] = useState(false);
   const [groupPanel, setGroupPanel] = useState(false);
@@ -266,7 +289,6 @@ export default function Home() {
   const [groupName, setGroupName] = useState("");
   const [groupColor, setGroupColor] = useState<string>(GROUP_COLORS[0]);
   const { data: diskSpace } = useDiskSpace();
-  const diskSpaceDisplay = getDiskSpaceDisplay(diskSpace);
   const { data: iaCredentials } = useIACredentials();
   const { toast } = useToast();
   const itemRetry = useRetryConversionItem();
@@ -290,46 +312,33 @@ export default function Home() {
     });
   };
 
-  // Only announce terminal results observed in this page session. A persisted
-  // terminal job restored after refresh is cleared silently so old failures
-  // cannot keep producing the same toast.
+  // Show toast when archive upload finishes
   useEffect(() => {
     if (!jobStatus) return;
-    if (jobStatus.status === "uploading") {
-      archiveUploadObservedThisPageRef.current = true;
-      return;
-    }
-
-    const shouldNotify = shouldNotifyArchiveTerminalStatus(
-      jobStatus.status,
-      archiveUploadObservedThisPageRef.current,
-    );
-    archiveUploadObservedThisPageRef.current = false;
-
     if (jobStatus.status === "done") {
       const url = jobStatus.iaPageUrl;
       setLastIaUrl(url);
       localStorage.setItem(LAST_IA_URL_KEY, url);
-      if (shouldNotify && jobStatus.failed > 0) {
+      if (jobStatus.failed > 0) {
         toast({
           title: `Uploaded ${jobStatus.completed}; ${jobStatus.failed} failed`,
-          description: "Some files could not be uploaded. No retry was started.",
+          description: "Retry the failed files to continue this same Archive.org upload.",
           variant: "destructive",
         });
-      } else if (shouldNotify) {
-        toast({
-          title: `Uploaded ${jobStatus.completed} file(s) to Archive.org`,
-          description: "The item page takes 2–5 minutes to go live. Check your Archive.org account to confirm.",
-        });
+        return;
       }
-    } else if (shouldNotify && jobStatus.status === "error") {
+      toast({
+        title: `Uploaded ${jobStatus.completed} file(s) to Archive.org`,
+        description: `The item page takes 2–5 minutes to go live. Check your Archive.org account to confirm.`,
+      });
+      clearJob();
+      setSelectedIds(new Set());
+    } else if (jobStatus.status === "error") {
       toast({ title: "Archive.org upload failed", description: jobStatus.error ?? "Unknown error", variant: "destructive" });
-    } else if (shouldNotify && jobStatus.status === "cancelled") {
-      toast({ title: "Archive.org upload cancelled", description: "Completed files were kept." });
+    } else if (jobStatus.status === "cancelled") {
+      toast({ title: "Archive.org upload cancelled", description: "Completed files were kept. Resume the remaining files when ready." });
     }
-    clearJob();
-    setSelectedIds(new Set());
-  }, [jobStatus, clearJob, toast]);
+  }, [jobStatus?.status]);
 
   const startConversion = (
     urlToConvert: string,
@@ -337,6 +346,7 @@ export default function Home() {
     sourceUrls?: string[],
     title?: string,
     sourceEntries?: { url: string; title: string }[],
+    playlistQueueHint?: boolean,
   ) => {
     createConversion(
       {
@@ -346,6 +356,7 @@ export default function Home() {
         ...(sourceUrls && sourceUrls.length > 0 ? { sourceUrls } : {}),
         ...(title?.trim() ? { title: title.trim() } : {}),
         ...(sourceEntries ? { sourceEntries } : {}),
+        ...(playlistQueueHint ? { playlistQueueHint: true } : {}),
       } as Parameters<typeof createConversion>[0],
       {
         onSuccess: () => {
@@ -387,11 +398,15 @@ export default function Home() {
     try {
       const info = await checkPlaylist({ url: trimmed });
       if (info.isPlaylist && info.entries.length > 1) {
-        setPlaylistPreview({
-          url: trimmed,
-          entries: info.entries,
-          selected: new Set(info.entries.map((_, i) => i)),
-        });
+        if (playlistDownloadMode === "all") {
+          startConversion(trimmed, undefined, undefined, info.name?.trim() || undefined, undefined, true);
+        } else {
+          setPlaylistPreview({
+            url: trimmed,
+            entries: info.entries,
+            selected: new Set(info.entries.map((_, i) => i)),
+          });
+        }
         return;
       }
     } catch {
@@ -462,12 +477,15 @@ export default function Home() {
       toast({ title: "Select at least one completed file", variant: "destructive" });
       return;
     }
-    archiveUploadObservedThisPageRef.current = true;
     startUpload(ids, {
-      onError: (err: any) => {
-        archiveUploadObservedThisPageRef.current = false;
-        toast({ title: "Archive.org upload failed", description: err.message, variant: "destructive" });
-      },
+      onError: (err: any) => toast({ title: "Archive.org upload failed", description: err.message, variant: "destructive" }),
+    });
+  };
+
+  const handleRetryArchiveUpload = () => {
+    if (!activeJobId) return;
+    retryUpload(activeJobId, {
+      onError: (err: Error) => toast({ title: "Retry failed", description: err.message, variant: "destructive" }),
     });
   };
 
@@ -509,7 +527,7 @@ export default function Home() {
     if (!playlistPreview || playlistPreview.selected.size === 0) return;
     const indices = [...playlistPreview.selected].sort((a, b) => a - b);
     const isAll = indices.length === playlistPreview.entries.length;
-    startConversion(playlistPreview.url, isAll ? undefined : indices);
+    startConversion(playlistPreview.url, isAll ? undefined : indices, undefined, undefined, undefined, true);
   };
 
   const confirmChannelSelection = async () => {
@@ -609,16 +627,6 @@ export default function Home() {
     setExpandedGroups(prev => updateExpandedGroupIds(prev, [groupId], !isOpen));
   };
 
-  const toggleGroupMembersSelection = (groupId: string) => {
-    const memberIds = groupMembers(groupId).map(member => member.id);
-    const allSelected = memberIds.length > 0 && memberIds.every(id => selectedIds.has(id));
-    setSelectedIds(prev => toggleGroupSelection(prev, memberIds));
-    if (!allSelected) {
-      setGroupsSectionExpanded(true);
-      setExpandedGroups(prev => new Set(prev).add(groupId));
-    }
-  };
-
   const toggleGroupsSection = () => {
     if (groupsSectionExpanded) {
       const newlyHiddenGroupIds = groupVisibility
@@ -692,44 +700,6 @@ export default function Home() {
     });
   };
 
-  const deleteGroupContentsPermanently = (groupId: string) => {
-    deleteGroupContents.mutate({ id: groupId }, {
-      onSuccess: result => {
-        const removedIds = new Set(result.deletedIds);
-        setSelectedIds(prev => new Set([...prev].filter(id => !removedIds.has(id))));
-        setDownloadedIds(prev => {
-          const next = new Set([...prev].filter(id => !removedIds.has(id)));
-          try { localStorage.setItem(DOWNLOADED_KEY, JSON.stringify([...next])); } catch {}
-          return next;
-        });
-        if (result.groupDeleted) {
-          setExpandedGroups(prev => {
-            const next = new Set(prev);
-            next.delete(groupId);
-            return next;
-          });
-        }
-        if (result.failed.length > 0) {
-          toast({
-            title: "Some group files could not be deleted",
-            description: `${result.deletedRecords} deleted; ${result.failed.length} kept. ${result.failed[0].error}`,
-            variant: "destructive",
-          });
-        } else {
-          toast({
-            title: result.groupDeleted ? "Group permanently deleted" : "Group contents deleted",
-            description: `${result.deletedRecords} file record(s) removed; ${result.deletedFiles} saved file item(s) deleted.`,
-          });
-        }
-      },
-      onError: err => toast({
-        title: "Could not delete group files",
-        description: errorMessage(err, "Try again."),
-        variant: "destructive",
-      }),
-    });
-  };
-
   const renderHistoryCard = (job: Conversion, groupId?: string) => (
     <ConversionCard
       key={job.id}
@@ -779,9 +749,11 @@ export default function Home() {
         <header className="mb-3">
           <div className="flex items-center justify-between gap-2 border-b border-border/50 pb-2.5">
             <div className="flex items-center gap-3 min-w-0">
-              <BrandMark className="h-9 w-9 shrink-0" />
+              <div className="flex items-center justify-center p-2 bg-primary/10 text-primary rounded-xl flex-shrink-0">
+                <Music className="w-5 h-5" aria-hidden="true" />
+              </div>
               <div className="flex min-w-0 items-center gap-2">
-                <h1 className="text-base font-bold text-foreground tracking-tight">MP3Coffee</h1>
+                <h1 className="text-base font-bold text-foreground tracking-tight">MP3 Converter</h1>
                 <span
                   className="shrink-0 rounded-full border border-border/60 bg-muted/60 px-2 py-0.5 text-[10px] font-semibold tracking-wide text-muted-foreground"
                   data-testid="text-app-version"
@@ -896,6 +868,44 @@ export default function Home() {
 
             {showAdvanced && (
                 <div id="advanced-settings" className="mt-2 pt-2.5 border-t border-border/50 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
+                <div className="col-span-2 sm:col-span-3 lg:col-span-6 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                  <div>
+                    <label className="block text-xs font-semibold text-foreground mb-1.5">Playlist download</label>
+                    <div className="relative">
+                      <select
+                        aria-label="Playlist download mode"
+                        data-testid="select-playlist-download-mode"
+                        value={playlistDownloadMode}
+                        onChange={(event) => setPlaylistDownloadMode(event.target.value as PlaylistDownloadMode)}
+                        className={selectClass}
+                      >
+                        <option value="all">Download entire playlist automatically</option>
+                        <option value="select">Review and select tracks</option>
+                      </select>
+                      <ChevronDown className="w-3.5 h-3.5 absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground pointer-events-none" />
+                    </div>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-foreground mb-1.5">Parallel playlists</label>
+                    <div className="relative">
+                      <select
+                        aria-label="Parallel playlists"
+                        data-testid="select-playlist-concurrency"
+                        value={playlistConcurrency}
+                        onChange={(event) => setPlaylistConcurrency(Number(event.target.value))}
+                        className={selectClass}
+                      >
+                        {[1, 2, 3, 4].map((count) => (
+                          <option key={count} value={count}>{count} at a time</option>
+                        ))}
+                      </select>
+                      <ChevronDown className="w-3.5 h-3.5 absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground pointer-events-none" />
+                    </div>
+                  </div>
+                  <p className="text-[11px] leading-4 text-muted-foreground sm:col-span-2">
+                    Higher playlist counts use more Cloud Shell CPU, network, and storage.
+                  </p>
+                </div>
                 <div className="col-span-2 sm:col-span-3 lg:col-span-6">
                   <label className="block text-xs font-semibold text-foreground mb-1.5 flex items-center gap-1.5">
                     <Server className="w-3.5 h-3.5 text-muted-foreground" />
@@ -1012,10 +1022,42 @@ export default function Home() {
                   </div>
                 </div>
 
+                {/* Cookies file section */}
+                <div className="col-span-2 sm:col-span-3 lg:col-span-6 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-semibold text-foreground">Cookies File</span>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={cookiesEnabled}
+                        aria-label={`Use a cookies.txt file. ${cookiesEnabled ? "Enabled" : "Disabled"}`}
+                        data-testid="switch-cookies-enabled"
+                        onClick={() => setCookiesEnabled(!cookiesEnabled)}
+                        className={`inline-flex items-center gap-2 rounded-lg py-1 text-xs text-muted-foreground transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
+                          cookiesEnabled ? "text-primary" : ""
+                        }`}
+                      >
+                        <span>{cookiesEnabled ? "Enabled" : "Disabled"}</span>
+                        <span className={`relative inline-flex h-6 w-10 items-center rounded-full transition-colors ${cookiesEnabled ? "bg-primary" : "bg-muted-foreground/30"}`}>
+                        <span
+                          className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow transition-transform ${
+                            cookiesEnabled ? "translate-x-[1.125rem]" : "translate-x-1"
+                          }`}
+                        />
+                        </span>
+                      </button>
+                    </div>
+                  </div>
+                  <CookiesManager />
+                </div>
               </div>
             )}
 
           </form>
+          <div className="mt-5 border-t border-border/50 pt-4">
+            <ArchiveManager />
+          </div>
         </div>
 
         {/* YouTube channel chooser */}
@@ -1194,54 +1236,18 @@ export default function Home() {
           </div>
         )}
 
-        {/* Disk space summary and usage */}
-        {diskSpaceDisplay && (
-          <div
-            className="mb-5 flex flex-col gap-2 rounded-xl border border-border/50 bg-card/70 px-3 py-2.5 text-xs text-muted-foreground sm:text-sm"
-            data-testid="disk-space-summary"
-          >
-            <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
-              <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1">
-                <HardDrive className="h-4 w-4 shrink-0" aria-hidden="true" />
-                {diskSpaceDisplay.freeBytes !== null && (
-                  <span><span className="font-medium text-foreground">{formatBytes(diskSpaceDisplay.freeBytes)}</span> free</span>
-                )}
-                {diskSpaceDisplay.usedBytes !== null && (
-                  <span><span className="font-medium text-foreground">{formatBytes(diskSpaceDisplay.usedBytes)}</span> used</span>
-                )}
-                {diskSpaceDisplay.uploadsDirBytes !== null && (
-                  <span className="text-xs">Converted files: {formatBytes(diskSpaceDisplay.uploadsDirBytes)}</span>
-                )}
-              </div>
-              {diskSpaceDisplay.usagePercent !== null && (
-                <span className="shrink-0 font-medium text-foreground" data-testid="disk-usage-percent">
-                  {diskSpaceDisplay.usagePercent}% full
+        {/* Disk space bar */}
+        {diskSpace && (
+          <div className="flex flex-wrap items-center gap-2 text-xs sm:text-sm text-muted-foreground mb-5 px-3 py-2.5 rounded-xl bg-card/70 border border-border/50">
+            <HardDrive className="w-4 h-4" />
+            <span>
+              <span className="font-medium text-foreground">{formatBytes(diskSpace.freeBytes)}</span> free
+              {diskSpace.uploadsDirBytes > 0 && (
+                <span className="text-xs ml-1.5">
+                  · {formatBytes(diskSpace.uploadsDirBytes)} in converted files
                 </span>
               )}
-            </div>
-            {diskSpaceDisplay.usagePercent !== null && (
-              <div
-                role="progressbar"
-                aria-label="Disk usage"
-                aria-valuemin={0}
-                aria-valuemax={100}
-                aria-valuenow={diskSpaceDisplay.usagePercent}
-                aria-valuetext={`${diskSpaceDisplay.usagePercent}% used`}
-                data-testid="disk-usage-progress"
-                className="h-2 w-full overflow-hidden rounded-full bg-muted"
-              >
-                <div
-                  className={`h-full rounded-full transition-[width] duration-300 ${
-                    diskSpaceDisplay.usagePercent >= 90
-                      ? "bg-destructive"
-                      : diskSpaceDisplay.usagePercent >= 75
-                        ? "bg-amber-500"
-                        : "bg-primary"
-                  }`}
-                  style={{ width: `${diskSpaceDisplay.usagePercent}%` }}
-                />
-              </div>
-            )}
+            </span>
           </div>
         )}
 
@@ -1311,6 +1317,24 @@ export default function Home() {
                 {isCancelling ? "Stopping…" : "Cancel upload"}
               </button>
             )}
+            {jobStatus && jobStatus.status !== "uploading" && (jobStatus.failed > 0 || jobStatus.status === "error" || jobStatus.status === "cancelled") && jobStatus.attempts < jobStatus.maxAttempts && (
+              <button
+                onClick={handleRetryArchiveUpload}
+                data-testid="button-retry-archive-upload"
+                disabled={isUploading || isRetrying}
+                title="Retry failed files in the same Archive.org item"
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-medium text-amber-700 hover:bg-amber-50 dark:text-amber-400 dark:hover:bg-amber-900/20 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+              >
+                {isRetrying ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Archive className="w-3.5 h-3.5" />}
+                {jobStatus.status === "cancelled" ? "Resume upload" : `Retry failed (${jobStatus.failed || jobStatus.total})`}
+              </button>
+            )}
+            {jobStatus && jobStatus.status !== "uploading" && (jobStatus.failed > 0 || jobStatus.status === "error" || jobStatus.status === "cancelled") && jobStatus.attempts >= jobStatus.maxAttempts && (
+              <span className="px-2 py-1 text-xs text-muted-foreground" role="status">
+                Retry limit reached · start a new upload
+              </span>
+            )}
+
             {/* Delete selected */}
             <button
               onClick={handleDeleteSelected}
@@ -1509,10 +1533,6 @@ export default function Home() {
                               isSaving={updateGroup.isPending && updateGroup.variables?.id === g.id && !!updateGroup.variables?.data.name}
                               onDissolve={() => dissolve(g.id)}
                               isDissolving={dissolveGroup.isPending && dissolveGroup.variables?.id === g.id}
-                              selectedMemberCount={groupMembers(g.id).filter(member => selectedIds.has(member.id)).length}
-                              onToggleSelectAll={() => toggleGroupMembersSelection(g.id)}
-                              onDeleteContents={() => deleteGroupContentsPermanently(g.id)}
-                              isDeletingContents={deleteGroupContents.isPending && deleteGroupContents.variables?.id === g.id}
                               renderCard={(c) => renderHistoryCard(c, g.id)}
                             />
                           ))}
@@ -1607,7 +1627,7 @@ export default function Home() {
               </a>
             )}
           </div>
-          <span className="opacity-50">MP3Coffee · yt-dlp powered</span>
+          <span className="opacity-50">MP3 Converter · yt-dlp powered</span>
         </footer>
 
       </div>

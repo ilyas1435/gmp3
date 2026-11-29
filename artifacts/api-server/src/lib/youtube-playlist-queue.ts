@@ -1,40 +1,62 @@
-import { logger } from "./logger";
-
 type QueueTask<T> = () => Promise<T>;
 
-/**
- * Serializes complete YouTube playlist jobs.
- *
- * The queue tail never rejects, so one failed/cancelled playlist cannot block
- * every playlist behind it. The task itself still receives and propagates its
- * own result/error to the conversion runner.
- */
-class YouTubePlaylistQueue {
-  private tail: Promise<void> = Promise.resolve();
-  private waiting = 0;
+interface QueueEntry {
+  jobId: number;
+  task: QueueTask<void>;
+  resolve: () => void;
+  reject: (error: unknown) => void;
+}
+
+/** Bounds full playlist jobs; pending jobs are restored from saved state after restarts. */
+export class YouTubePlaylistQueue {
+  private concurrency = 2;
+  private readonly active = new Set<number>();
+  private readonly pending: QueueEntry[] = [];
 
   get waitingCount(): number {
-    return this.waiting;
+    return this.pending.length;
   }
 
-  enqueue<T>(jobId: number, task: QueueTask<T>): Promise<T> {
-    this.waiting++;
-    const previous = this.tail;
-    let release!: () => void;
-    this.tail = new Promise<void>((resolve) => {
-      release = resolve;
-    });
+  get activeCount(): number {
+    return this.active.size;
+  }
 
-    return previous.then(async () => {
-      this.waiting--;
-      logger.info({ jobId, waiting: this.waiting }, "Starting queued YouTube playlist job");
-      try {
-        return await task();
-      } finally {
-        logger.info({ jobId }, "Released YouTube playlist queue");
-        release();
-      }
+  setConcurrency(value: number): void {
+    if (!Number.isInteger(value) || value < 1 || value > 4) {
+      throw new RangeError("Playlist concurrency must be a whole number between 1 and 4.");
+    }
+    this.concurrency = value;
+    this.drain();
+  }
+
+  enqueue(jobId: number, task: QueueTask<void>): Promise<void> {
+    return new Promise<void>((resolve, reject) => {
+      this.pending.push({ jobId, task, resolve, reject });
+      this.drain();
     });
+  }
+
+  cancel(jobId: number): boolean {
+    const index = this.pending.findIndex((entry) => entry.jobId === jobId);
+    if (index < 0) return false;
+    const [entry] = this.pending.splice(index, 1);
+    entry.resolve();
+    return true;
+  }
+
+  private drain(): void {
+    while (this.active.size < this.concurrency && this.pending.length > 0) {
+      const entry = this.pending.shift()!;
+      this.active.add(entry.jobId);
+      const releaseSlot = () => {
+        this.active.delete(entry.jobId);
+        this.drain();
+      };
+      Promise.resolve().then(entry.task).then(
+        () => { releaseSlot(); entry.resolve(); },
+        (error: unknown) => { releaseSlot(); entry.reject(error); },
+      );
+    }
   }
 }
 

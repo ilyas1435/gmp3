@@ -397,6 +397,8 @@ components:
         - youtubeHttpConnections
         - otherFragmentConcurrency
         - otherHttpConnections
+        - playlistDownloadMode
+        - playlistConcurrency
       properties:
         bitrate:
           type: integer
@@ -441,6 +443,15 @@ components:
           type: integer
           minimum: 1
           maximum: 16
+        playlistDownloadMode:
+          type: string
+          enum: [all, select]
+          default: all
+        playlistConcurrency:
+          type: integer
+          minimum: 1
+          maximum: 4
+          default: 2
     SettingsUpdate:
       type: object
       additionalProperties: false
@@ -489,6 +500,13 @@ components:
           type: integer
           minimum: 1
           maximum: 16
+        playlistDownloadMode:
+          type: string
+          enum: [all, select]
+        playlistConcurrency:
+          type: integer
+          minimum: 1
+          maximum: 4
     AudioProfile:
       type: object
       additionalProperties: false
@@ -746,6 +764,9 @@ components:
             type: integer
           nullable: true
           description: Zero-based completed item indexes for resumable jobs.
+        playlistQueueHint:
+          type: boolean
+          description: Persisted hint used to re-queue playlist jobs after restart.
         isPlaylist:
           type: boolean
         itemCount:
@@ -774,6 +795,7 @@ components:
         - channels
         - downloadServer
         - audioLanguage
+        - playlistQueueHint
         - isPlaylist
         - createdAt
     CreateConversionRequest:
@@ -816,6 +838,9 @@ components:
           items:
             type: integer
           description: For playlists - 0-based indices of tracks to include. Omit to process all.
+        playlistQueueHint:
+          type: boolean
+          description: Mark a preflight-detected playlist so it enters the bounded playlist queue.
         audioLanguage:
           type: string
           default: original

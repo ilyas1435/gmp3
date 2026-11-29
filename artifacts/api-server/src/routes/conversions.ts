@@ -61,6 +61,10 @@ export function setNetworkSettings(settings: NetworkSettings): void {
   networkSettings = { ...settings };
 }
 
+export function setPlaylistConcurrency(value: number): void {
+  youtubePlaylistQueue.setConcurrency(value);
+}
+
 // Per-track download + convert timeout — generous to handle slow servers
 const TRACK_TIMEOUT_MS = 5 * 60 * 1000; // 5 minutes
 // Pace manually supplied multi-URL jobs; channel selections use the bounded
@@ -231,6 +235,7 @@ function cancelJob(jobId: number): void {
   }
   job.procs.clear();
   job.aborters.clear();
+  if (youtubePlaylistQueue.cancel(jobId)) activeJobs.delete(jobId);
   // Keep the cancellation marker until the runner's finally block. This is
   // important for queued playlists and also lets an active runner observe the
   // cancellation instead of reporting a process kill as a generic failure.
@@ -2024,23 +2029,22 @@ async function runConversionNow(jobId: number, downloadServer = "auto", audioLan
 }
 
 /**
- * YouTube playlist URLs enter a single FIFO queue. The lock wraps the whole
- * conversion process rather than individual tracks, so playlist A fully
- * finishes (including ZIP creation) before playlist B starts. Other jobs run
- * immediately and are not affected.
+ * Playlist jobs share a configurable FIFO queue. Each slot covers the complete
+ * conversion process, including per-track processing and ZIP creation.
  */
 export async function runConversion(jobId: number, downloadServer = "auto", audioLanguage = "original") {
   const [job] = await db
     .select({
       youtubeUrl: conversionsTable.youtubeUrl,
       sourceUrls: conversionsTable.sourceUrls,
+      playlistQueueHint: conversionsTable.playlistQueueHint,
       progress: conversionsTable.progress,
     })
     .from(conversionsTable)
     .where(eq(conversionsTable.id, jobId));
   if (!job) return;
 
-  if (!isYouTubePlaylistOperation(job)) {
+  if (!job.playlistQueueHint && !isYouTubePlaylistOperation(job)) {
     return runConversionNow(jobId, downloadServer, audioLanguage);
   }
 
@@ -2048,11 +2052,20 @@ export async function runConversion(jobId: number, downloadServer = "auto", audi
   await db.update(conversionsTable)
     .set({
       status: "pending",
-      statusLabel: "Waiting for YouTube playlist queue...",
+      statusLabel: `Waiting for playlist slot (${youtubePlaylistQueue.waitingCount + 1} queued)...`,
       progress: job.progress ?? 0,
     })
     .where(eq(conversionsTable.id, jobId))
     .catch(() => {});
+
+  if (activeJobs.get(jobId)?.cancelled) {
+    await db.update(conversionsTable)
+      .set({ status: "cancelled", statusLabel: "Cancelled", completedAt: new Date() })
+      .where(eq(conversionsTable.id, jobId))
+      .catch(() => {});
+    activeJobs.delete(jobId);
+    return;
+  }
 
   return youtubePlaylistQueue.enqueue(jobId, () => runConversionNow(jobId, downloadServer, audioLanguage));
 }
@@ -2099,6 +2112,7 @@ router.post("/conversions", async (req, res) => {
     channels = 1,
     speed = 1.0,
     selectedItems,
+    playlistQueueHint = false,
     downloadServer = "auto",
     audioLanguage = "original",
   } = parsed.data as typeof parsed.data & { speed?: number; selectedItems?: number[] };
@@ -2133,6 +2147,7 @@ router.post("/conversions", async (req, res) => {
     downloadServer,
     audioLanguage,
     selectedItems: Array.isArray(selectedItems) && selectedItems.length > 0 ? selectedItems : null,
+    playlistQueueHint: playlistQueueHint === true,
   }).returning();
   res.status(201).json(job);
 

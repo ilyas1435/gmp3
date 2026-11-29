@@ -10,6 +10,7 @@ import type { SettingsUpdateBitrate } from "./settingsUpdateBitrate";
 import type { SettingsUpdateBitrateType } from "./settingsUpdateBitrateType";
 import type { SettingsUpdateChannels } from "./settingsUpdateChannels";
 import type { SettingsUpdateDownloadServer } from "./settingsUpdateDownloadServer";
+import type { SettingsUpdatePlaylistDownloadMode } from "./settingsUpdatePlaylistDownloadMode";
 import type { SettingsUpdateSampleRate } from "./settingsUpdateSampleRate";
 import type { SettingsUpdateSpeed } from "./settingsUpdateSpeed";
 
@@ -44,4 +45,10 @@ export interface SettingsUpdate {
    * @maximum 16
    */
   otherHttpConnections?: number;
+  playlistDownloadMode?: SettingsUpdatePlaylistDownloadMode;
+  /**
+   * @minimum 1
+   * @maximum 4
+   */
+  playlistConcurrency?: number;
 }

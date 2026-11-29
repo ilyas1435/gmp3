@@ -75,6 +75,14 @@ export const SettingsDownloadServer = {
   direct: "direct",
 } as const;
 
+export type SettingsPlaylistDownloadMode =
+  (typeof SettingsPlaylistDownloadMode)[keyof typeof SettingsPlaylistDownloadMode];
+
+export const SettingsPlaylistDownloadMode = {
+  all: "all",
+  select: "select",
+} as const;
+
 export type AudioProfileBitrate =
   (typeof AudioProfileBitrate)[keyof typeof AudioProfileBitrate];
 
@@ -181,6 +189,12 @@ export interface Settings {
    * @maximum 16
    */
   otherHttpConnections: number;
+  playlistDownloadMode: SettingsPlaylistDownloadMode;
+  /**
+   * @minimum 1
+   * @maximum 4
+   */
+  playlistConcurrency: number;
 }
 
 export type SettingsUpdateBitrate =
@@ -254,6 +268,14 @@ export const SettingsUpdateDownloadServer = {
   direct: "direct",
 } as const;
 
+export type SettingsUpdatePlaylistDownloadMode =
+  (typeof SettingsUpdatePlaylistDownloadMode)[keyof typeof SettingsUpdatePlaylistDownloadMode];
+
+export const SettingsUpdatePlaylistDownloadMode = {
+  all: "all",
+  select: "select",
+} as const;
+
 export interface SettingsUpdate {
   bitrate?: SettingsUpdateBitrate;
   bitrateType?: SettingsUpdateBitrateType;
@@ -285,6 +307,12 @@ export interface SettingsUpdate {
    * @maximum 16
    */
   otherHttpConnections?: number;
+  playlistDownloadMode?: SettingsUpdatePlaylistDownloadMode;
+  /**
+   * @minimum 1
+   * @maximum 4
+   */
+  playlistConcurrency?: number;
 }
 
 export interface ConversionGroup {
@@ -421,6 +449,8 @@ export interface Conversion {
   audioLanguage: string;
   /** Zero-based completed item indexes for resumable jobs. */
   completedItems?: number[] | null;
+  /** Persisted hint used to re-queue playlist jobs after restart. */
+  playlistQueueHint: boolean;
   isPlaylist: boolean;
   itemCount?: number | null;
   fileSizeBytes?: number | null;
@@ -475,6 +505,8 @@ export interface CreateConversionRequest {
   speed?: number;
   /** For playlists - 0-based indices of tracks to include. Omit to process all. */
   selectedItems?: number[];
+  /** Mark a preflight-detected playlist so it enters the bounded playlist queue. */
+  playlistQueueHint?: boolean;
   /** Preferred audio track language code. Original selects the source track. */
   audioLanguage?: string;
   /** Download backend preference. */

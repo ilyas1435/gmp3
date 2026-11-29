@@ -27,6 +27,8 @@ export interface CreateConversionRequest {
   speed?: number;
   /** For playlists - 0-based indices of tracks to include. Omit to process all. */
   selectedItems?: number[];
+  /** Mark a preflight-detected playlist so it enters the bounded playlist queue. */
+  playlistQueueHint?: boolean;
   /** Preferred audio track language code. Original selects the source track. */
   audioLanguage?: string;
   /** Download backend preference. */

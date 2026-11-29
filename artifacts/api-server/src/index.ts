@@ -1,8 +1,8 @@
 import app from "./app";
 import { logger } from "./lib/logger";
-import { readNetworkSettings } from "./lib/download-settings";
+import { readNetworkSettings, readPlaylistSettings } from "./lib/download-settings";
 import { jsonState as db, conversionsTable, settingsTable, eq, inArray } from "./lib/state-store";
-import { runConversion, setCookiesEnabled, setNetworkSettings } from "./routes/conversions";
+import { runConversion, setCookiesEnabled, setNetworkSettings, setPlaylistConcurrency } from "./routes/conversions";
 import { finalizeInterruptedArchiveUploadJobs } from "./routes/archive";
 
 const rawPort = process.env["PORT"];
@@ -24,6 +24,7 @@ async function applySettings() {
     const rows = await db.select().from(settingsTable);
     const values = Object.fromEntries(rows.map((row) => [row.key, row.value]));
     setNetworkSettings(readNetworkSettings(values));
+    setPlaylistConcurrency(readPlaylistSettings(values).playlistConcurrency);
     for (const row of rows) {
       if (row.key === "cookiesEnabled") {
         setCookiesEnabled(row.value !== false);

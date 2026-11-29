@@ -139,6 +139,10 @@ export const getSettingsResponseOtherFragmentConcurrencyMax = 16;
 
 export const getSettingsResponseOtherHttpConnectionsMax = 16;
 
+export const getSettingsResponsePlaylistDownloadModeDefault = `all`;
+export const getSettingsResponsePlaylistConcurrencyDefault = 2;
+export const getSettingsResponsePlaylistConcurrencyMax = 4;
+
 export const GetSettingsResponse = zod.object({
   bitrate: zod
     .union([
@@ -254,6 +258,14 @@ export const GetSettingsResponse = zod.object({
     .number()
     .min(1)
     .max(getSettingsResponseOtherHttpConnectionsMax),
+  playlistDownloadMode: zod
+    .enum(["all", "select"])
+    .default(getSettingsResponsePlaylistDownloadModeDefault),
+  playlistConcurrency: zod
+    .number()
+    .min(1)
+    .max(getSettingsResponsePlaylistConcurrencyMax)
+    .default(getSettingsResponsePlaylistConcurrencyDefault),
 });
 
 /**
@@ -274,6 +286,8 @@ export const updateSettingsBodyYoutubeHttpConnectionsMax = 16;
 export const updateSettingsBodyOtherFragmentConcurrencyMax = 16;
 
 export const updateSettingsBodyOtherHttpConnectionsMax = 16;
+
+export const updateSettingsBodyPlaylistConcurrencyMax = 4;
 
 export const UpdateSettingsBody = zod.object({
   bitrate: zod
@@ -394,6 +408,12 @@ export const UpdateSettingsBody = zod.object({
     .min(1)
     .max(updateSettingsBodyOtherHttpConnectionsMax)
     .optional(),
+  playlistDownloadMode: zod.enum(["all", "select"]).optional(),
+  playlistConcurrency: zod
+    .number()
+    .min(1)
+    .max(updateSettingsBodyPlaylistConcurrencyMax)
+    .optional(),
 });
 
 export const updateSettingsResponseAudioProfilesItemNameMax = 40;
@@ -413,6 +433,10 @@ export const updateSettingsResponseYoutubeHttpConnectionsMax = 16;
 export const updateSettingsResponseOtherFragmentConcurrencyMax = 16;
 
 export const updateSettingsResponseOtherHttpConnectionsMax = 16;
+
+export const updateSettingsResponsePlaylistDownloadModeDefault = `all`;
+export const updateSettingsResponsePlaylistConcurrencyDefault = 2;
+export const updateSettingsResponsePlaylistConcurrencyMax = 4;
 
 export const UpdateSettingsResponse = zod.object({
   bitrate: zod
@@ -529,6 +553,14 @@ export const UpdateSettingsResponse = zod.object({
     .number()
     .min(1)
     .max(updateSettingsResponseOtherHttpConnectionsMax),
+  playlistDownloadMode: zod
+    .enum(["all", "select"])
+    .default(updateSettingsResponsePlaylistDownloadModeDefault),
+  playlistConcurrency: zod
+    .number()
+    .min(1)
+    .max(updateSettingsResponsePlaylistConcurrencyMax)
+    .default(updateSettingsResponsePlaylistConcurrencyDefault),
 });
 
 /**
@@ -623,6 +655,9 @@ export const ListConversionsResponseItem = zod.object({
     .array(zod.number())
     .nullish()
     .describe("Zero-based completed item indexes for resumable jobs."),
+  playlistQueueHint: zod
+    .boolean()
+    .describe("Persisted hint used to re-queue playlist jobs after restart."),
   isPlaylist: zod.boolean(),
   itemCount: zod.number().nullish(),
   fileSizeBytes: zod.number().nullish(),
@@ -681,6 +716,12 @@ export const CreateConversionBody = zod.object({
     .optional()
     .describe(
       "For playlists - 0-based indices of tracks to include. Omit to process all.",
+    ),
+  playlistQueueHint: zod
+    .boolean()
+    .optional()
+    .describe(
+      "Mark a preflight-detected playlist so it enters the bounded playlist queue.",
     ),
   audioLanguage: zod
     .string()
@@ -783,6 +824,9 @@ export const RetryConversionItemResponse = zod.object({
     .array(zod.number())
     .nullish()
     .describe("Zero-based completed item indexes for resumable jobs."),
+  playlistQueueHint: zod
+    .boolean()
+    .describe("Persisted hint used to re-queue playlist jobs after restart."),
   isPlaylist: zod.boolean(),
   itemCount: zod.number().nullish(),
   fileSizeBytes: zod.number().nullish(),
@@ -899,6 +943,9 @@ export const GetConversionResponse = zod.object({
     .array(zod.number())
     .nullish()
     .describe("Zero-based completed item indexes for resumable jobs."),
+  playlistQueueHint: zod
+    .boolean()
+    .describe("Persisted hint used to re-queue playlist jobs after restart."),
   isPlaylist: zod.boolean(),
   itemCount: zod.number().nullish(),
   fileSizeBytes: zod.number().nullish(),

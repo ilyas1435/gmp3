@@ -5,16 +5,40 @@ export const DEFAULT_DOWNLOAD_SETTINGS = {
   otherHttpConnections: 8,
 } as const;
 
+export const DEFAULT_PLAYLIST_SETTINGS = {
+  playlistDownloadMode: "all",
+  playlistConcurrency: 2,
+} as const;
+
 export const MAX_NETWORK_SETTING = 16;
+export const MAX_PLAYLIST_CONCURRENCY = 4;
+
+export type PlaylistDownloadMode = "all" | "select";
 
 export type NetworkSettings = {
   -readonly [Key in keyof typeof DEFAULT_DOWNLOAD_SETTINGS]: number;
+};
+
+export type PlaylistSettings = {
+  playlistDownloadMode: PlaylistDownloadMode;
+  playlistConcurrency: number;
 };
 
 export const NETWORK_SETTING_KEYS = Object.keys(DEFAULT_DOWNLOAD_SETTINGS) as (keyof NetworkSettings)[];
 
 export function isNetworkSettingKey(key: string): key is keyof NetworkSettings {
   return NETWORK_SETTING_KEYS.includes(key as keyof NetworkSettings);
+}
+
+export function isPlaylistDownloadMode(value: unknown): value is PlaylistDownloadMode {
+  return value === "all" || value === "select";
+}
+
+export function isValidPlaylistConcurrency(value: unknown): value is number {
+  return typeof value === "number"
+    && Number.isInteger(value)
+    && value >= 1
+    && value <= MAX_PLAYLIST_CONCURRENCY;
 }
 
 export function isValidNetworkSetting(value: unknown): value is number {
@@ -31,6 +55,17 @@ export function readNetworkSettings(values: Record<string, unknown>): NetworkSet
     if (isValidNetworkSetting(value)) settings[key] = value;
   }
   return settings;
+}
+
+export function readPlaylistSettings(values: Record<string, unknown>): PlaylistSettings {
+  return {
+    playlistDownloadMode: isPlaylistDownloadMode(values.playlistDownloadMode)
+      ? values.playlistDownloadMode
+      : DEFAULT_PLAYLIST_SETTINGS.playlistDownloadMode,
+    playlistConcurrency: isValidPlaylistConcurrency(values.playlistConcurrency)
+      ? values.playlistConcurrency
+      : DEFAULT_PLAYLIST_SETTINGS.playlistConcurrency,
+  };
 }
 
 export function getSiteDownloadTuning(isYoutube: boolean, settings: NetworkSettings) {

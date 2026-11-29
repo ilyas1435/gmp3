@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { chmod, mkdir, open, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { dirname, resolve, join } from "node:path";
 import type { ConversionGroup } from "@workspace/api-zod";
-import { DEFAULT_DOWNLOAD_SETTINGS } from "./download-settings";
+import { DEFAULT_DOWNLOAD_SETTINGS, DEFAULT_PLAYLIST_SETTINGS } from "./download-settings";
 
 export type ConversionStatus =
   | "pending"
@@ -34,6 +34,7 @@ export interface Conversion {
   downloadServer: string;
   audioLanguage: string;
   selectedItems: number[] | null;
+  playlistQueueHint: boolean;
   completedItems: number[] | null;
   isPlaylist: boolean;
   itemCount: number | null;
@@ -132,7 +133,7 @@ export const conversionsTable = defineTable<Conversion>("conversions", [
   "id", "youtubeUrl", "sourceUrls", "bundleSourceIds", "title", "status",
   "sourceEntries", "failedItems", "retryOfConversionId", "retryOfItemIndex",
   "statusLabel", "progress", "bitrate", "bitrateType", "sampleRate", "channels",
-  "speed", "downloadServer", "audioLanguage", "selectedItems", "completedItems",
+  "speed", "downloadServer", "audioLanguage", "selectedItems", "playlistQueueHint", "completedItems",
   "isPlaylist", "itemCount", "outputPath", "zipPath", "fileSizeBytes",
   "createdAt", "completedAt", "error",
 ]);
@@ -155,6 +156,7 @@ const DEFAULT_SETTINGS: Record<string, unknown> = {
   cookiesEnabled: false,
   audioLanguage: "original",
   ...DEFAULT_DOWNLOAD_SETTINGS,
+  ...DEFAULT_PLAYLIST_SETTINGS,
 };
 
 const statePath = resolve(
@@ -204,6 +206,7 @@ function normalizeState(value: unknown): StateFile {
     ...row,
     sourceEntries: row.sourceEntries ?? [],
     failedItems: row.failedItems ?? [],
+    playlistQueueHint: row.playlistQueueHint ?? row.isPlaylist ?? false,
     retryOfConversionId: row.retryOfConversionId ?? null,
     retryOfItemIndex: row.retryOfItemIndex ?? null,
     createdAt: restoreDate(row.createdAt, "conversion createdAt")!,
@@ -484,6 +487,7 @@ class InsertQuery implements PromiseLike<any[]> {
             downloadServer: "best",
             audioLanguage: "original",
             selectedItems: null,
+            playlistQueueHint: false,
             completedItems: null,
             isPlaylist: false,
             itemCount: null,

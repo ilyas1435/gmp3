@@ -35,6 +35,8 @@ export interface Conversion {
   audioLanguage: string;
   /** Zero-based completed item indexes for resumable jobs. */
   completedItems?: number[] | null;
+  /** Persisted hint used to re-queue playlist jobs after restart. */
+  playlistQueueHint: boolean;
   isPlaylist: boolean;
   itemCount?: number | null;
   fileSizeBytes?: number | null;
