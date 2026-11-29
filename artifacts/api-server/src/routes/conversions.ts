@@ -37,6 +37,12 @@ import { getRandomUserAgent } from "../lib/useragents";
 import { youtubePlaylistQueue } from "../lib/youtube-playlist-queue";
 import { fetchPublicChannelVideos, channelCacheKey, isPublicListingEntry } from "../lib/youtube-channel";
 import { buildYouTubeAudioFormat } from "../lib/youtube-audio-format";
+import {
+  isSoundCloudUrl,
+  normalizeSoundCloudPlaylistInfo,
+  normalizeSoundCloudTitle,
+  parseSoundCloudJsonOutput,
+} from "../lib/soundcloud-metadata";
 
 const router: IRouter = Router();
 
@@ -615,6 +621,10 @@ function buildAtempoChain(speed: number): string {
 // ─── yt-dlp wrappers ─────────────────────────────────────────────────────────
 
 async function fetchTitle(url: string): Promise<string> {
+  if (isSoundCloudUrl(url)) {
+    const metadata = await fetchSoundCloudJson(url);
+    return normalizeSoundCloudTitle(metadata);
+  }
   return new Promise((resolve) => {
     const proc = runYtDlp(["--no-playlist", "--no-warnings", "--no-check-formats", "--print", "%(title)s", url]);
     let out = "";
@@ -622,6 +632,34 @@ async function fetchTitle(url: string): Promise<string> {
     proc.stderr?.on("data", () => {});
     proc.on("close", () => resolve(out.trim().split("\n")[0] ?? ""));
     proc.on("error", () => resolve(""));
+  });
+}
+
+function fetchSoundCloudJson(
+  url: string,
+  flatPlaylist = false,
+): Promise<Record<string, unknown> | undefined> {
+  return new Promise((resolve) => {
+    const proc = runYtDlp([
+      ...(flatPlaylist ? ["--flat-playlist"] : ["--no-playlist"]),
+      "--no-warnings",
+      "--no-check-formats",
+      "--dump-single-json",
+      url,
+    ]);
+    const chunks: Buffer[] = [];
+    proc.stdout?.on("data", (chunk: Buffer | string) => {
+      chunks.push(typeof chunk === "string" ? Buffer.from(chunk, "utf8") : Buffer.from(chunk));
+    });
+    proc.stderr?.on("data", () => {});
+    proc.on("close", (code) => {
+      if (code !== 0) {
+        resolve(undefined);
+        return;
+      }
+      resolve(parseSoundCloudJsonOutput(Buffer.concat(chunks).toString("utf8")));
+    });
+    proc.on("error", () => resolve(undefined));
   });
 }
 
@@ -1017,6 +1055,10 @@ async function detectPlaylistEntriesSmart(url: string): Promise<PlaylistMeta | n
   }
   // Not a YouTube playlist URL (no `list=` param): non-YouTube sites handled below
   if (isYouTubeUrl(url)) return null; // single YouTube video
+  if (isSoundCloudUrl(url)) {
+    const metadata = await fetchSoundCloudJson(url, true);
+    return normalizeSoundCloudPlaylistInfo(metadata, url);
+  }
   // For non-YouTube (e.g. Archive.org), fetch entries and playlist title concurrently
   const [entries, nonYtTitle] = await Promise.all([
     detectPlaylistEntries(url),

@@ -3,6 +3,11 @@ import { chmod, mkdir, open, readFile, rename, unlink, writeFile } from "node:fs
 import { dirname, resolve, join } from "node:path";
 import type { ConversionGroup } from "@workspace/api-zod";
 import { DEFAULT_DOWNLOAD_SETTINGS, DEFAULT_PLAYLIST_SETTINGS } from "./download-settings";
+import {
+  isSoundCloudUrl,
+  normalizeSoundCloudText,
+  normalizeSoundCloudTitle,
+} from "./soundcloud-metadata";
 
 export type ConversionStatus =
   | "pending"
@@ -202,16 +207,33 @@ function normalizeState(value: unknown): StateFile {
     throw new Error("JSON state file is missing one or more state collections");
   }
 
-  const conversions = source.conversions.map((row) => ({
-    ...row,
-    sourceEntries: row.sourceEntries ?? [],
-    failedItems: row.failedItems ?? [],
-    playlistQueueHint: row.playlistQueueHint ?? row.isPlaylist ?? false,
-    retryOfConversionId: row.retryOfConversionId ?? null,
-    retryOfItemIndex: row.retryOfItemIndex ?? null,
-    createdAt: restoreDate(row.createdAt, "conversion createdAt")!,
-    completedAt: restoreDate(row.completedAt, "conversion completedAt", true),
-  })) as Conversion[];
+  const conversions = source.conversions.map((row) => {
+    const isSoundCloud = isSoundCloudUrl(row.youtubeUrl ?? "");
+    return {
+      ...row,
+      title: isSoundCloud
+        ? normalizeSoundCloudText(row.title)
+          ?? (row.isPlaylist ? "SoundCloud playlist" : "Untitled SoundCloud track")
+        : row.title,
+      sourceEntries: (row.sourceEntries ?? []).map((entry, index) => ({
+        ...entry,
+        title: isSoundCloud
+          ? normalizeSoundCloudTitle(entry.title, `SoundCloud track ${index + 1}`)
+          : entry.title,
+      })),
+      failedItems: (row.failedItems ?? []).map((item) => ({
+        ...item,
+        title: isSoundCloud
+          ? normalizeSoundCloudTitle(item.title, `SoundCloud track ${item.index + 1}`)
+          : item.title,
+      })),
+      playlistQueueHint: row.playlistQueueHint ?? row.isPlaylist ?? false,
+      retryOfConversionId: row.retryOfConversionId ?? null,
+      retryOfItemIndex: row.retryOfItemIndex ?? null,
+      createdAt: restoreDate(row.createdAt, "conversion createdAt")!,
+      completedAt: restoreDate(row.completedAt, "conversion completedAt", true),
+    };
+  }) as Conversion[];
   const settings = source.settings.map((row) => ({
     ...row,
     updatedAt: restoreDate(row.updatedAt, "setting updatedAt")!,
