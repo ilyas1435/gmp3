@@ -2201,6 +2201,11 @@ router.post("/conversions", async (req, res) => {
     selectedItems: Array.isArray(selectedItems) && selectedItems.length > 0 ? selectedItems : null,
     playlistQueueHint: playlistQueueHint === true,
   }).returning();
+  if (isStorageCleanupRunning()) {
+    await db.delete(conversionsTable).where(eq(conversionsTable.id, job.id));
+    res.status(409).json({ error: "Safe storage cleanup is running. Try again when it finishes." });
+    return;
+  }
   res.status(201).json(job);
 
   setImmediate(() => {
