@@ -23,7 +23,9 @@ case "$origin_url" in
     ;;
 esac
 
-if ! git diff --quiet || ! git diff --cached --quiet || [[ -n "$(git ls-files --others --exclude-standard)" ]]; then
+# Permission-only changes (for example a manual chmod +x) are ignored so they
+# never block an update; tracked content changes still stop the update.
+if ! git -c core.fileMode=false diff --quiet || ! git diff --cached --quiet || [[ -n "$(git ls-files --others --exclude-standard)" ]]; then
   echo "There are local source changes. Commit or save them before updating." >&2
   exit 1
 fi
@@ -78,7 +80,7 @@ if [[ ! "$remote_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
 fi
 
 echo "Updating to version ${remote_version}..."
-git pull --ff-only origin main
+git -c core.fileMode=false pull --ff-only origin main
 pnpm install --frozen-lockfile
 bash scripts/cleanup-generated.sh
 bash scripts/configure-cloudshell-startup.sh
