@@ -16,25 +16,40 @@ SCRIPT_DIR="$(cd -P "$(dirname "$SOURCE")" >/dev/null 2>&1 && pwd)"
 cd "$SCRIPT_DIR"
 export PATH="$HOME/.local/bin:$PATH"
 
+ensure_pnpm() {
+  local pnpm_bin="$HOME/.local/bin/pnpm"
+  if [[ -x "$pnpm_bin" && "$("$pnpm_bin" --version 2>/dev/null || true)" == "10.26.1" ]]; then
+    return
+  fi
+  if ! command -v npm >/dev/null 2>&1; then
+    echo "npm is required to install pnpm 10.26.1 into persistent Cloud Shell storage." >&2
+    exit 1
+  fi
+  npm install --prefix "$HOME/.local" --no-fund --no-audit pnpm@10.26.1
+}
+
 command="${1:-start}"
 case "$command" in
   install|setup)
     exec bash "$SCRIPT_DIR/scripts/cloudshell-setup.sh"
     ;;
   start)
+    ensure_pnpm
     exec pnpm dev
     ;;
   update)
+    ensure_pnpm
     exec pnpm update:cloudshell
     ;;
   update-yt-dlp)
     exec bash artifacts/api-server/update-yt-dlp.sh
     ;;
   logs|verbose)
+    ensure_pnpm
     exec pnpm dev:verbose
     ;;
   version)
-    exec pnpm version:show
+    exec cat VERSION
     ;;
   help|-h|--help)
     cat <<'HELP'
