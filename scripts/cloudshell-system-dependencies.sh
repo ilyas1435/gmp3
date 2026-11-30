@@ -25,16 +25,17 @@ if ! command -v apt-get >/dev/null 2>&1; then
 fi
 
 if [[ "$(id -u)" -eq 0 ]]; then
+  export DEBIAN_FRONTEND=noninteractive
   APT=(apt-get)
 elif command -v sudo >/dev/null 2>&1; then
-  APT=(sudo apt-get)
+  APT=(sudo env DEBIAN_FRONTEND=noninteractive apt-get)
 else
   echo "Administrator privileges are required to install ffmpeg and aria2." >&2
   exit 1
 fi
 
 "${APT[@]}" update
-DEBIAN_FRONTEND=noninteractive "${APT[@]}" install -y --no-install-recommends ffmpeg aria2
+"${APT[@]}" install -y --no-install-recommends ffmpeg aria2
 
 command -v ffmpeg >/dev/null 2>&1
 command -v aria2c >/dev/null 2>&1
