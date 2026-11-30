@@ -22,13 +22,16 @@ source ~/.bashrc
 gmp3 start
 ```
 
-هذا إعداد لمرة واحدة: يثبت `pnpm@10.26.1` داخل `~/.local`، ويضيف `~/.local/bin` إلى `PATH` في `~/.bashrc`، ويجهز `~/.customize_environment` لإعادة تثبيت `ffmpeg` و`aria2` تلقائيًا عند إقلاع Cloud Shell. تبقى أدوات المنزل والاختصار `gmp3` محفوظة بين الجلسات. بعد إغلاق Cloud Shell وفتحه مجددًا، شغّل `gmp3 start` فقط.
+هذا إعداد لمرة واحدة: يثبت `pnpm@10.26.1` داخل `~/.local` أو يعيد استخدامه من `~/.local/node_modules/.bin/pnpm`، ويربطه إلى `~/.local/bin/pnpm`، ويضيف `~/.local/bin` إلى `PATH` في `~/.bashrc`. كما يجهز `~/.customize_environment` لإعادة تثبيت `ffmpeg` و`aria2` تلقائيًا عند إقلاع Cloud Shell. بعد إغلاق Cloud Shell وفتحه مجددًا، شغّل `gmp3 start` فقط.
 
 إذا كانت لديك نسخة قديمة لا تجد `pnpm`، حدّثها مرة واحدة بهذه الأوامر:
 
 ```bash
 cd ~/gmp3
 git pull --ff-only origin main
+mkdir -p ~/.local/bin
+if [ -x ~/.local/node_modules/.bin/pnpm ]; then ln -sf ~/.local/node_modules/.bin/pnpm ~/.local/bin/pnpm; fi
+export PATH="$HOME/.local/bin:$PATH"
 ./gmp3 install
 source ~/.bashrc
 gmp3 start
@@ -58,7 +61,7 @@ gmp3 version         # عرض رقم النسخة
 pnpm version:show
 ```
 
-الإصدار الحالي هو `1.0.22`. لتحديث التطبيق:
+الإصدار الحالي هو `1.0.23`. لتحديث التطبيق:
 
 ```bash
 gmp3 update

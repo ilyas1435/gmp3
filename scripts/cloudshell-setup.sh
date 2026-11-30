@@ -39,19 +39,7 @@ LOCAL_BIN="$HOME/.local/bin"
 mkdir -p "$LOCAL_BIN"
 export PATH="$LOCAL_BIN:$PATH"
 
-if ! command -v npm >/dev/null 2>&1; then
-  echo "npm is required to install pnpm into persistent Cloud Shell storage." >&2
-  exit 1
-fi
-
-if [[ ! -x "$LOCAL_BIN/pnpm" ]] || [[ "$("$LOCAL_BIN/pnpm" --version 2>/dev/null || true)" != "10.26.1" ]]; then
-  npm install --prefix "$HOME/.local" --no-fund --no-audit pnpm@10.26.1
-fi
-
-if [[ ! -x "$LOCAL_BIN/pnpm" ]] || [[ "$("$LOCAL_BIN/pnpm" --version 2>/dev/null || true)" != "10.26.1" ]]; then
-  echo "Could not activate the required pnpm 10.26.1." >&2
-  exit 1
-fi
+bash "$SCRIPT_DIR/ensure-pnpm.sh"
 
 if [[ -e "$LOCAL_BIN/gmp3" && ! -L "$LOCAL_BIN/gmp3" ]]; then
   echo "Cannot install the gmp3 shortcut: $LOCAL_BIN/gmp3 already exists and is not a symlink." >&2

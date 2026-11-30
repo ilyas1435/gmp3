@@ -17,15 +17,7 @@ cd "$SCRIPT_DIR"
 export PATH="$HOME/.local/bin:$PATH"
 
 ensure_pnpm() {
-  local pnpm_bin="$HOME/.local/bin/pnpm"
-  if [[ -x "$pnpm_bin" && "$("$pnpm_bin" --version 2>/dev/null || true)" == "10.26.1" ]]; then
-    return
-  fi
-  if ! command -v npm >/dev/null 2>&1; then
-    echo "npm is required to install pnpm 10.26.1 into persistent Cloud Shell storage." >&2
-    exit 1
-  fi
-  npm install --prefix "$HOME/.local" --no-fund --no-audit pnpm@10.26.1
+  bash "$SCRIPT_DIR/scripts/ensure-pnpm.sh"
 }
 
 command="${1:-start}"
