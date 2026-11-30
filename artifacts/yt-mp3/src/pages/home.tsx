@@ -19,16 +19,13 @@ import {
 } from "@/hooks/use-conversions";
 import { ConversionCard } from "@/components/ConversionCard";
 import { ConversionGroupSection, ColorPicker } from "@/components/ConversionGroupSection";
-import { StorageCleanupPanel } from "@/components/StorageCleanupPanel";
 import { useConversionGroups, useCreateGroup, useUpdateGroup, useDissolveGroup, useDeleteGroupContents, useArchiveGroup, errorMessage, GROUP_COLORS } from "@/hooks/use-conversion-groups";
 import { getVisibleHistoryIds, removeHiddenGroupSelections, toggleGroupSelection, updateExpandedGroupIds } from "@/lib/history-group-visibility";
-import { ArchiveManager } from "@/components/ArchiveManager";
-import { CookiesManager } from "@/components/CookiesManager";
 import { AudioProfilePicker } from "@/components/AudioProfilePicker";
 import {
   Loader2, Music, Settings2, Link2, ChevronDown, History, ListVideo,
   HardDrive, Trash2, Download, X, CheckSquare, Square, CheckCheck, Archive,
-  Server, ExternalLink, Pencil, Check, Moon, Sun, Languages, Clock3, TrendingUp, FolderPlus, FolderOpen, AlertCircle,
+  ExternalLink, Pencil, Check, Moon, Sun, Languages, Clock3, TrendingUp, FolderPlus, FolderOpen, AlertCircle,
 } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { Link } from "wouter";
@@ -88,16 +85,6 @@ function isYouTubeChannelUrl(value: string): boolean {
   }
 }
 
-const DOWNLOAD_SERVERS = [
-  { value: "best",              label: "Automatic" },
-  { value: "android_testsuite", label: "Android test" },
-  { value: "ios",               label: "iPhone / iPad" },
-  { value: "android",           label: "Android" },
-  { value: "mweb",              label: "Mobile web" },
-  { value: "tv",                label: "TV" },
-  { value: "direct",            label: "Direct" },
-] as const;
-
 const AUDIO_LANGUAGES = [
   { value: "original", label: "Original" },
   { value: "ar",       label: "Arabic" },
@@ -132,9 +119,7 @@ export default function Home() {
   const [downloadServer, setDownloadServer] = useState<string>("best");
   const [audioLanguage, setAudioLanguage] = useState<string>("original");
   const [playlistDownloadMode, setPlaylistDownloadMode] = useState<PlaylistDownloadMode>("all");
-  const [playlistConcurrency, setPlaylistConcurrency] = useState(2);
   const [audioProfiles, setAudioProfiles] = useState<AudioProfile[]>([]);
-  const [cookiesEnabled, setCookiesEnabled] = useState<boolean>(false);
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [confirmDeleteKey, setConfirmDeleteKey] = useState<string | null>(null);
   const [downloadedIds, setDownloadedIds] = useState<Set<number>>(loadDownloaded);
@@ -164,10 +149,8 @@ export default function Home() {
     if (dbSettings.channels != null) setChannels(dbSettings.channels);
     if (dbSettings.speed != null) setSpeed(dbSettings.speed);
     if (dbSettings.downloadServer) setDownloadServer(dbSettings.downloadServer);
-    if (dbSettings.cookiesEnabled != null) setCookiesEnabled(dbSettings.cookiesEnabled);
     if (dbSettings.audioLanguage) setAudioLanguage(dbSettings.audioLanguage);
     if (dbSettings.playlistDownloadMode) setPlaylistDownloadMode(dbSettings.playlistDownloadMode);
-    if (dbSettings.playlistConcurrency != null) setPlaylistConcurrency(dbSettings.playlistConcurrency);
     setAudioProfiles(dbSettings.audioProfiles ?? []);
   }, [settingsLoaded, dbSettings]);
 
@@ -181,11 +164,7 @@ export default function Home() {
         sampleRate,
         channels,
         speed,
-        downloadServer,
-        cookiesEnabled,
         audioLanguage,
-        playlistDownloadMode,
-        playlistConcurrency,
       } as SettingsUpdate,
     });
   }, [
@@ -194,11 +173,7 @@ export default function Home() {
     sampleRate,
     channels,
     speed,
-    downloadServer,
-    cookiesEnabled,
     audioLanguage,
-    playlistDownloadMode,
-    playlistConcurrency,
   ]);
 
   const saveAudioProfile = async (name: string) => {
@@ -952,65 +927,6 @@ export default function Home() {
 
             {showAdvanced && (
                 <div id="advanced-settings" className="mt-2 pt-2.5 border-t border-border/50 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
-                <div className="col-span-2 sm:col-span-3 lg:col-span-6 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-                  <div>
-                    <label className="block text-xs font-semibold text-foreground mb-1.5">Playlist download</label>
-                    <div className="relative">
-                      <select
-                        aria-label="Playlist download mode"
-                        data-testid="select-playlist-download-mode"
-                        value={playlistDownloadMode}
-                        onChange={(event) => setPlaylistDownloadMode(event.target.value as PlaylistDownloadMode)}
-                        className={selectClass}
-                      >
-                        <option value="all">Download entire playlist automatically</option>
-                        <option value="select">Review and select tracks</option>
-                      </select>
-                      <ChevronDown className="w-3.5 h-3.5 absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground pointer-events-none" />
-                    </div>
-                  </div>
-                  <div>
-                    <label className="block text-xs font-semibold text-foreground mb-1.5">Parallel playlists</label>
-                    <div className="relative">
-                      <select
-                        aria-label="Parallel playlists"
-                        data-testid="select-playlist-concurrency"
-                        value={playlistConcurrency}
-                        onChange={(event) => setPlaylistConcurrency(Number(event.target.value))}
-                        className={selectClass}
-                      >
-                        {[1, 2, 3, 4].map((count) => (
-                          <option key={count} value={count}>{count} at a time</option>
-                        ))}
-                      </select>
-                      <ChevronDown className="w-3.5 h-3.5 absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground pointer-events-none" />
-                    </div>
-                  </div>
-                  <p className="text-[11px] leading-4 text-muted-foreground sm:col-span-2">
-                    Higher playlist counts use more Cloud Shell CPU, network, and storage.
-                  </p>
-                </div>
-                <div className="col-span-2 sm:col-span-3 lg:col-span-6">
-                  <label className="block text-xs font-semibold text-foreground mb-1.5 flex items-center gap-1.5">
-                    <Server className="w-3.5 h-3.5 text-muted-foreground" />
-                    YouTube mode
-                  </label>
-                  <div className="relative">
-                    <select
-                      aria-label="Download server"
-                      data-testid="select-download-server"
-                      value={downloadServer}
-                      onChange={(e) => setDownloadServer(e.target.value)}
-                      className={selectClass}
-                    >
-                      {DOWNLOAD_SERVERS.map(s => (
-                        <option key={s.value} value={s.value}>{s.label}</option>
-                      ))}
-                    </select>
-                    <ChevronDown className="w-3.5 h-3.5 absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground pointer-events-none" />
-                  </div>
-                </div>
-
                 {/* Audio Language / Dubbing */}
                 <div className="col-span-2 sm:col-span-3 lg:col-span-6">
                   <label className="block text-xs font-semibold text-foreground mb-1.5 flex items-center gap-1.5">
@@ -1106,43 +1022,10 @@ export default function Home() {
                   </div>
                 </div>
 
-                {/* Cookies file section */}
-                <div className="col-span-2 sm:col-span-3 lg:col-span-6 space-y-2">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-semibold text-foreground">Cookies File</span>
-                    <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        role="switch"
-                        aria-checked={cookiesEnabled}
-                        aria-label={`Use a cookies.txt file. ${cookiesEnabled ? "Enabled" : "Disabled"}`}
-                        data-testid="switch-cookies-enabled"
-                        onClick={() => setCookiesEnabled(!cookiesEnabled)}
-                        className={`inline-flex items-center gap-2 rounded-lg py-1 text-xs text-muted-foreground transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
-                          cookiesEnabled ? "text-primary" : ""
-                        }`}
-                      >
-                        <span>{cookiesEnabled ? "Enabled" : "Disabled"}</span>
-                        <span className={`relative inline-flex h-6 w-10 items-center rounded-full transition-colors ${cookiesEnabled ? "bg-primary" : "bg-muted-foreground/30"}`}>
-                        <span
-                          className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow transition-transform ${
-                            cookiesEnabled ? "translate-x-[1.125rem]" : "translate-x-1"
-                          }`}
-                        />
-                        </span>
-                      </button>
-                    </div>
-                  </div>
-                  <CookiesManager />
-                </div>
-                <StorageCleanupPanel />
               </div>
             )}
 
           </form>
-          <div className="mt-5 border-t border-border/50 pt-4">
-            <ArchiveManager />
-          </div>
         </div>
 
         {/* YouTube channel chooser */}

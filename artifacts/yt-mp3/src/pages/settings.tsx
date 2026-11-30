@@ -1,21 +1,29 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "wouter";
 import {
+  Archive,
   ArrowLeft,
   Check,
   ChevronRight,
   CircleAlert,
+  Cookie,
   Loader2,
   Moon,
-  Music2,
   Network,
+  RefreshCw,
   RotateCcw,
+  Settings2,
   SlidersHorizontal,
   Sun,
   Youtube,
 } from "lucide-react";
 import { useSettings, useSaveSettings } from "@/hooks/use-conversions";
+import { BrandMark } from "@/components/BrandMark";
+import { AdvancedSettingsPanel } from "@/components/AdvancedSettingsPanel";
+import { ArchiveManager } from "@/components/ArchiveManager";
+import { CookiesManager } from "@/components/CookiesManager";
 import UpdatePanel from "@/components/UpdatePanel";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 
 const THEME_KEY = "mp3conv-theme";
 const SETTING_KEYS = [
@@ -77,8 +85,12 @@ function errorText(error: unknown) {
 export default function Settings() {
   const settingsQuery = useSettings();
   const saveMutation = useSaveSettings();
+  const cookieSaveMutation = useSaveSettings();
   const initialized = useRef(false);
   const [darkMode, setDarkMode] = useState(getInitialDark);
+  const [cookieSaveError, setCookieSaveError] = useState("");
+  const [cookieSavedMessage, setCookieSavedMessage] = useState(false);
+  const cookiesEnabled = settingsQuery.data?.cookiesEnabled ?? false;
   const [values, setValues] = useState<Values>({
     youtubeFragmentConcurrency: "",
     youtubeHttpConnections: "",
@@ -153,6 +165,19 @@ export default function Settings() {
     void settingsQuery.refetch();
   };
 
+  const toggleCookiesEnabled = () => {
+    if (!settingsQuery.data || cookieSaveMutation.isPending) return;
+    setCookieSaveError("");
+    setCookieSavedMessage(false);
+    cookieSaveMutation.mutate(
+      { data: { cookiesEnabled: !cookiesEnabled } },
+      {
+        onSuccess: () => setCookieSavedMessage(true),
+        onError: (error) => setCookieSaveError(errorText(error)),
+      },
+    );
+  };
+
   return (
     <main className="min-h-[100dvh] bg-background text-foreground">
       <div className="mx-auto max-w-5xl px-3 py-3 sm:px-5 sm:py-5">
@@ -162,11 +187,9 @@ export default function Settings() {
             data-testid="link-back-converter"
             className="inline-flex min-w-0 items-center gap-3 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
           >
-              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
-              <Music2 className="h-5 w-5" aria-hidden="true" />
-            </span>
+              <BrandMark className="h-9 w-9 shrink-0" />
             <span className="min-w-0">
-              <span className="block text-sm font-bold tracking-tight">MP3 Converter</span>
+              <span className="block text-sm font-bold tracking-tight">MP3Coffee</span>
               <span className="block text-xs text-muted-foreground">Back to converter</span>
             </span>
           </Link>
@@ -194,6 +217,31 @@ export default function Settings() {
           </div>
         </header>
 
+        <Tabs defaultValue="connection" className="mt-3" data-testid="settings-tabs">
+          <TabsList aria-label="Settings sections" className="grid h-auto min-h-11 w-full grid-cols-5 gap-1 rounded-xl p-1">
+            <TabsTrigger value="connection" data-testid="tab-settings-connection" className="min-w-0 min-h-9 gap-1 px-0.5 text-[10px] sm:gap-1.5 sm:px-1.5 sm:text-sm">
+              <Network className="h-3.5 w-3.5" aria-hidden="true" />
+              <span className="hidden truncate sm:inline">Connection</span><span className="truncate sm:hidden">Connect</span>
+            </TabsTrigger>
+            <TabsTrigger value="advanced" data-testid="tab-settings-advanced" className="min-w-0 min-h-9 gap-1 px-0.5 text-[10px] sm:gap-1.5 sm:px-1.5 sm:text-sm">
+              <Settings2 className="h-3.5 w-3.5" aria-hidden="true" />
+              <span className="truncate">Advanced</span>
+            </TabsTrigger>
+            <TabsTrigger value="archive" data-testid="tab-settings-archive" className="min-w-0 min-h-9 gap-1 px-0.5 text-[10px] sm:gap-1.5 sm:px-1.5 sm:text-sm">
+              <Archive className="h-3.5 w-3.5" aria-hidden="true" />
+              <span className="hidden truncate sm:inline">Archive.org</span><span className="truncate sm:hidden">Archive</span>
+            </TabsTrigger>
+            <TabsTrigger value="cookies" data-testid="tab-settings-cookies" className="min-w-0 min-h-9 gap-1 px-0.5 text-[10px] sm:gap-1.5 sm:px-1.5 sm:text-sm">
+              <Cookie className="h-3.5 w-3.5" aria-hidden="true" />
+              <span className="truncate">Cookies</span>
+            </TabsTrigger>
+            <TabsTrigger value="updates" data-testid="tab-settings-updates" className="min-w-0 min-h-9 gap-1 px-0.5 text-[10px] sm:gap-1.5 sm:px-1.5 sm:text-sm">
+              <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+              <span className="truncate">Updates</span>
+            </TabsTrigger>
+          </TabsList>
+
+          <TabsContent value="connection" className="mt-3">
         <section className="grid gap-3 pb-3 pt-4 sm:pt-5 lg:grid-cols-[minmax(0,1fr)_220px] lg:gap-6">
           <div>
             <div className="mb-3 flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.14em] text-primary">
@@ -360,7 +408,71 @@ export default function Settings() {
           </form>
         )}
 
-        <UpdatePanel />
+          </TabsContent>
+
+          <TabsContent value="advanced" className="mt-3" data-testid="panel-settings-advanced-tab">
+            <AdvancedSettingsPanel />
+          </TabsContent>
+
+          <TabsContent value="archive" className="mt-3 space-y-3" data-testid="panel-settings-archive">
+            <section className="space-y-1">
+              <h2 className="text-lg font-bold tracking-tight">Archive.org backup</h2>
+              <p className="text-xs leading-4 text-muted-foreground">Manage the credentials used when you back up audio files.</p>
+            </section>
+            <ArchiveManager />
+          </TabsContent>
+
+          <TabsContent value="cookies" className="mt-3 space-y-3" data-testid="panel-settings-cookies">
+            <section className="space-y-1">
+              <h2 className="text-lg font-bold tracking-tight">YouTube cookies</h2>
+              <p className="text-xs leading-4 text-muted-foreground">Choose whether conversions use your saved cookies file.</p>
+            </section>
+            <section className="rounded-xl border border-border/60 bg-card px-3 py-2.5" aria-label="Cookies usage setting">
+              <div className="flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <h3 className="text-sm font-semibold">Use cookies for YouTube</h3>
+                  <p className="text-[11px] text-muted-foreground">Applies to future YouTube downloads.</p>
+                </div>
+                {settingsQuery.data && (
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={cookiesEnabled}
+                    aria-label={`Use a cookies.txt file. ${cookiesEnabled ? "Enabled" : "Disabled"}`}
+                    data-testid="switch-cookies-enabled"
+                    onClick={toggleCookiesEnabled}
+                    disabled={cookieSaveMutation.isPending}
+                    className={`inline-flex min-h-10 shrink-0 items-center gap-2 rounded-lg px-2 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:opacity-50 ${cookiesEnabled ? "text-primary" : "text-muted-foreground"}`}
+                  >
+                    <span>{cookieSaveMutation.isPending ? "Saving…" : cookiesEnabled ? "Enabled" : "Disabled"}</span>
+                    <span className={`relative inline-flex h-6 w-10 items-center rounded-full transition-colors ${cookiesEnabled ? "bg-primary" : "bg-muted-foreground/30"}`}>
+                      <span className={`inline-block h-3.5 w-3.5 rounded-full bg-white shadow transition-transform ${cookiesEnabled ? "translate-x-[1.125rem]" : "translate-x-1"}`} />
+                    </span>
+                  </button>
+                )}
+              </div>
+              {settingsQuery.isLoading && (
+                <p role="status" data-testid="status-cookie-setting-loading" className="mt-2 text-xs text-muted-foreground">Loading cookie settings…</p>
+              )}
+              {settingsQuery.isError && !settingsQuery.data && (
+                <div role="alert" data-testid="status-cookie-setting-error" className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs text-destructive">
+                  <span>{errorText(settingsQuery.error)}</span>
+                  <button type="button" onClick={retrySettings} data-testid="button-retry-cookie-setting" className="font-semibold underline">Retry</button>
+                </div>
+              )}
+              {cookieSaveError && <p role="alert" data-testid="status-cookie-setting-save-error" className="mt-2 text-xs text-destructive">{cookieSaveError}</p>}
+              {cookieSavedMessage && !cookieSaveMutation.isPending && (
+                <p role="status" data-testid="status-cookie-setting-saved" className="mt-2 inline-flex items-center gap-1 text-xs text-primary">
+                  <Check className="h-3.5 w-3.5" aria-hidden="true" /> Cookie setting saved
+                </p>
+              )}
+            </section>
+            <CookiesManager defaultOpen />
+          </TabsContent>
+
+          <TabsContent value="updates" className="mt-3" data-testid="panel-settings-updates">
+            <UpdatePanel />
+          </TabsContent>
 
         <footer className="mt-6 flex items-center justify-between border-t border-border/50 pt-4 text-xs text-muted-foreground">
           <span>Connection profile</span>
@@ -369,6 +481,7 @@ export default function Settings() {
             <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
           </span>
         </footer>
+        </Tabs>
       </div>
     </main>
   );
