@@ -45,6 +45,7 @@ import {
   normalizeSoundCloudTitle,
   parseSoundCloudJsonOutput,
 } from "../lib/soundcloud-metadata";
+import { getDiskSpaceMetrics } from "../lib/disk-space";
 
 const router: IRouter = Router();
 
@@ -2122,21 +2123,40 @@ export async function runConversion(jobId: number, downloadServer = "auto", audi
 
 router.get("/disk-space", async (_req, res) => {
   try {
-    const dfOut = execSync(`df -k "${UPLOADS_DIR}" 2>/dev/null || df -k /`).toString().trim();
-    const lines = dfOut.split("\n");
-    const parts = lines[lines.length - 1].split(/\s+/);
-    const total = parseInt(parts[1] ?? "0") * 1024;
-    const used = parseInt(parts[2] ?? "0") * 1024;
-    const free = parseInt(parts[3] ?? "0") * 1024;
-    let uploadsDirBytes = 0;
-    try {
-      for (const f of readdirSync(UPLOADS_DIR)) {
-        try { uploadsDirBytes += statSync(join(UPLOADS_DIR, f)).size; } catch (_) {}
+    const dfOut = execFileSync("df", ["-Pk", UPLOADS_DIR], { encoding: "utf8" }).trim();
+    const parts = dfOut.split("\n").at(-1)?.split(/\s+/) ?? [];
+    const home = process.env.HOME;
+    const getDuBytes = (directory: string | undefined) => {
+      if (!directory) return null;
+      try {
+        const output = execFileSync("du", ["-skx", "--", directory], {
+          encoding: "utf8",
+          stdio: ["ignore", "pipe", "ignore"],
+        });
+        const kilobytes = Number.parseInt(output.trim().split(/\s+/, 1)[0] ?? "", 10);
+        return Number.isFinite(kilobytes) && kilobytes >= 0 ? kilobytes * 1024 : null;
+      } catch {
+        return null;
       }
-    } catch (_) {}
-    res.json({ freeBytes: free, totalBytes: total, usedBytes: used, uploadsDirBytes });
+    };
+    const homeUsedBytes = process.env.CLOUD_SHELL === "true" ? getDuBytes(home) : null;
+    const uploadsDirBytes = getDuBytes(UPLOADS_DIR) ?? 0;
+    res.json(getDiskSpaceMetrics({
+      cloudShell: process.env.CLOUD_SHELL === "true",
+      homeUsedBytes,
+      filesystemTotalBytes: Number.parseInt(parts[1] ?? "0", 10) * 1024,
+      filesystemUsedBytes: Number.parseInt(parts[2] ?? "0", 10) * 1024,
+      filesystemFreeBytes: Number.parseInt(parts[3] ?? "0", 10) * 1024,
+      uploadsDirBytes,
+    }));
   } catch {
-    res.json({ freeBytes: 0, totalBytes: 0, usedBytes: 0, uploadsDirBytes: 0 });
+    res.json({
+      freeBytes: 0,
+      totalBytes: 0,
+      usedBytes: 0,
+      uploadsDirBytes: 0,
+      storageScope: "filesystem",
+    });
   }
 });
 

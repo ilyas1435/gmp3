@@ -446,6 +446,7 @@ export function useDiskSpace() {
         totalBytes: number;
         usedBytes: number;
         uploadsDirBytes: number;
+        storageScope: "cloud-shell-home" | "filesystem";
       };
     },
     refetchInterval: 120_000,

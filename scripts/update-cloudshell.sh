@@ -81,6 +81,7 @@ echo "Updating to version ${remote_version}..."
 git pull --ff-only origin main
 pnpm install --frozen-lockfile
 bash scripts/cleanup-generated.sh
+bash scripts/configure-cloudshell-startup.sh
 
 installed_version="$(tr -d '[:space:]' < VERSION)"
 package_version="$(node -p "require('./package.json').version")"

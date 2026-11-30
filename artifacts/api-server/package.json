@@ -14,7 +14,8 @@
     "test:settings": "node --test tests/audio-profile-settings.test.mjs",
     "test:soundcloud-metadata": "node --experimental-strip-types --test tests/soundcloud-metadata.test.mjs",
     "test:archive-upload": "node --test tests/archive-upload.test.mjs tests/archive-uploader.test.mjs",
-    "test:audio-language": "node --experimental-strip-types --test tests/youtube-audio-format.test.mjs"
+    "test:audio-language": "node --experimental-strip-types --test tests/youtube-audio-format.test.mjs",
+    "test:disk-space": "node --experimental-strip-types --test tests/disk-space.test.mjs"
   },
   "dependencies": {
     "@workspace/api-zod": "workspace:*",

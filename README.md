@@ -22,22 +22,7 @@ source ~/.bashrc
 gmp3 start
 ```
 
-يثبّت `install` متطلبات النظام و`pnpm`، ويضيف الاختصار `gmp3` إلى `~/.local/bin` ويحدّث `PATH` في `~/.bashrc`. إذا لم يكن الأمر متاحاً فوراً، نفّذ `source ~/.bashrc` كما في المثال. ويمكنك بدء التشغيل مباشرة بعد التثبيت بالأمر `./gmp3 start`.
-
-### إصلاح نسخة قديمة من Cloud Shell
-
-الإصدار `1.0.16` يضمّ إصلاحات التثبيت السابقة، وتحسينات قوائم التشغيل وقراءة عناوين SoundCloud العربية وغير العربية. إذا كنت مضطراً لإصلاح نسخة قديمة يدوياً وظهرت رسالة `ERR_PNPM_OUTDATED_LOCKFILE`، نفّذ الأوامر التالية مرة واحدة من مجلد `gmp3`. لا تنفذها على `1.0.14` أو أحدث؛ أمر `>>` يضيف إلى الملف وقد يكرر المفاتيح:
-
-```bash
-cat << 'EOF' >> pnpm-workspace.yaml
-  '@replit/vite-plugin-cartographer': ^0.6.1
-  '@replit/vite-plugin-dev-banner': ^0.1.2
-  '@replit/vite-plugin-runtime-error-modal': ^0.0.6
-  framer-motion: ^12.0.0
-EOF
-sed -i 's/"catalog"/"catalog:"/g' artifacts/yt-mp3/package.json
-pnpm install --no-frozen-lockfile && ./gmp3 install && source ~/.bashrc
-```
+هذا إعداد لمرة واحدة: يثبت `pnpm@10.26.1` داخل `~/.local`، ويضيف `~/.local/bin` إلى `PATH` في `~/.bashrc`، ويجهز `~/.customize_environment` لإعادة تثبيت `ffmpeg` و`aria2` تلقائيًا عند إقلاع Cloud Shell. تبقى أدوات المنزل والاختصار `gmp3` محفوظة بين الجلسات. بعد إغلاق Cloud Shell وفتحه مجددًا، شغّل `gmp3 start` فقط.
 
 عند الجاهزية يطبع السكربت رابط `localhost`، ورابط Cloud Shell المؤقت إذا كان `WEB_HOST` متاحاً. بدلاً من ذلك، افتح **Web Preview** واختر المنفذ **8080**. الواجهة تمرر طلبات `/api` إلى الخادم المحلي على المنفذ 8081، لذلك لا تحتاج إلى فتح منفذ ثانٍ في المتصفح.
 
@@ -63,7 +48,7 @@ gmp3 version         # عرض رقم النسخة
 pnpm version:show
 ```
 
-الإصدار الحالي هو `1.0.16`. لتحديث التطبيق:
+الإصدار الحالي هو `1.0.21`. لتحديث التطبيق:
 
 ```bash
 gmp3 update
@@ -84,7 +69,8 @@ pnpm clean:generated
 إذا بقي استخدام القرص مرتفعاً، افحص أين تذهب المساحة قبل حذف أي ملفات يدوياً:
 
 ```bash
-du -sh node_modules "$(pnpm store path)" artifacts/api-server/data artifacts/api-server/uploads 2>/dev/null
+du -h -d 1 "$HOME" 2>/dev/null | sort -h
+du -sh "$HOME/gmp3/node_modules" "$(pnpm store path)" "$HOME/gmp3/artifacts/api-server/data" "$HOME/gmp3/artifacts/api-server/uploads" 2>/dev/null
 ```
 
 ملفات `data` و`uploads` هي سجل التحويلات وملفات MP3، لذلك لا يحذفها التحديث تلقائياً.

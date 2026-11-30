@@ -33,7 +33,7 @@ test("omits the percentage for missing or invalid disk metrics", () => {
   );
   assert.equal(
     getDiskSpaceDisplay({ totalBytes: 1000, usedBytes: 1200, freeBytes: 0 })?.usagePercent,
-    null,
+    100,
   );
   assert.equal(
     getDiskSpaceDisplay({ totalBytes: Number.POSITIVE_INFINITY, usedBytes: 1, freeBytes: 0 }),
@@ -44,6 +44,25 @@ test("omits the percentage for missing or invalid disk metrics", () => {
 test("keeps valid free space and converted-file size when total-disk data is absent", () => {
   assert.deepEqual(
     getDiskSpaceDisplay({ freeBytes: 2048, uploadsDirBytes: 512 }),
-    { freeBytes: 2048, usedBytes: null, uploadsDirBytes: 512, usagePercent: null },
+    {
+      freeBytes: 2048,
+      totalBytes: null,
+      usedBytes: null,
+      uploadsDirBytes: 512,
+      usagePercent: null,
+      storageScope: null,
+    },
   );
+});
+
+test("shows a full bar if measured home usage exceeds the stated quota", () => {
+  const display = getDiskSpaceDisplay({
+    totalBytes: 100,
+    usedBytes: 101,
+    freeBytes: 0,
+    storageScope: "cloud-shell-home",
+  });
+  assert.equal(display?.usagePercent, 100);
+  assert.equal(display?.usedBytes, 101);
+  assert.equal(display?.totalBytes, 100);
 });

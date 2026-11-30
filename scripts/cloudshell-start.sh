@@ -4,6 +4,12 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 cd "$ROOT_DIR"
+export PATH="$HOME/.local/bin:$PATH"
+
+if ! command -v ffmpeg >/dev/null 2>&1 || ! command -v aria2c >/dev/null 2>&1; then
+  echo "Preparing ffmpeg and aria2 (the first Cloud Shell start may take a moment)..."
+  bash "$SCRIPT_DIR/cloudshell-system-dependencies.sh"
+fi
 
 for command_name in node pnpm python3 ffmpeg aria2c curl; do
   if ! command -v "$command_name" >/dev/null 2>&1; then
