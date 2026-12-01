@@ -18,6 +18,8 @@ import type {
 
 import type {
   ArchiveUploadCancellation,
+  ArchiveUploadRequest,
+  ArchiveUploadStart,
   Conversion,
   ConversionGroup,
   ConversionGroupInput,
@@ -28,6 +30,8 @@ import type {
   DiskSpace,
   ErrorResponse,
   GetPlaylistInfoParams,
+  GroupArchiveSpaceError,
+  GroupArchiveStart,
   GroupContentsDeletion,
   HealthStatus,
   PlaylistInfo,
@@ -446,6 +450,92 @@ export const useDeleteConversionGroupContents = <
 };
 
 /**
+ * @summary Build and validate a group ZIP, then replace its source files
+ */
+export const getArchiveConversionGroupUrl = (id: string) => {
+  return `/api/conversion-groups/${id}/archive`;
+};
+
+export const archiveConversionGroup = async (
+  id: string,
+  options?: RequestInit,
+): Promise<GroupArchiveStart> => {
+  return customFetch<GroupArchiveStart>(getArchiveConversionGroupUrl(id), {
+    ...options,
+    method: "POST",
+  });
+};
+
+export const getArchiveConversionGroupMutationOptions = <
+  TError = ErrorType<ErrorResponse | GroupArchiveSpaceError>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof archiveConversionGroup>>,
+    TError,
+    { id: string },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof archiveConversionGroup>>,
+  TError,
+  { id: string },
+  TContext
+> => {
+  const mutationKey = ["archiveConversionGroup"];
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation &&
+      "mutationKey" in options.mutation &&
+      options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof archiveConversionGroup>>,
+    { id: string }
+  > = (props) => {
+    const { id } = props ?? {};
+
+    return archiveConversionGroup(id, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type ArchiveConversionGroupMutationResult = NonNullable<
+  Awaited<ReturnType<typeof archiveConversionGroup>>
+>;
+
+export type ArchiveConversionGroupMutationError = ErrorType<
+  ErrorResponse | GroupArchiveSpaceError
+>;
+
+/**
+ * @summary Build and validate a group ZIP, then replace its source files
+ */
+export const useArchiveConversionGroup = <
+  TError = ErrorType<ErrorResponse | GroupArchiveSpaceError>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof archiveConversionGroup>>,
+    TError,
+    { id: string },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationResult<
+  Awaited<ReturnType<typeof archiveConversionGroup>>,
+  TError,
+  { id: string },
+  TContext
+> => {
+  return useMutation(getArchiveConversionGroupMutationOptions(options));
+};
+
+/**
  * @summary Health check
  */
 export const getHealthCheckUrl = () => {
@@ -839,6 +929,92 @@ export const useCancelArchiveUpload = <
   TContext
 > => {
   return useMutation(getCancelArchiveUploadMutationOptions(options));
+};
+
+/**
+ * @summary Start a normal Archive.org upload or a playlist-style MP3 upload
+ */
+export const getStartArchiveUploadUrl = () => {
+  return `/api/archive/upload`;
+};
+
+export const startArchiveUpload = async (
+  archiveUploadRequest: ArchiveUploadRequest,
+  options?: RequestInit,
+): Promise<ArchiveUploadStart> => {
+  return customFetch<ArchiveUploadStart>(getStartArchiveUploadUrl(), {
+    ...options,
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...options?.headers },
+    body: JSON.stringify(archiveUploadRequest),
+  });
+};
+
+export const getStartArchiveUploadMutationOptions = <
+  TError = ErrorType<ErrorResponse>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof startArchiveUpload>>,
+    TError,
+    { data: BodyType<ArchiveUploadRequest> },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof startArchiveUpload>>,
+  TError,
+  { data: BodyType<ArchiveUploadRequest> },
+  TContext
+> => {
+  const mutationKey = ["startArchiveUpload"];
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation &&
+      "mutationKey" in options.mutation &&
+      options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof startArchiveUpload>>,
+    { data: BodyType<ArchiveUploadRequest> }
+  > = (props) => {
+    const { data } = props ?? {};
+
+    return startArchiveUpload(data, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type StartArchiveUploadMutationResult = NonNullable<
+  Awaited<ReturnType<typeof startArchiveUpload>>
+>;
+export type StartArchiveUploadMutationBody = BodyType<ArchiveUploadRequest>;
+export type StartArchiveUploadMutationError = ErrorType<ErrorResponse>;
+
+/**
+ * @summary Start a normal Archive.org upload or a playlist-style MP3 upload
+ */
+export const useStartArchiveUpload = <
+  TError = ErrorType<ErrorResponse>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof startArchiveUpload>>,
+    TError,
+    { data: BodyType<ArchiveUploadRequest> },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationResult<
+  Awaited<ReturnType<typeof startArchiveUpload>>,
+  TError,
+  { data: BodyType<ArchiveUploadRequest> },
+  TContext
+> => {
+  return useMutation(getStartArchiveUploadMutationOptions(options));
 };
 
 /**

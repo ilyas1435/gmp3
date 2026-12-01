@@ -114,6 +114,13 @@ export const DeleteConversionGroupContentsResponse = zod.object({
 });
 
 /**
+ * @summary Build and validate a group ZIP, then replace its source files
+ */
+export const ArchiveConversionGroupParams = zod.object({
+  id: zod.coerce.string(),
+});
+
+/**
  * @summary Health check
  */
 export const HealthCheckResponse = zod.object({
@@ -142,6 +149,8 @@ export const getSettingsResponseOtherHttpConnectionsMax = 16;
 export const getSettingsResponsePlaylistDownloadModeDefault = `all`;
 export const getSettingsResponsePlaylistConcurrencyDefault = 2;
 export const getSettingsResponsePlaylistConcurrencyMax = 4;
+
+export const getSettingsResponseArchiveUploadModeDefault = `normal`;
 
 export const GetSettingsResponse = zod.object({
   bitrate: zod
@@ -266,6 +275,9 @@ export const GetSettingsResponse = zod.object({
     .min(1)
     .max(getSettingsResponsePlaylistConcurrencyMax)
     .default(getSettingsResponsePlaylistConcurrencyDefault),
+  archiveUploadMode: zod
+    .enum(["normal", "playlist"])
+    .default(getSettingsResponseArchiveUploadModeDefault),
 });
 
 /**
@@ -414,6 +426,7 @@ export const UpdateSettingsBody = zod.object({
     .min(1)
     .max(updateSettingsBodyPlaylistConcurrencyMax)
     .optional(),
+  archiveUploadMode: zod.enum(["normal", "playlist"]).optional(),
 });
 
 export const updateSettingsResponseAudioProfilesItemNameMax = 40;
@@ -437,6 +450,8 @@ export const updateSettingsResponseOtherHttpConnectionsMax = 16;
 export const updateSettingsResponsePlaylistDownloadModeDefault = `all`;
 export const updateSettingsResponsePlaylistConcurrencyDefault = 2;
 export const updateSettingsResponsePlaylistConcurrencyMax = 4;
+
+export const updateSettingsResponseArchiveUploadModeDefault = `normal`;
 
 export const UpdateSettingsResponse = zod.object({
   bitrate: zod
@@ -561,6 +576,9 @@ export const UpdateSettingsResponse = zod.object({
     .min(1)
     .max(updateSettingsResponsePlaylistConcurrencyMax)
     .default(updateSettingsResponsePlaylistConcurrencyDefault),
+  archiveUploadMode: zod
+    .enum(["normal", "playlist"])
+    .default(updateSettingsResponseArchiveUploadModeDefault),
 });
 
 /**
@@ -589,6 +607,46 @@ export const CancelArchiveUploadResponse = zod.object({
   cancelled: zod.boolean(),
   status: zod.enum(["cancelled"]),
   attemptsRemaining: zod.number(),
+});
+
+/**
+ * @summary Start a normal Archive.org upload or a playlist-style MP3 upload
+ */
+
+export const startArchiveUploadBodyIdsMax = 1000;
+
+export const startArchiveUploadBodyMetadataTitleMax = 180;
+
+export const startArchiveUploadBodyMetadataSourceUrlMax = 2048;
+
+export const startArchiveUploadBodyMetadataCreatorMax = 300;
+
+export const startArchiveUploadBodyMetadataDescriptionMax = 2000;
+
+export const StartArchiveUploadBody = zod.object({
+  ids: zod.array(zod.number().min(1)).min(1).max(startArchiveUploadBodyIdsMax),
+  metadata: zod
+    .object({
+      title: zod.string().min(1).max(startArchiveUploadBodyMetadataTitleMax),
+      sourceUrl: zod
+        .string()
+        .url()
+        .max(startArchiveUploadBodyMetadataSourceUrlMax),
+      creator: zod.string().max(startArchiveUploadBodyMetadataCreatorMax),
+      description: zod
+        .string()
+        .max(startArchiveUploadBodyMetadataDescriptionMax),
+    })
+    .optional(),
+});
+
+export const startArchiveUploadResponseTotalMin = 0;
+
+export const StartArchiveUploadResponse = zod.object({
+  jobId: zod.string(),
+  iaPageUrl: zod.string().url(),
+  identifier: zod.string(),
+  total: zod.number().min(startArchiveUploadResponseTotalMin),
 });
 
 /**

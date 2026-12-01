@@ -2,6 +2,8 @@ import { Router, type IRouter } from "express";
 import { jsonState as db, settingsTable } from "../lib/state-store";
 import {
   DEFAULT_PLAYLIST_SETTINGS,
+  DEFAULT_ARCHIVE_UPLOAD_MODE,
+  isArchiveUploadMode,
   DEFAULT_DOWNLOAD_SETTINGS,
   isNetworkSettingKey,
   isPlaylistDownloadMode,
@@ -32,16 +34,24 @@ const ALLOWED_KEYS = new Set([
   "otherHttpConnections",
   "playlistDownloadMode",
   "playlistConcurrency",
+  "archiveUploadMode",
 ]);
 
 async function getAll(): Promise<Record<string, unknown>> {
   const rows = await db.select().from(settingsTable);
-  const result: Record<string, unknown> = { ...DEFAULT_DOWNLOAD_SETTINGS, ...DEFAULT_PLAYLIST_SETTINGS };
+  const result: Record<string, unknown> = {
+    ...DEFAULT_DOWNLOAD_SETTINGS,
+    ...DEFAULT_PLAYLIST_SETTINGS,
+    archiveUploadMode: DEFAULT_ARCHIVE_UPLOAD_MODE,
+  };
   for (const row of rows) {
     result[row.key] = row.value;
   }
   Object.assign(result, readNetworkSettings(result));
   Object.assign(result, readPlaylistSettings(result));
+  if (!isArchiveUploadMode(result.archiveUploadMode)) {
+    result.archiveUploadMode = DEFAULT_ARCHIVE_UPLOAD_MODE;
+  }
   setPlaylistConcurrency((result.playlistConcurrency as number) ?? DEFAULT_PLAYLIST_SETTINGS.playlistConcurrency);
   return result;
 }
@@ -98,6 +108,13 @@ router.put("/settings", async (req, res) => {
         ? "playlistConcurrency must be a whole number between 1 and 4"
         : "playlistDownloadMode must be 'all' or 'select'",
     });
+    return;
+  }
+  const invalidArchiveUploadMode = updates.find(
+    ([key, value]) => key === "archiveUploadMode" && !isArchiveUploadMode(value),
+  );
+  if (invalidArchiveUploadMode) {
+    res.status(400).json({ error: "archiveUploadMode must be 'normal' or 'playlist'" });
     return;
   }
 

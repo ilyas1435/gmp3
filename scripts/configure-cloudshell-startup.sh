@@ -2,6 +2,7 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROOT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 LOCAL_BIN="$HOME/.local/bin"
 LOCAL_LIB="$HOME/.local/lib/gmp3"
 STATE_DIR="$HOME/.local/state/gmp3"
@@ -54,4 +55,4 @@ trap - EXIT
 echo "Persistent Cloud Shell setup is ready:"
 echo "  pnpm and the gmp3 shortcut use $LOCAL_BIN"
 echo "  PATH is configured in $PROFILE"
-echo "  ffmpeg and aria2 are installed at Cloud Shell startup via $CUSTOMIZE"
+echo "  ffmpeg, aria2 and Python 3 are installed at Cloud Shell startup via $CUSTOMIZE"

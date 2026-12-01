@@ -1,5 +1,6 @@
 export const SETTINGS_TABS = [
   { value: "connection", label: "Connection", mobileLabel: "Connect", testId: "tab-settings-connection" },
+  { value: "advanced", label: "Advanced", mobileLabel: "Advanced", testId: "tab-settings-advanced" },
   { value: "archive", label: "Archive.org", mobileLabel: "Archive", testId: "tab-settings-archive" },
   { value: "cookies", label: "Cookies", mobileLabel: "Cookies", testId: "tab-settings-cookies" },
   { value: "updates", label: "Updates", mobileLabel: "Updates", testId: "tab-settings-updates" },

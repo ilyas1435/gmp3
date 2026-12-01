@@ -1,8 +1,0 @@
-- [yt-dlp track selection](yt-dlp-track-selection.md) — preserve YouTube language-aware source selection and the requested VBR encoding profile.
-- [yt-dlp aria2c acceleration](yt-dlp-aria2c.md) — accelerate HTTP/FTP transfers, keep DASH/HLS native, and retry natively on aria2 errors.
-- [YouTube channel fetching](youtube-channel-fetching.md) — preserve confirmed sort order, public-only counts, and uncapped user-selected channel limits.
-- [GitHub repository publishing](github-publishing.md) — initialize empty repos via Contents API and avoid burst blob writes; exclude local credential files.
-- [Long-running conversion recovery](long-running-conversion-recovery.md) — checkpoint each completed item and atomically finalize files so restarts resume instead of restarting a batch.
-- [History organization](history-organization.md) — ungrouping preserves files; explicit group-content deletion permanently removes assets and records after confirmation.
-- [Mobile-first interface behavior](mobile-first-interface.md) — keep gmp3 compact on phones and avoid frequent or full-page automatic refreshes.
-- [Archive.org upload recovery](archive-upload-recovery.md) — keep successful files, make failures terminal, clean multipart sessions, and never offer or restart retries.

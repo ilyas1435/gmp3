@@ -6,6 +6,7 @@
  * OpenAPI spec version: 0.1.0
  */
 import type { AudioProfile } from "./audioProfile";
+import type { SettingsUpdateArchiveUploadMode } from "./settingsUpdateArchiveUploadMode";
 import type { SettingsUpdateBitrate } from "./settingsUpdateBitrate";
 import type { SettingsUpdateBitrateType } from "./settingsUpdateBitrateType";
 import type { SettingsUpdateChannels } from "./settingsUpdateChannels";
@@ -51,4 +52,5 @@ export interface SettingsUpdate {
    * @maximum 4
    */
   playlistConcurrency?: number;
+  archiveUploadMode?: SettingsUpdateArchiveUploadMode;
 }

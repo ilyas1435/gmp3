@@ -8,20 +8,25 @@ import {
 } from "../src/lib/settings-ui-state.ts";
 
 const settingsSource = await readFile(new URL("../src/pages/settings.tsx", import.meta.url), "utf8");
+const advancedSettingsSource = await readFile(new URL("../src/components/AdvancedSettingsPanel.tsx", import.meta.url), "utf8");
 const updatePanelSource = await readFile(new URL("../src/components/UpdatePanel.tsx", import.meta.url), "utf8");
+const profilePickerSource = await readFile(new URL("../src/components/AudioProfilePicker.tsx", import.meta.url), "utf8");
+const conversionsHookSource = await readFile(new URL("../src/hooks/use-conversions.ts", import.meta.url), "utf8");
+const homeSource = await readFile(new URL("../src/pages/home.tsx", import.meta.url), "utf8");
 
-test("settings tabs expose connection, Archive.org, cookies and updates destinations", () => {
+test("settings tabs expose connection, advanced, Archive.org, cookies and updates destinations", () => {
   assert.deepEqual(SETTINGS_TABS.map(({ value, label, mobileLabel }) => [value, label, mobileLabel]), [
     ["connection", "Connection", "Connect"],
+    ["advanced", "Advanced", "Advanced"],
     ["archive", "Archive.org", "Archive"],
     ["cookies", "Cookies", "Cookies"],
     ["updates", "Updates", "Updates"],
   ]);
-  assert.equal(new Set(SETTINGS_TABS.map(({ testId }) => testId)).size, 4);
+  assert.equal(new Set(SETTINGS_TABS.map(({ testId }) => testId)).size, 5);
 });
 
 test("the updates panel is contained in its own compact settings tab", () => {
-  assert.match(settingsSource, /grid-cols-4/);
+  assert.match(settingsSource, /grid-cols-5/);
   assert.match(settingsSource, /aria-label=\{tab\.label\}[\s\S]*tab\.mobileLabel/);
   assert.match(settingsSource, /<TabsContent[\s\S]*?value="updates"[\s\S]*?data-testid="panel-settings-updates"\s*>[\s\S]*?<UpdatePanel \/>[\s\S]*?<\/TabsContent>/);
   assert.doesNotMatch(settingsSource, /<\/Tabs>\s*<div[^>]*>\s*<UpdatePanel \/>/);
@@ -36,6 +41,63 @@ test("manual version checks, errors and command copying remain available", () =>
   assert.match(updatePanelSource, /data-testid=\{`button-\$\{testId\}-command`\}/);
   assert.match(updatePanelSource, /updateCommands\.app/);
   assert.match(updatePanelSource, /updateCommands\.ytDlp/);
+});
+
+test("converter hides redundant headings but keeps its form accessible", () => {
+  assert.doesNotMatch(homeSource, /Turn a link into audio\./);
+  assert.doesNotMatch(homeSource, /<h2[^>]*>\s*Convert a link\s*<\/h2>/);
+  assert.match(homeSource, /<form onSubmit=\{handleSubmit\} aria-label="Convert a link"/);
+});
+
+test("audio language is placed beside speed in the responsive advanced grid", () => {
+  const advancedGrid = homeSource.slice(
+    homeSource.indexOf('id="advanced-settings"'),
+    homeSource.indexOf("</form>", homeSource.indexOf('id="advanced-settings"')),
+  );
+  assert.ok(advancedGrid.indexOf('data-testid="select-playback-speed"') > -1);
+  assert.ok(advancedGrid.indexOf('data-testid="select-audio-language"') > advancedGrid.indexOf('data-testid="select-playback-speed"'));
+  assert.match(advancedGrid, /grid-cols-2[\s\S]*sm:grid-cols-3[\s\S]*lg:grid-cols-6/);
+  assert.doesNotMatch(advancedGrid, /col-span-2 sm:col-span-3 lg:col-span-6/);
+});
+
+test("settings and update cards use compact sizing and wrap long errors", () => {
+  assert.match(settingsSource, /mx-auto max-w-3xl/);
+  assert.match(settingsSource, /text-\[10px\] leading-3\.5/);
+  assert.match(settingsSource, /\[overflow-wrap:anywhere\]/);
+  assert.match(settingsSource, /h-7 w-12 rounded-md/);
+  assert.match(updatePanelSource, /min-w-0 w-full rounded-lg/);
+  assert.match(updatePanelSource, /break-words \[overflow-wrap:anywhere\]/);
+  assert.match(updatePanelSource, /Installed: \{current\}/);
+  assert.match(updatePanelSource, /Latest: \{latest\}/);
+  assert.doesNotMatch(updatePanelSource, /Installed:[\s\S]{0,80}truncate|Latest:[\s\S]{0,80}truncate/);
+  assert.match(updatePanelSource, /break-words text-\[10px\] font-medium \[overflow-wrap:anywhere\]/);
+});
+
+test("audio profiles sit on the left and use compact colored headphone icons", () => {
+  assert.match(homeSource, /mb-2 flex flex-wrap items-center justify-start/);
+  assert.match(profilePickerSource, /Headphones/);
+  assert.match(profilePickerSource, /SelectContent align="start"/);
+  assert.match(profilePickerSource, /ProfileHeadphoneIcon profile=\{profile\}/);
+  assert.doesNotMatch(profilePickerSource, /rounded-full.*getAudioProfileColor/);
+});
+
+test("idle disk status does not poll or reload the page", () => {
+  const diskHook = conversionsHookSource.slice(
+    conversionsHookSource.indexOf("export function useDiskSpace"),
+    conversionsHookSource.indexOf("export type AppSettings"),
+  );
+  assert.match(diskHook, /refetchInterval: false/);
+  assert.doesNotMatch(homeSource, /location\.reload|window\.location/);
+  assert.match(conversionsHookSource, /return hasActive \? 8_000 : false/);
+  assert.match(conversionsHookSource, /if \(completedConversion\)[\s\S]*?invalidateQueries\(\{ queryKey: \["disk-space"\] \}\)/);
+});
+
+test("storage summary keeps only the quota and short usage ratio visible", () => {
+  assert.match(homeSource, /"Cloud Shell" : "Disk"/);
+  assert.match(homeSource, /formatBytes\(diskSpaceDisplay\.usedBytes\)[\s\S]*?formatBytes\(diskSpaceDisplay\.totalBytes\)/);
+  assert.match(homeSource, /\{diskSpaceDisplay\.usagePercent\}%/);
+  assert.doesNotMatch(homeSource, /Converted files:/);
+  assert.match(homeSource, /converted files/); // Full detail remains available to assistive technology.
 });
 
 test("settings query displays loading, error and ready states", () => {
@@ -58,4 +120,21 @@ test("connection save status reports saving, success, failure and invalid values
   assert.equal(getConnectionSaveStatus({
     isSaving: false, hasError: false, errorMessage: "", isSaved: false, isValid: false,
   }).state, "invalid");
+});
+
+test("playlist and YouTube preferences live in Advanced settings, not the converter", () => {
+  assert.match(homeSource, /useState<PlaylistDownloadMode>\("all"\)/);
+  assert.match(settingsSource, /value="advanced"[\s\S]*?data-testid="panel-settings-advanced-tab"/);
+  assert.match(advancedSettingsSource, /data-testid="select-playlist-download-mode"/);
+  assert.match(advancedSettingsSource, /data-testid="select-playlist-concurrency"/);
+  assert.match(advancedSettingsSource, /data-testid="select-download-server"/);
+  assert.match(advancedSettingsSource, /<StorageCleanupPanel \/>/);
+  assert.match(advancedSettingsSource, /const DEFAULT_VALUES[\s\S]*?downloadServer:[\s\S]*?playlistDownloadMode:[\s\S]*?playlistConcurrency:/);
+  assert.match(advancedSettingsSource, /saveMutation\.mutate\([\s\S]*?data: submitted/);
+  assert.doesNotMatch(homeSource, /data-testid="select-playlist-download-mode"/);
+  assert.doesNotMatch(homeSource, /data-testid="select-playlist-concurrency"/);
+  assert.doesNotMatch(homeSource, /data-testid="select-download-server"/);
+  assert.doesNotMatch(homeSource, /<StorageCleanupPanel \/>/);
+  assert.doesNotMatch(homeSource, /playlistConcurrency/);
+  assert.match(homeSource, /playlistDownloadMode === "all"[\s\S]*?startConversion\(trimmed,[\s\S]*?true\)/);
 });

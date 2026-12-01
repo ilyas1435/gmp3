@@ -5,12 +5,26 @@ import {
   jsonState as db,
   conversionsTable,
   archiveUploadJobsTable,
+  settingsTable,
   eq,
   inArray,
   type ArchiveMultipartSession,
+  type ArchivePlaylistMetadata,
   type ArchiveUploadJob,
   type ArchiveUploadResult,
 } from "../lib/state-store";
+import {
+  DEFAULT_ARCHIVE_UPLOAD_MODE,
+  isArchiveUploadMode,
+} from "../lib/download-settings";
+import {
+  createPlaylistExtractionDirectory,
+  cleanupInterruptedPlaylistExtractions,
+  extractPlaylistZipTrack,
+  getPlaylistExtractionBudget,
+  listPlaylistZipTracks,
+  removePlaylistExtractionDirectory,
+} from "../lib/archive-playlist-zip";
 import {
   uploadArchiveFile,
   abortArchiveMultipartUpload,
@@ -18,7 +32,12 @@ import {
 } from "../lib/archive-uploader";
 import { logger } from "../lib/logger";
 import { isStorageCleanupRunning } from "../lib/storage-cleanup-lock";
-import { CancelArchiveUploadParams, CancelArchiveUploadResponse } from "@workspace/api-zod";
+import {
+  StartArchiveUploadBody,
+  StartArchiveUploadResponse,
+  CancelArchiveUploadParams,
+  CancelArchiveUploadResponse,
+} from "@workspace/api-zod";
 
 const router: IRouter = Router();
 
@@ -143,6 +162,29 @@ function safeRemoteName(title: string, ext: string): string {
     .trim()
     .slice(0, 180) || "audio";
   return `${clean}${ext}`;
+}
+
+function normalizePlaylistMetadata(value: unknown): ArchivePlaylistMetadata | null {
+  if (!value || typeof value !== "object") return null;
+  const input = value as Record<string, unknown>;
+  const title = typeof input.title === "string" ? input.title.trim() : "";
+  const sourceUrl = typeof input.sourceUrl === "string" ? input.sourceUrl.trim() : "";
+  const creator = typeof input.creator === "string" ? input.creator.trim() : "";
+  const description = typeof input.description === "string" ? input.description.trim() : "";
+  if (!title || title.length > 180 || sourceUrl.length > 2048 || creator.length > 300 || description.length > 2000) {
+    return null;
+  }
+  try {
+    const parsed = new URL(sourceUrl);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
+  } catch {
+    return null;
+  }
+  return { title, sourceUrl, creator, description };
+}
+
+function isArchiveRateLimitError(message: string): boolean {
+  return /HTTP\s+(?:401|403|429|503)|SlowDown|TooManyRequests|rate.?limit|service unavailable/i.test(message);
 }
 
 function toArchiveUploadStatus(job: ArchiveUploadJob) {
@@ -434,7 +476,308 @@ async function runArchiveUploadJob(jobId: string): Promise<void> {
   }
 }
 
+async function runPlaylistArchiveUploadJob(jobId: string): Promise<void> {
+  if (activeUploadJobs.has(jobId)) return;
+  activeUploadJobs.add(jobId);
+  let extractionDirectory: string | undefined;
+  let total = 0;
+  try {
+    const [job] = await db.select().from(archiveUploadJobsTable)
+      .where(eq(archiveUploadJobsTable.id, jobId));
+    if (!job || job.status !== "uploading" || cancelledArchiveJobs.has(jobId)) return;
+
+    const conversionId = job.conversionIds[0];
+    const [conversion] = conversionId
+      ? await db.select().from(conversionsTable).where(eq(conversionsTable.id, conversionId))
+      : [];
+    if (job.conversionIds.length !== 1 || !conversion?.isPlaylist || !conversion.zipPath) {
+      throw new Error("Playlist upload mode needs exactly one completed playlist ZIP.");
+    }
+    if (conversion.status !== "done" || !existsSync(conversion.zipPath) || !statSync(conversion.zipPath).isFile()) {
+      throw new Error("The completed playlist ZIP is missing.");
+    }
+    if (!job.metadata) throw new Error("Playlist title and source details are required.");
+
+    const previousAttempts = job.attempts ?? 0;
+    if (previousAttempts >= MAX_ARCHIVE_UPLOAD_ATTEMPTS) {
+      throw new Error("Upload attempt limit reached. No additional attempt was started.");
+    }
+    const creds = loadCredentials();
+    if (!creds) throw new Error("Archive.org credentials are not configured.");
+
+    const tracks = await listPlaylistZipTracks(conversion.zipPath, conversion.id);
+    total = tracks.length;
+    extractionDirectory = await createPlaylistExtractionDirectory();
+    const extractionBudget = await getPlaylistExtractionBudget(extractionDirectory);
+    if (extractionBudget <= 0) {
+      throw new Error("There is not enough free disk space to safely prepare playlist tracks.");
+    }
+
+    let extractedBytes = 0;
+    let completed = 0;
+    let failed = 0;
+    let rateLimited = false;
+    let cancelled = false;
+    let multipartSession: ArchiveMultipartSession | null = null;
+    let results: ArchiveUploadResult[] = [];
+    await db.update(archiveUploadJobsTable)
+      .set({
+        attempts: previousAttempts + 1,
+        total,
+        completed,
+        failed,
+        results,
+        currentFileId: null,
+        currentFileFraction: 0,
+        error: null,
+        completedAt: null,
+        updatedAt: new Date(),
+      })
+      .where(eq(archiveUploadJobsTable.id, jobId));
+
+    for (const track of tracks) {
+      if (cancelledArchiveJobs.has(jobId)) {
+        cancelled = true;
+        break;
+      }
+
+      const result: ArchiveUploadResult = {
+        id: conversion.id,
+        title: track.title,
+        url: "",
+        trackIndex: track.order,
+      };
+      const filePath = join(extractionDirectory, `${String(track.order).padStart(4, "0")}.mp3`);
+      const remoteFilename = safeRemoteName(
+        `${String(track.order).padStart(Math.max(3, String(total).length), "0")} - ${track.title}`,
+        ".mp3",
+      );
+      const controller = new AbortController();
+      activeUploadControllers.set(jobId, controller);
+      let lastSavedPercent = -1;
+      let progressTail = Promise.resolve();
+      const persistCheckpoint = async (checkpoint: ArchiveMultipartSession | null) => {
+        multipartSession = checkpoint
+          ? { ...checkpoint, parts: checkpoint.parts.map((part) => ({ ...part })) }
+          : null;
+        await db.update(archiveUploadJobsTable)
+          .set({
+            multipartSessions: multipartSession ? [multipartSession] : [],
+            updatedAt: new Date(),
+          })
+          .where(eq(archiveUploadJobsTable.id, jobId));
+      };
+
+      await db.update(archiveUploadJobsTable)
+        .set({
+          currentFileId: conversion.id,
+          currentFileFraction: 0,
+          completed,
+          failed,
+          updatedAt: new Date(),
+        })
+        .where(eq(archiveUploadJobsTable.id, jobId));
+
+      try {
+        const remainingBudget = extractionBudget - extractedBytes;
+        const fileBytes = await extractPlaylistZipTrack(
+          conversion.zipPath,
+          track,
+          filePath,
+          remainingBudget,
+          controller.signal,
+        );
+        extractedBytes += fileBytes;
+        const url = await uploadArchiveFile({
+          filePath,
+          conversionId: conversion.id,
+          identifier: job.identifier,
+          remoteFilename,
+          title: job.metadata.title,
+          itemMetadata: job.metadata,
+          queueDerive: true,
+          credentials: creds,
+          mimeType: "audio/mpeg",
+          signal: controller.signal,
+          checkpoint: multipartSession,
+          onCheckpoint: persistCheckpoint,
+          onProgress: (fraction) => {
+            const percent = Math.floor(Math.min(1, Math.max(0, fraction)) * 100);
+            if (percent === lastSavedPercent || (percent % 2 !== 0 && percent !== 100)) return;
+            lastSavedPercent = percent;
+            progressTail = progressTail.then(async () => {
+              if (cancelledArchiveJobs.has(jobId)) return;
+              await db.update(archiveUploadJobsTable)
+                .set({
+                  currentFileFraction: Math.min(1, Math.max(0, fraction)),
+                  updatedAt: new Date(),
+                })
+                .where(eq(archiveUploadJobsTable.id, jobId));
+            }).catch((err) => {
+              logger.warn({ jobId, err: (err as Error).message }, "Could not persist Archive.org playlist progress");
+            });
+          },
+        });
+        result.url = url;
+        completed++;
+        logger.info({
+          uploadJobId: jobId,
+          conversionId: conversion.id,
+          trackIndex: track.order,
+          identifier: job.identifier,
+        }, "Uploaded playlist MP3 to Archive.org");
+      } catch (err) {
+        if (controller.signal.aborted || cancelledArchiveJobs.has(jobId)) {
+          cancelled = true;
+        } else {
+          result.error = err instanceof Error ? err.message : "Upload failed";
+          rateLimited = isArchiveRateLimitError(result.error);
+          failed++;
+          logger.error({
+            uploadJobId: jobId,
+            conversionId: conversion.id,
+            trackIndex: track.order,
+            err: result.error,
+          }, "Archive.org playlist track failed");
+        }
+      } finally {
+        if (activeUploadControllers.get(jobId) === controller) activeUploadControllers.delete(jobId);
+        try { unlinkSync(filePath); } catch {}
+      }
+
+      await progressTail;
+      const unfinishedSession = multipartSession as ArchiveMultipartSession | null;
+      if (unfinishedSession) {
+        try {
+          await abortArchiveMultipartUpload(
+            creds,
+            job.identifier,
+            unfinishedSession.remoteFilename,
+            unfinishedSession.uploadId,
+          );
+        } catch (err) {
+          logger.warn({
+            uploadJobId: jobId,
+            trackIndex: track.order,
+            err: err instanceof Error ? err.message : String(err),
+          }, "Could not abort a partial Archive.org playlist upload");
+        }
+        multipartSession = null;
+        await db.update(archiveUploadJobsTable)
+          .set({ multipartSessions: [], updatedAt: new Date() })
+          .where(eq(archiveUploadJobsTable.id, jobId));
+      }
+
+      if (result.url || result.error) results = [...results, result];
+      await db.update(archiveUploadJobsTable)
+        .set({
+          status: cancelled ? "cancelled" : "uploading",
+          results,
+          completed,
+          failed,
+          currentFileId: null,
+          currentFileFraction: 0,
+          error: cancelled ? ARCHIVE_UPLOAD_CANCELLED : null,
+          completedAt: cancelled ? new Date() : null,
+          updatedAt: new Date(),
+        })
+        .where(eq(archiveUploadJobsTable.id, jobId));
+      if (cancelled || rateLimited) break;
+    }
+
+    cancelled ||= cancelledArchiveJobs.has(jobId);
+    if (rateLimited) {
+      const processed = new Set(results.map((result) => result.trackIndex));
+      for (const track of tracks) {
+        if (processed.has(track.order)) continue;
+        results.push({
+          id: conversion.id,
+          title: track.title,
+          trackIndex: track.order,
+          url: "",
+          error: "Not uploaded: Archive.org limited requests. No retry was started.",
+        });
+      }
+      failed = Math.max(failed, total - completed);
+    }
+    const status = cancelled
+      ? "cancelled"
+      : completed === 0 && failed > 0
+        ? "error"
+        : "done";
+    const error = cancelled
+      ? ARCHIVE_UPLOAD_CANCELLED
+      : rateLimited
+        ? "Archive.org rejected or limited this upload. Remaining tracks were stopped; no retry was made."
+        : failed > 0
+          ? `${failed} of ${total} playlist track(s) failed. Failed tracks were not retried.`
+          : null;
+    if (!cancelled) finishingArchiveJobs.add(jobId);
+    try {
+      await db.update(archiveUploadJobsTable)
+        .set({
+          status,
+          results,
+          completed,
+          failed,
+          currentFileId: null,
+          currentFileFraction: 0,
+          multipartSessions: [],
+          error,
+          completedAt: new Date(),
+          updatedAt: new Date(),
+        })
+        .where(eq(archiveUploadJobsTable.id, jobId));
+    } finally {
+      finishingArchiveJobs.delete(jobId);
+    }
+    logger.info({ uploadJobId: jobId, completed, failed, status }, "Archive.org playlist upload finished");
+  } catch (err) {
+    if (cancelledArchiveJobs.has(jobId)) {
+      await db.update(archiveUploadJobsTable)
+        .set({
+          status: "cancelled",
+          error: ARCHIVE_UPLOAD_CANCELLED,
+          currentFileId: null,
+          currentFileFraction: 0,
+          multipartSessions: [],
+          completedAt: new Date(),
+          updatedAt: new Date(),
+        })
+        .where(eq(archiveUploadJobsTable.id, jobId))
+        .catch(() => {});
+      return;
+    }
+    const error = err instanceof Error ? err.message : "Unexpected Archive.org playlist upload error";
+    logger.error({ uploadJobId: jobId, err: error }, "Unexpected error in Archive.org playlist upload");
+    const [currentJob] = await db.select().from(archiveUploadJobsTable)
+      .where(eq(archiveUploadJobsTable.id, jobId)).catch(() => []);
+    await db.update(archiveUploadJobsTable)
+      .set({
+        status: "error",
+        failed: Math.max(1, (currentJob?.total ?? total) - (currentJob?.completed ?? 0)),
+        error,
+        currentFileId: null,
+        currentFileFraction: 0,
+        multipartSessions: [],
+        completedAt: new Date(),
+        updatedAt: new Date(),
+      })
+      .where(eq(archiveUploadJobsTable.id, jobId))
+      .catch(() => {});
+  } finally {
+    await removePlaylistExtractionDirectory(extractionDirectory).catch((error) => {
+      logger.error({ uploadJobId: jobId, err: error instanceof Error ? error.message : String(error) }, "Could not remove temporary playlist extraction files");
+    });
+    activeUploadControllers.delete(jobId);
+    finishingArchiveJobs.delete(jobId);
+    activeUploadJobs.delete(jobId);
+    cancelledArchiveJobs.delete(jobId);
+  }
+}
+
 export async function finalizeInterruptedArchiveUploadJobs(): Promise<void> {
+  await cleanupInterruptedPlaylistExtractions();
   const pending = await db.select()
     .from(archiveUploadJobsTable)
     .where(eq(archiveUploadJobsTable.status, "uploading"));
@@ -461,22 +804,43 @@ export async function finalizeInterruptedArchiveUploadJobs(): Promise<void> {
       ? await db.select().from(conversionsTable).where(inArray(conversionsTable.id, job.conversionIds))
       : [];
     const titleById = new Map(conversionRows.map((row) => [row.id, row.title]));
-    const resultById = new Map<number, ArchiveUploadResult>(
-      (job.results ?? []).map((result: ArchiveUploadResult) => [result.id, result]),
-    );
-    for (const conversionId of job.conversionIds) {
-      const result = resultById.get(conversionId);
-      if (result?.url && !result.error) continue;
-      resultById.set(conversionId, result?.error
-        ? result
-        : {
-            id: conversionId,
-            title: titleById.get(conversionId) ?? `audio_${conversionId}`,
-            url: "",
-            error: "Upload was interrupted by a server restart and was not retried.",
-          });
+    let results: ArchiveUploadResult[];
+    if (job.uploadMode === "playlist" && job.conversionIds.length === 1) {
+      const conversionId = job.conversionIds[0];
+      const resultByTrack = new Map<number, ArchiveUploadResult>(
+        (job.results ?? [])
+          .filter((result: ArchiveUploadResult) => Number.isSafeInteger(result.trackIndex))
+          .map((result: ArchiveUploadResult) => [result.trackIndex!, result]),
+      );
+      for (let trackIndex = 1; trackIndex <= Math.max(1, job.total); trackIndex++) {
+        if (resultByTrack.has(trackIndex)) continue;
+        resultByTrack.set(trackIndex, {
+          id: conversionId,
+          title: `Track ${trackIndex}`,
+          url: "",
+          trackIndex,
+          error: "Upload was interrupted by a server restart and was not retried.",
+        });
+      }
+      results = [...resultByTrack.values()];
+    } else {
+      const resultById = new Map<number, ArchiveUploadResult>(
+        (job.results ?? []).map((result: ArchiveUploadResult) => [result.id, result]),
+      );
+      for (const conversionId of job.conversionIds) {
+        const result = resultById.get(conversionId);
+        if (result?.url && !result.error) continue;
+        resultById.set(conversionId, result?.error
+          ? result
+          : {
+              id: conversionId,
+              title: titleById.get(conversionId) ?? `audio_${conversionId}`,
+              url: "",
+              error: "Upload was interrupted by a server restart and was not retried.",
+            });
+      }
+      results = [...resultById.values()];
     }
-    const results = [...resultById.values()];
     const completed = results.filter((result) => Boolean(result.url) && !result.error).length;
     const failed = results.filter((result) => Boolean(result.error)).length;
     await db.update(archiveUploadJobsTable)
@@ -515,9 +879,16 @@ router.post("/archive/upload", async (req, res) => {
     return;
   }
 
-  const ids: number[] = Array.isArray(req.body?.ids)
-    ? [...new Set((req.body.ids as unknown[]).filter((x): x is number => typeof x === "number" && Number.isInteger(x) && x > 0))]
-    : [];
+  const parsedBody = StartArchiveUploadBody.safeParse(req.body);
+  if (!parsedBody.success) {
+    res.status(400).json({ error: parsedBody.error.message });
+    return;
+  }
+  const ids = [...new Set(parsedBody.data.ids)];
+  if (ids.some((id) => !Number.isSafeInteger(id))) {
+    res.status(400).json({ error: "Conversion IDs must be positive whole numbers." });
+    return;
+  }
 
   if (ids.length === 0) {
     res.status(400).json({ error: "ids required" });
@@ -533,6 +904,30 @@ router.post("/archive/upload", async (req, res) => {
     return;
   }
 
+  const [savedMode] = await db.select().from(settingsTable)
+    .where(eq(settingsTable.key, "archiveUploadMode"));
+  const uploadMode = isArchiveUploadMode(savedMode?.value)
+    ? savedMode.value
+    : DEFAULT_ARCHIVE_UPLOAD_MODE;
+  const metadata = uploadMode === "playlist"
+    ? normalizePlaylistMetadata(parsedBody.data.metadata)
+    : null;
+  if (uploadMode === "playlist") {
+    if (!metadata) {
+      res.status(400).json({ error: "Playlist title and a valid source link are required." });
+      return;
+    }
+    if (
+      ids.length !== 1
+      || uploadable.length !== 1
+      || !uploadable[0]!.isPlaylist
+      || !uploadable[0]!.zipPath
+    ) {
+      res.status(409).json({ error: "Playlist upload mode requires exactly one completed playlist ZIP." });
+      return;
+    }
+  }
+
   if (isStorageCleanupRunning()) {
     res.status(409).json({ error: "Safe storage cleanup is running. Try again when it finishes." });
     return;
@@ -546,8 +941,12 @@ router.post("/archive/upload", async (req, res) => {
   await db.insert(archiveUploadJobsTable).values({
     id: jobId,
     status: "uploading",
+    uploadMode,
+    metadata,
     conversionIds: uploadable.map((row) => row!.id),
-    total: uploadable.length,
+    total: uploadMode === "playlist"
+      ? Math.max(1, uploadable[0]!.itemCount ?? 1)
+      : uploadable.length,
     completed: 0,
     failed: 0,
     attempts: 0,
@@ -559,9 +958,14 @@ router.post("/archive/upload", async (req, res) => {
   });
 
   // Return immediately — upload runs in background
-  res.json({ jobId, iaPageUrl, identifier, total: uploadable.length });
+  const total = uploadMode === "playlist"
+    ? Math.max(1, uploadable[0]!.itemCount ?? 1)
+    : uploadable.length;
+  res.json(StartArchiveUploadResponse.parse({ jobId, iaPageUrl, identifier, total }));
   setImmediate(() => {
-    void runArchiveUploadJob(jobId);
+    void (uploadMode === "playlist"
+      ? runPlaylistArchiveUploadJob(jobId)
+      : runArchiveUploadJob(jobId));
   });
 });
 

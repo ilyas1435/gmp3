@@ -83,6 +83,14 @@ export const SettingsPlaylistDownloadMode = {
   select: "select",
 } as const;
 
+export type SettingsArchiveUploadMode =
+  (typeof SettingsArchiveUploadMode)[keyof typeof SettingsArchiveUploadMode];
+
+export const SettingsArchiveUploadMode = {
+  normal: "normal",
+  playlist: "playlist",
+} as const;
+
 export type AudioProfileBitrate =
   (typeof AudioProfileBitrate)[keyof typeof AudioProfileBitrate];
 
@@ -195,6 +203,7 @@ export interface Settings {
    * @maximum 4
    */
   playlistConcurrency: number;
+  archiveUploadMode: SettingsArchiveUploadMode;
 }
 
 export type SettingsUpdateBitrate =
@@ -276,6 +285,14 @@ export const SettingsUpdatePlaylistDownloadMode = {
   select: "select",
 } as const;
 
+export type SettingsUpdateArchiveUploadMode =
+  (typeof SettingsUpdateArchiveUploadMode)[keyof typeof SettingsUpdateArchiveUploadMode];
+
+export const SettingsUpdateArchiveUploadMode = {
+  normal: "normal",
+  playlist: "playlist",
+} as const;
+
 export interface SettingsUpdate {
   bitrate?: SettingsUpdateBitrate;
   bitrateType?: SettingsUpdateBitrateType;
@@ -313,6 +330,38 @@ export interface SettingsUpdate {
    * @maximum 4
    */
   playlistConcurrency?: number;
+  archiveUploadMode?: SettingsUpdateArchiveUploadMode;
+}
+
+export interface ArchivePlaylistMetadata {
+  /**
+   * @minLength 1
+   * @maxLength 180
+   */
+  title: string;
+  /** @maxLength 2048 */
+  sourceUrl: string;
+  /** @maxLength 300 */
+  creator: string;
+  /** @maxLength 2000 */
+  description: string;
+}
+
+export interface ArchiveUploadRequest {
+  /**
+   * @minItems 1
+   * @maxItems 1000
+   */
+  ids: number[];
+  metadata?: ArchivePlaylistMetadata;
+}
+
+export interface ArchiveUploadStart {
+  jobId: string;
+  iaPageUrl: string;
+  identifier: string;
+  /** @minimum 0 */
+  total: number;
 }
 
 export interface ConversionGroup {
@@ -371,22 +420,6 @@ export interface GroupContentsDeletion {
   failed: GroupContentsDeleteFailure[];
   groupDeleted: boolean;
   remaining: number;
-}
-
-export interface HealthStatus {
-  status: string;
-}
-
-export interface UpdateStatus {
-  checkedAt: string;
-  appCurrentVersion: string;
-  appLatestVersion: string | null;
-  appUpdateAvailable: boolean | null;
-  ytDlpCurrentVersion: string | null;
-  ytDlpLatestVersion: string | null;
-  ytDlpUpdateAvailable: boolean | null;
-  appError: string | null;
-  ytDlpError: string | null;
 }
 
 export interface SourceEntry {
@@ -457,6 +490,38 @@ export interface Conversion {
   createdAt: string;
   completedAt?: string | null;
   error?: string | null;
+}
+
+export interface GroupArchiveStart {
+  conversion: Conversion;
+  /** @minimum 1 */
+  archivedCount: number;
+  /** @minimum 1 */
+  requiredBytes: number;
+}
+
+export interface GroupArchiveSpaceError {
+  error: string;
+  /** @minimum 0 */
+  requiredBytes: number;
+  /** @minimum 0 */
+  availableBytes: number;
+}
+
+export interface HealthStatus {
+  status: string;
+}
+
+export interface UpdateStatus {
+  checkedAt: string;
+  appCurrentVersion: string;
+  appLatestVersion: string | null;
+  appUpdateAvailable: boolean | null;
+  ytDlpCurrentVersion: string | null;
+  ytDlpLatestVersion: string | null;
+  ytDlpUpdateAvailable: boolean | null;
+  appError: string | null;
+  ytDlpError: string | null;
 }
 
 export type CreateConversionRequestBitrateType =

@@ -6,8 +6,11 @@
  * OpenAPI spec version: 0.1.0
  */
 
+export * from "./archivePlaylistMetadata";
 export * from "./archiveUploadCancellation";
 export * from "./archiveUploadCancellationStatus";
+export * from "./archiveUploadRequest";
+export * from "./archiveUploadStart";
 export * from "./audioProfile";
 export * from "./audioProfileBitrate";
 export * from "./audioProfileBitrateType";
@@ -30,11 +33,16 @@ export * from "./errorResponse";
 export * from "./failedItem";
 export * from "./getPlaylistInfoChannelSort";
 export * from "./getPlaylistInfoParams";
+export * from "./groupArchiveSpaceError";
+export * from "./groupArchiveStart";
+export * from "./groupContentsDeleteFailure";
+export * from "./groupContentsDeletion";
 export * from "./healthStatus";
 export * from "./playlistEntry";
 export * from "./playlistEntryAvailability";
 export * from "./playlistInfo";
 export * from "./settings";
+export * from "./settingsArchiveUploadMode";
 export * from "./settingsBitrate";
 export * from "./settingsBitrateType";
 export * from "./settingsChannels";
@@ -43,6 +51,7 @@ export * from "./settingsPlaylistDownloadMode";
 export * from "./settingsSampleRate";
 export * from "./settingsSpeed";
 export * from "./settingsUpdate";
+export * from "./settingsUpdateArchiveUploadMode";
 export * from "./settingsUpdateBitrate";
 export * from "./settingsUpdateBitrateType";
 export * from "./settingsUpdateChannels";

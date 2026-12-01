@@ -10,10 +10,13 @@ export const DEFAULT_PLAYLIST_SETTINGS = {
   playlistConcurrency: 2,
 } as const;
 
+export const DEFAULT_ARCHIVE_UPLOAD_MODE = "normal" as const;
+
 export const MAX_NETWORK_SETTING = 16;
 export const MAX_PLAYLIST_CONCURRENCY = 4;
 
 export type PlaylistDownloadMode = "all" | "select";
+export type ArchiveUploadMode = "normal" | "playlist";
 
 export type NetworkSettings = {
   -readonly [Key in keyof typeof DEFAULT_DOWNLOAD_SETTINGS]: number;
@@ -32,6 +35,10 @@ export function isNetworkSettingKey(key: string): key is keyof NetworkSettings {
 
 export function isPlaylistDownloadMode(value: unknown): value is PlaylistDownloadMode {
   return value === "all" || value === "select";
+}
+
+export function isArchiveUploadMode(value: unknown): value is ArchiveUploadMode {
+  return value === "normal" || value === "playlist";
 }
 
 export function isValidPlaylistConcurrency(value: unknown): value is number {

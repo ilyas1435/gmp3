@@ -41,7 +41,7 @@ const compiled = await build({
       });
       builder.onLoad({ filter: /.*/, namespace: "settings-test-stub" }, (args) => ({
         contents: args.path === "./conversions"
-          ? "export const setCookiesEnabled = () => {}; export const setNetworkSettings = () => {};"
+          ? "export const setCookiesEnabled = () => {}; export const setNetworkSettings = () => {}; export const setPlaylistConcurrency = () => {};"
           : "export const logger = { error: () => {} };",
         loader: "js",
       }));
@@ -82,6 +82,22 @@ after(async () => {
   if (previousStateFile === undefined) delete process.env.APP_STATE_FILE;
   else process.env.APP_STATE_FILE = previousStateFile;
   await rm(temp, { recursive: true, force: true });
+});
+
+test("Archive.org upload mode defaults to normal and persists playlist mode after reload", async () => {
+  assert.equal((await request("GET")).body.archiveUploadMode, "normal");
+  const saved = await request("PUT", { archiveUploadMode: "playlist" });
+  assert.equal(saved.status, 200);
+  assert.equal(saved.body.archiveUploadMode, "playlist");
+  const freshServer = await startServer(loadRouter());
+  try {
+    const response = await fetch(`http://127.0.0.1:${freshServer.address().port}/settings`);
+    assert.equal((await response.json()).archiveUploadMode, "playlist");
+  } finally {
+    await new Promise((resolve) => freshServer.close(resolve));
+  }
+  assert.equal((await request("PUT", { archiveUploadMode: "unsafe" })).status, 400);
+  assert.equal((await request("GET")).body.archiveUploadMode, "playlist");
 });
 
 test("audio profile colors are accepted, stored and returned after a fresh route load", async () => {

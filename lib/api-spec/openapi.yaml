@@ -109,6 +109,48 @@ paths:
                 $ref: "#/components/schemas/GroupContentsDeletion"
         "404":
           description: Group not found
+  /conversion-groups/{id}/archive:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+    post:
+      operationId: archiveConversionGroup
+      tags: [conversions]
+      summary: Build and validate a group ZIP, then replace its source files
+      responses:
+        "202":
+          description: ZIP creation started; progress is available as a conversion in history
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GroupArchiveStart"
+        "404":
+          description: Group not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "409":
+          description: Group changed or contains files that cannot be archived
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "503":
+          description: Available storage could not be checked
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "507":
+          description: Not enough free storage to create the archive safely
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GroupArchiveSpaceError"
   /healthz:
     get:
       operationId: healthCheck
@@ -186,6 +228,48 @@ paths:
           description: Upload job not found
         "409":
           description: Upload is not active
+  /archive/upload:
+    post:
+      operationId: startArchiveUpload
+      tags: [archive]
+      summary: Start a normal Archive.org upload or a playlist-style MP3 upload
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ArchiveUploadRequest"
+      responses:
+        "200":
+          description: Upload job started
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ArchiveUploadStart"
+        "400":
+          description: Invalid selection or playlist metadata
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Archive.org credentials are not configured
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: No completed conversion found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "409":
+          description: Storage cleanup is running or the selection is invalid for playlist mode
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
   /conversions:
     get:
       operationId: listConversions
@@ -399,6 +483,7 @@ components:
         - otherHttpConnections
         - playlistDownloadMode
         - playlistConcurrency
+        - archiveUploadMode
       properties:
         bitrate:
           type: integer
@@ -452,6 +537,10 @@ components:
           minimum: 1
           maximum: 4
           default: 2
+        archiveUploadMode:
+          type: string
+          enum: [normal, playlist]
+          default: normal
     SettingsUpdate:
       type: object
       additionalProperties: false
@@ -507,6 +596,57 @@ components:
           type: integer
           minimum: 1
           maximum: 4
+        archiveUploadMode:
+          type: string
+          enum: [normal, playlist]
+    ArchiveUploadRequest:
+      type: object
+      additionalProperties: false
+      required: [ids]
+      properties:
+        ids:
+          type: array
+          minItems: 1
+          maxItems: 1000
+          items:
+            type: integer
+            minimum: 1
+        metadata:
+          $ref: "#/components/schemas/ArchivePlaylistMetadata"
+    ArchivePlaylistMetadata:
+      type: object
+      additionalProperties: false
+      required: [title, sourceUrl, creator, description]
+      properties:
+        title:
+          type: string
+          minLength: 1
+          maxLength: 180
+        sourceUrl:
+          type: string
+          format: uri
+          maxLength: 2048
+        creator:
+          type: string
+          maxLength: 300
+        description:
+          type: string
+          maxLength: 2000
+    ArchiveUploadStart:
+      type: object
+      additionalProperties: false
+      required: [jobId, iaPageUrl, identifier, total]
+      properties:
+        jobId:
+          type: string
+        iaPageUrl:
+          type: string
+          format: uri
+        identifier:
+          type: string
+        total:
+          type: integer
+          minimum: 0
     AudioProfile:
       type: object
       additionalProperties: false
@@ -634,6 +774,30 @@ components:
           type: boolean
         remaining:
           type: integer
+    GroupArchiveStart:
+      type: object
+      required: [conversion, archivedCount, requiredBytes]
+      properties:
+        conversion:
+          $ref: "#/components/schemas/Conversion"
+        archivedCount:
+          type: integer
+          minimum: 1
+        requiredBytes:
+          type: integer
+          minimum: 1
+    GroupArchiveSpaceError:
+      type: object
+      required: [error, requiredBytes, availableBytes]
+      properties:
+        error:
+          type: string
+        requiredBytes:
+          type: integer
+          minimum: 0
+        availableBytes:
+          type: integer
+          minimum: 0
     HealthStatus:
       type: object
       properties:

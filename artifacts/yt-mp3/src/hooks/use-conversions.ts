@@ -5,19 +5,36 @@ import {
   useGetSettings,
   useUpdateSettings,
   useCancelArchiveUpload,
+  startArchiveUpload,
   type Conversion,
   type CreateConversionRequest,
   type ErrorResponse,
   type Settings,
+  type ArchivePlaylistMetadata,
+  type ArchiveUploadRequest,
 } from "@workspace/api-client-react";
 
 export function useConversions() {
+  const queryClient = useQueryClient();
+
   return useQuery({
     queryKey: ["conversions"],
     queryFn: async () => {
+      const previous = queryClient.getQueryData<Conversion[]>(["conversions"]);
       const res = await fetch("/api/conversions");
       if (!res.ok) throw new Error("Failed to fetch conversions");
-      return (await res.json()) as Conversion[];
+      const conversions = (await res.json()) as Conversion[];
+      const previousStatuses = new Map(previous?.map((conversion) => [conversion.id, conversion.status]));
+      const completedConversion = conversions.some((conversion) => {
+        const wasActive = ["pending", "downloading", "converting", "zipping"].includes(
+          previousStatuses.get(conversion.id) ?? "",
+        );
+        return wasActive && !["pending", "downloading", "converting", "zipping"].includes(conversion.status);
+      });
+      if (completedConversion) {
+        void queryClient.invalidateQueries({ queryKey: ["disk-space"] });
+      }
+      return conversions;
     },
     refetchInterval: (query) => {
       const data = query.state.data;
@@ -334,7 +351,7 @@ export interface ArchiveJobStatus {
   completed: number;
   failed: number;
   percent: number;
-  results: Array<{ id: number; title: string; url: string; error?: string }>;
+  results: Array<{ id: number; title: string; url: string; trackIndex?: number; error?: string }>;
   iaPageUrl: string;
   identifier: string;
   error?: string;
@@ -346,6 +363,8 @@ export interface ArchiveUploadStart {
   identifier: string;
   total: number;
 }
+
+export type ArchiveUploadMetadata = ArchivePlaylistMetadata;
 
 const ACTIVE_ARCHIVE_JOB_KEY = "yt-mp3-active-archive-upload";
 
@@ -367,27 +386,8 @@ export function useArchiveUpload() {
   }, []);
 
   const startMutation = useMutation({
-    mutationFn: async (ids: number[]) => {
-      const res = await fetch("/api/archive/upload", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ids }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data?.error ?? "Upload failed");
-      return data as ArchiveUploadStart;
-    },
-    onSuccess: (data) => {
-      setActiveJobId(data.jobId);
-      queryClient.invalidateQueries({ queryKey: ["archive-job", data.jobId] });
-    },
-  });
-  const retryMutation = useMutation({
-    mutationFn: async (jobId: string) => {
-      const res = await fetch(`/api/archive/retry/${encodeURIComponent(jobId)}`, { method: "POST" });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data?.error ?? "Retry failed");
-      return data as ArchiveUploadStart;
+    mutationFn: async ({ ids, metadata }: ArchiveUploadRequest) => {
+      return startArchiveUpload({ ids, ...(metadata ? { metadata } : {}) });
     },
     onSuccess: (data) => {
       setActiveJobId(data.jobId);
@@ -419,13 +419,11 @@ export function useArchiveUpload() {
 
   const clearJob = useCallback(() => setActiveJobId(null), []);
 
-  const isUploading = startMutation.isPending || retryMutation.isPending || (!!activeJobId && jobStatus?.status === "uploading");
+  const isUploading = startMutation.isPending || (!!activeJobId && jobStatus?.status === "uploading");
 
   return {
     startUpload: startMutation.mutate,
     isPending: startMutation.isPending,
-    retryUpload: retryMutation.mutate,
-    isRetrying: retryMutation.isPending,
     cancelUpload: cancelMutation.mutate,
     isCancelling: cancelMutation.isPending,
     isUploading,
@@ -449,7 +447,9 @@ export function useDiskSpace() {
         storageScope: "cloud-shell-home" | "filesystem";
       };
     },
-    refetchInterval: 120_000,
+    // Refresh on mount and after mutations only. Periodic disk polling looked
+    // like an unsolicited page refresh on Cloud Shell's mobile view.
+    refetchInterval: false,
   });
 }
 

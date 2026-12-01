@@ -2,7 +2,12 @@ import { randomUUID } from "node:crypto";
 import { chmod, mkdir, open, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { dirname, resolve, join } from "node:path";
 import type { ConversionGroup } from "@workspace/api-zod";
-import { DEFAULT_DOWNLOAD_SETTINGS, DEFAULT_PLAYLIST_SETTINGS } from "./download-settings";
+import {
+  DEFAULT_ARCHIVE_UPLOAD_MODE,
+  DEFAULT_DOWNLOAD_SETTINGS,
+  DEFAULT_PLAYLIST_SETTINGS,
+  type ArchiveUploadMode,
+} from "./download-settings";
 import {
   isSoundCloudUrl,
   normalizeSoundCloudText,
@@ -55,7 +60,15 @@ export interface ArchiveUploadResult {
   id: number;
   title: string;
   url: string;
+  trackIndex?: number;
   error?: string;
+}
+
+export interface ArchivePlaylistMetadata {
+  title: string;
+  sourceUrl: string;
+  creator: string;
+  description: string;
 }
 
 export interface ArchiveMultipartPart {
@@ -76,6 +89,8 @@ export interface ArchiveMultipartSession {
 export interface ArchiveUploadJob {
   id: string;
   status: "uploading" | "done" | "error" | "cancelled";
+  uploadMode: ArchiveUploadMode;
+  metadata: ArchivePlaylistMetadata | null;
   conversionIds: number[];
   total: number;
   completed: number;
@@ -138,15 +153,15 @@ export const conversionsTable = defineTable<Conversion>("conversions", [
   "id", "youtubeUrl", "sourceUrls", "bundleSourceIds", "title", "status",
   "sourceEntries", "failedItems", "retryOfConversionId", "retryOfItemIndex",
   "statusLabel", "progress", "bitrate", "bitrateType", "sampleRate", "channels",
-  "speed", "downloadServer", "audioLanguage", "selectedItems", "playlistQueueHint", "completedItems",
-  "isPlaylist", "itemCount", "outputPath", "zipPath", "fileSizeBytes",
+  "speed", "downloadServer", "audioLanguage", "selectedItems", "completedItems",
+  "playlistQueueHint", "isPlaylist", "itemCount", "outputPath", "zipPath", "fileSizeBytes",
   "createdAt", "completedAt", "error",
 ]);
 
 export const settingsTable = defineTable<SettingRow>("settings", ["key", "value", "updatedAt"]);
 
 export const archiveUploadJobsTable = defineTable<ArchiveUploadJob>("archiveUploadJobs", [
-  "id", "status", "conversionIds", "total", "completed", "failed", "attempts", "currentFileId",
+  "id", "status", "uploadMode", "metadata", "conversionIds", "total", "completed", "failed", "attempts", "currentFileId",
   "currentFileFraction", "multipartSessions", "results", "iaPageUrl", "identifier", "error",
   "createdAt", "updatedAt", "completedAt",
 ]);
@@ -162,6 +177,7 @@ const DEFAULT_SETTINGS: Record<string, unknown> = {
   audioLanguage: "original",
   ...DEFAULT_DOWNLOAD_SETTINGS,
   ...DEFAULT_PLAYLIST_SETTINGS,
+  archiveUploadMode: DEFAULT_ARCHIVE_UPLOAD_MODE,
 };
 
 const statePath = resolve(
@@ -240,6 +256,8 @@ function normalizeState(value: unknown): StateFile {
   })) as SettingRow[];
   const archiveUploadJobs = source.archiveUploadJobs.map((row) => ({
     ...row,
+    uploadMode: row.uploadMode === "playlist" ? "playlist" : "normal",
+    metadata: row.metadata && typeof row.metadata === "object" ? row.metadata : null,
     attempts: Number.isSafeInteger(row.attempts) && row.attempts >= 0 ? row.attempts : 0,
     multipartSessions: Array.isArray(row.multipartSessions) ? row.multipartSessions : [],
     createdAt: restoreDate(row.createdAt, "upload createdAt")!,
@@ -527,6 +545,8 @@ class InsertQuery implements PromiseLike<any[]> {
           row = {
             id: "",
             status: "uploading",
+            uploadMode: "normal",
+            metadata: null,
             conversionIds: [],
             total: 0,
             completed: 0,

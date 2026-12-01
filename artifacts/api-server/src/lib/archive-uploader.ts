@@ -2,7 +2,11 @@ import { createReadStream, statSync } from "fs";
 import { createHash } from "crypto";
 import https from "https";
 import type { ClientRequest, IncomingMessage, RequestOptions } from "http";
-import type { ArchiveMultipartPart, ArchiveMultipartSession } from "./state-store";
+import type {
+  ArchiveMultipartPart,
+  ArchiveMultipartSession,
+  ArchivePlaylistMetadata,
+} from "./state-store";
 
 const DEFAULT_ENDPOINT = "https://s3.us.archive.org";
 const DEFAULT_MULTIPART_THRESHOLD_BYTES = 16 * 1024 * 1024;
@@ -24,6 +28,9 @@ export interface ArchiveUploadInput {
   identifier: string;
   remoteFilename: string;
   title: string;
+  itemMetadata?: ArchivePlaylistMetadata;
+  /** Playlist MP3s need the Archive player/derivation task; plain backups do not. */
+  queueDerive?: boolean;
   credentials: ArchiveUploadCredentials;
   mimeType: string;
   signal?: AbortSignal;
@@ -333,14 +340,24 @@ function metadataHeaders(
   title: string,
   mimeType: string,
   totalBytes: number,
+  itemMetadata?: ArchivePlaylistMetadata,
 ): Record<string, string> {
+  // IA's documented ASCII envelope avoids HTTP client-dependent re-encoding
+  // of UTF-8 header bytes: https://archive.org/developers/ias3.html
+  const encode = (value: string, maxLength = 2000) =>
+    `uri(${encodeURIComponent(Buffer.from(value.replace(/[\r\n\x00-\x1f\x7f]/g, " ").trim().slice(0, maxLength), "utf8").toString("utf8"))})`;
   return {
     ...authHeaders(credentials),
     "x-amz-auto-make-bucket": "1",
     "x-archive-meta-mediatype": "audio",
-    // IA interprets these header bytes as UTF-8; encode the title accordingly.
-    "x-archive-meta-title": Buffer.from(title, "utf-8").toString("latin1"),
-    "x-archive-meta-description": "Uploaded by yt-mp3-converter",
+    // IA decodes the URI envelope into UTF-8 metadata.
+    "x-archive-meta-title": encode(itemMetadata?.title ?? title, 180),
+    "x-archive-meta-description": encode(
+      itemMetadata?.description || "Uploaded by yt-mp3-converter",
+      2000,
+    ),
+    ...(itemMetadata?.creator ? { "x-archive-meta-creator": encode(itemMetadata.creator, 300) } : {}),
+    ...(itemMetadata?.sourceUrl ? { "x-archive-meta-source": encode(itemMetadata.sourceUrl, 2048) } : {}),
     "x-archive-queue-derive": "0",
     "x-archive-size-hint": String(totalBytes),
     "Content-Type": mimeType,
@@ -418,6 +435,7 @@ export function createArchiveUploader(options: ArchiveUploaderOptions = {}) {
     mimeType: string,
     totalBytes: number,
     signal?: AbortSignal,
+    itemMetadata?: ArchivePlaylistMetadata,
   ): Promise<string> {
     const initiateUrl = new URL(url);
     initiateUrl.search = "uploads";
@@ -426,7 +444,7 @@ export function createArchiveUploader(options: ArchiveUploaderOptions = {}) {
       initiateUrl,
       "POST",
       {
-        ...metadataHeaders(credentials, title, mimeType, totalBytes),
+        ...metadataHeaders(credentials, title, mimeType, totalBytes, itemMetadata),
         "Content-Length": "0",
       },
       Buffer.alloc(0),
@@ -447,6 +465,7 @@ export function createArchiveUploader(options: ArchiveUploaderOptions = {}) {
     uploadId: string,
     parts: ArchiveMultipartPart[],
     signal?: AbortSignal,
+    queueDerive = false,
   ): Promise<void> {
     const completeUrl = new URL(url);
     completeUrl.searchParams.set("uploadId", uploadId);
@@ -465,7 +484,7 @@ export function createArchiveUploader(options: ArchiveUploaderOptions = {}) {
       "POST",
       {
         ...authHeaders(credentials),
-        "x-archive-queue-derive": "0",
+        "x-archive-queue-derive": queueDerive ? "1" : "0",
         "Content-Type": "application/xml",
         "Content-Length": String(body.length),
       },
@@ -513,6 +532,7 @@ export function createArchiveUploader(options: ArchiveUploaderOptions = {}) {
         input.mimeType,
         fileSize,
         input.signal,
+        input.itemMetadata,
       );
       const session: ArchiveMultipartSession = {
         conversionId: input.conversionId,
@@ -623,6 +643,7 @@ export function createArchiveUploader(options: ArchiveUploaderOptions = {}) {
         session.uploadId,
         [...completedParts.values()],
         input.signal,
+        input.queueDerive,
       );
       await input.onCheckpoint?.(null);
       input.onProgress?.(1);
@@ -664,7 +685,8 @@ export function createArchiveUploader(options: ArchiveUploaderOptions = {}) {
       objectUrl,
       "PUT",
       {
-        ...metadataHeaders(input.credentials, input.title, input.mimeType, fileSize),
+        ...metadataHeaders(input.credentials, input.title, input.mimeType, fileSize, input.itemMetadata),
+        "x-archive-queue-derive": input.queueDerive ? "1" : "0",
         "Content-Length": String(fileSize),
         Expect: "100-continue",
       },

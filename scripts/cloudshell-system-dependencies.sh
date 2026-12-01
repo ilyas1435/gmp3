@@ -14,8 +14,8 @@ if ! flock -w 240 9; then
   exit 1
 fi
 
-if command -v ffmpeg >/dev/null 2>&1 && command -v aria2c >/dev/null 2>&1; then
-  echo "ffmpeg and aria2 are ready."
+if command -v ffmpeg >/dev/null 2>&1 && command -v aria2c >/dev/null 2>&1 && command -v python3 >/dev/null 2>&1; then
+  echo "ffmpeg, aria2 and Python 3 are ready."
   exit 0
 fi
 
@@ -35,8 +35,9 @@ else
 fi
 
 "${APT[@]}" update
-"${APT[@]}" install -y --no-install-recommends ffmpeg aria2
+"${APT[@]}" install -y --no-install-recommends ffmpeg aria2 python3
 
 command -v ffmpeg >/dev/null 2>&1
 command -v aria2c >/dev/null 2>&1
-echo "ffmpeg and aria2 are ready."
+command -v python3 >/dev/null 2>&1
+echo "ffmpeg, aria2 and Python 3 are ready."

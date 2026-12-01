@@ -37,18 +37,18 @@ export default function UpdatePanel() {
 
   return (
     <section
-      className="mt-4 rounded-xl border border-border/70 bg-card p-4 shadow-sm sm:p-5"
+      className="min-w-0 w-full rounded-lg border border-border/70 bg-card p-2.5 shadow-sm sm:p-3"
       aria-labelledby="updates-title"
       data-testid="panel-updates"
     >
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex min-w-0 items-center gap-3">
-          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
-            <Terminal className="h-4 w-4" aria-hidden="true" />
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex min-w-0 items-center gap-1.5">
+          <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-primary/10 text-primary">
+            <Terminal className="h-3.5 w-3.5" aria-hidden="true" />
           </span>
           <div>
-            <h2 id="updates-title" className="text-sm font-semibold tracking-tight">Updates</h2>
-            <p className="text-xs text-muted-foreground">Check app and yt-dlp versions manually.</p>
+            <h2 id="updates-title" className="text-xs font-semibold tracking-tight">Updates</h2>
+            <p className="text-[10px] text-muted-foreground">Check app and yt-dlp versions manually.</p>
           </div>
         </div>
         <button
@@ -56,7 +56,7 @@ export default function UpdatePanel() {
           onClick={() => void updateQuery.refetch()}
           disabled={updateQuery.isFetching}
           data-testid="button-check-updates"
-          className="inline-flex min-h-9 items-center justify-center gap-2 rounded-lg border border-border px-3 py-2 text-xs font-semibold transition-colors hover:bg-muted disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+          className="inline-flex min-h-8 shrink-0 items-center justify-center gap-1.5 rounded-md border border-border px-2.5 py-1.5 text-[11px] font-semibold transition-colors hover:bg-muted disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
         >
           {updateQuery.isFetching
             ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
@@ -66,13 +66,15 @@ export default function UpdatePanel() {
       </div>
 
       {updateQuery.isError && (
-        <p role="alert" className="mt-3 flex items-center gap-2 text-xs text-destructive">
+        <p role="alert" className="mt-2 flex min-w-0 items-start gap-1.5 text-[11px] text-destructive">
           <AlertCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
-          {updateQuery.error instanceof Error ? updateQuery.error.message : "Update check failed. Try again."}
+          <span className="min-w-0 break-words [overflow-wrap:anywhere]">
+            {updateQuery.error instanceof Error ? updateQuery.error.message : "Update check failed. Try again."}
+          </span>
         </p>
       )}
 
-      <div className="mt-4 grid gap-3 sm:grid-cols-2" aria-live="polite" data-testid="status-update-versions">
+      <div className="mt-2 grid min-w-0 gap-1.5 sm:grid-cols-2" aria-live="polite" data-testid="status-update-versions">
         <VersionCard
           title="Application"
           current={status?.appCurrentVersion ?? __APP_VERSION__}
@@ -98,19 +100,19 @@ export default function UpdatePanel() {
           testId="ytdlp-update"
         />
         {status && (
-          <p className="text-[11px] leading-5 text-muted-foreground sm:col-span-2">
+          <p className="min-w-0 break-words text-[10px] leading-4 text-muted-foreground [overflow-wrap:anywhere] sm:col-span-2">
             Updates run in the Cloud Shell terminal, not through this page. Stop the app before updating it; the yt-dlp update can run while the app is open. Checked {new Date(status.checkedAt).toLocaleString()}.
           </p>
         )}
       </div>
 
       {copyError && (
-        <p role="status" className="mt-3 text-xs text-muted-foreground">
+        <p role="status" className="mt-2 text-[11px] text-muted-foreground">
           Clipboard access is unavailable. Select and copy the command shown above.
         </p>
       )}
       {copied && (
-        <p role="status" className="mt-3 inline-flex items-center gap-1.5 text-xs font-medium text-primary">
+        <p role="status" className="mt-2 inline-flex items-center gap-1.5 text-[11px] font-medium text-primary">
           <Check className="h-3.5 w-3.5" aria-hidden="true" />
           Command copied. Run it in the Cloud Shell terminal.
         </p>
@@ -150,26 +152,25 @@ function VersionCard({
   const result = updateResultText(available, error);
 
   return (
-    <div className="rounded-lg border border-border/60 bg-background/70 p-3" data-testid={`card-${testId}`}>
-      <div className="flex items-start justify-between gap-3">
-        <div className="min-w-0">
-          <p className="text-xs font-semibold">{title}</p>
-          <p className="mt-1 truncate font-mono text-[11px] text-muted-foreground">
-            Installed: {current} {latest ? `· Latest: ${latest}` : ""}
-          </p>
+    <div className="min-w-0 rounded-md border border-border/60 bg-background/70 p-1.5" data-testid={`card-${testId}`}>
+      <div className="min-w-0">
+        <p className="text-[11px] font-semibold">{title}</p>
+        <div className="mt-0.5 grid min-w-0 gap-0.5 font-mono text-[10px] leading-4 text-muted-foreground">
+          <p className="break-words [overflow-wrap:anywhere]">Installed: {current}</p>
+          {latest && <p className="break-words [overflow-wrap:anywhere]">Latest: {latest}</p>}
         </div>
-        <p className={`shrink-0 text-[11px] font-medium ${available ? "text-primary" : "text-muted-foreground"}`}>
+        <p className={`mt-0.5 break-words text-[10px] font-medium [overflow-wrap:anywhere] ${available ? "text-primary" : "text-muted-foreground"}`}>
           {result}
         </p>
       </div>
-      <div className="mt-3 flex items-center justify-between gap-2 rounded-md bg-muted/60 px-2.5 py-2">
-        <code className="min-w-0 select-all truncate font-mono text-[11px]">{command}</code>
+      <div className="mt-1.5 flex min-w-0 items-center justify-between gap-1.5 rounded-md bg-muted/60 px-2 py-1.5">
+        <code className="min-w-0 select-all truncate font-mono text-[10px]">{command}</code>
         <button
           type="button"
           onClick={onCopy}
           aria-label={updateLabel}
           data-testid={`button-${testId}-command`}
-          className="inline-flex min-h-8 shrink-0 items-center gap-1.5 rounded-md px-2 text-[11px] font-semibold text-primary hover:bg-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+          className="inline-flex min-h-7 shrink-0 items-center gap-1 rounded-md px-1.5 text-[10px] font-semibold text-primary hover:bg-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
         >
           {copied ? <Check className="h-3.5 w-3.5" aria-hidden="true" /> : <Copy className="h-3.5 w-3.5" aria-hidden="true" />}
           {copied ? "Copied" : "Copy"}
