@@ -238,6 +238,33 @@ test("playlist metadata and Arabic filenames arrive as UTF-8 without changing no
   }
 });
 
+test("Archive.org preflight detects queue limits without exposing echoed credentials", async () => {
+  let overLimit = 1;
+  let requests = 0;
+  const server = createServer((request, response) => {
+    requests++;
+    assert.equal(request.method, "GET");
+    assert.equal(new URL(request.url, "http://local").searchParams.get("check_limit"), "1");
+    response.setHeader("Content-Type", "application/json");
+    response.end(JSON.stringify({ over_limit: overLimit, accesskey: "echo-sensitive-key" }));
+  });
+  const endpoint = await startServer(server);
+  try {
+    const { createArchiveUploader } = await loadUploader();
+    const uploader = createArchiveUploader({ endpoint, request: httpRequest });
+    await assert.rejects(uploader.checkUploadLimit({ access: "echo-sensitive-key", secret: "test" }, "item"), error => {
+      assert.match(error.message, /SlowDown.*503/);
+      assert.doesNotMatch(error.message, /echo-sensitive-key/);
+      return true;
+    });
+    overLimit = 0;
+    await uploader.checkUploadLimit({ access: "echo-sensitive-key", secret: "test" }, "item");
+    assert.equal(requests, 2, "one preflight request per check, never a retry");
+  } finally {
+    await stopServer(server);
+  }
+});
+
 test("an unresponsive Archive.org server fails promptly instead of leaving progress stuck", async () => {
   const directory = await mkdtemp(join(tmpdir(), "archive-uploader-stall-"));
   const filePath = join(directory, "track.mp3");

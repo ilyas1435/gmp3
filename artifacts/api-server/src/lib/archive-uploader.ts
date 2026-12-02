@@ -728,10 +728,31 @@ export function createArchiveUploader(options: ArchiveUploaderOptions = {}) {
     return `https://archive.org/download/${input.identifier}/${encodeURIComponent(input.remoteFilename)}`;
   }
 
-  return { upload, abortMultipart };
+  async function checkUploadLimit(credentials: ArchiveUploadCredentials, identifier: string, signal?: AbortSignal): Promise<void> {
+    const url = new URL(endpoint);
+    url.searchParams.set("check_limit", "1");
+    url.searchParams.set("accesskey", credentials.access);
+    url.searchParams.set("bucket", identifier);
+    const response = await requestBuffer(context, url, "GET", authHeaders(credentials), Buffer.alloc(0), signal);
+    // This endpoint echoes the access key. Never include its body or URL in errors/logs.
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      throw new Error(`Archive.org upload-limit check failed with HTTP ${response.statusCode}. No upload was started.`);
+    }
+    let overLimit: unknown;
+    try { overLimit = JSON.parse(response.body).over_limit; } catch {}
+    if (overLimit === 1 || overLimit === true || overLimit === "1") {
+      throw new Error("Archive.org reports SlowDown (HTTP 503): the account or item upload queue is over its limit. Wait for Archive.org to clear the queue. No files were sent and no retry was started.");
+    }
+    if (overLimit !== 0 && overLimit !== false && overLimit !== "0") {
+      throw new Error("Archive.org returned an invalid upload-limit response. No upload was started.");
+    }
+  }
+
+  return { upload, abortMultipart, checkUploadLimit };
 }
 
 const defaultUploader = createArchiveUploader();
+export const checkArchiveUploadLimit = defaultUploader.checkUploadLimit;
 
 export const uploadArchiveFile = defaultUploader.upload;
 export const abortArchiveMultipartUpload = defaultUploader.abortMultipart;

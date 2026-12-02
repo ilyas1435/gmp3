@@ -28,6 +28,7 @@ import {
 import {
   uploadArchiveFile,
   abortArchiveMultipartUpload,
+  checkArchiveUploadLimit,
   type ArchiveUploadCredentials,
 } from "../lib/archive-uploader";
 import { logger } from "../lib/logger";
@@ -194,7 +195,7 @@ function toArchiveUploadStatus(job: ArchiveUploadJob) {
     currentFilePercent: Math.round(job.currentFileFraction * 100),
     currentFileNumber: job.currentFileId === null ? null : Math.min(job.total, job.completed + job.failed + 1),
     activity: job.status !== "uploading" ? null
-      : job.currentFileId === null ? "Reading playlist ZIP and preparing files"
+      : job.currentFileId === null ? "Checking Archive.org limits and preparing playlist ZIP"
       : job.currentFileFraction >= 1 ? "Waiting for Archive.org confirmation"
       : "Preparing or uploading the current file",
     results: job.results,
@@ -504,6 +505,9 @@ async function runPlaylistArchiveUploadJob(jobId: string): Promise<void> {
     const creds = loadCredentials();
     if (!creds) throw new Error("Archive.org credentials are not configured.");
 
+    const preparationController = new AbortController();
+    activeUploadControllers.set(jobId, preparationController);
+    await checkArchiveUploadLimit(creds, job.identifier, preparationController.signal);
     const tracks = await listPlaylistZipTracks(conversion.zipPath, conversion.id);
     total = tracks.length;
     extractionDirectory = await createPlaylistExtractionDirectory();

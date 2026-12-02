@@ -113,6 +113,7 @@ test("playlist upload jobs use one Archive.org item and clean up without changin
         contents: `
           export const uploadArchiveFile = input => globalThis.__archiveUploadFixture(input);
           export const abortArchiveMultipartUpload = (...args) => globalThis.__archiveAbortFixture(...args);
+          export const checkArchiveUploadLimit = async () => globalThis.__archiveCheckFixture?.();
         `, loader: "js",
       }));
     },
@@ -121,8 +122,9 @@ test("playlist upload jobs use one Archive.org item and clean up without changin
   const previousEnv = { APP_STATE_FILE: process.env.APP_STATE_FILE, NODE_ENV: process.env.NODE_ENV, LOG_LEVEL: process.env.LOG_LEVEL };
   const originalMock = globalThis.__archiveUploadFixture;
   const originalAbort = globalThis.__archiveAbortFixture;
+  const originalCheck = globalThis.__archiveCheckFixture;
   try {
-    for (const scenario of ["success", "normal", "failure", "cancel", "limited", "invalid", "restart"]) {
+    for (const scenario of ["success", "normal", "failure", "cancel", "limited", "preflight", "invalid", "restart"]) {
       await t.test(scenario, async () => {
         const directory = await mkdtemp(join(tmpdir(), "archive-playlist-api-"));
         const statePath = join(directory, "state.json");
@@ -160,6 +162,9 @@ test("playlist upload jobs use one Archive.org item and clean up without changin
         process.env.LOG_LEVEL = "silent";
         process.chdir(directory);
         globalThis.__archiveAbortFixture = async (...args) => aborted.push(args);
+        globalThis.__archiveCheckFixture = async () => {
+          if (scenario === "preflight") throw new Error("Archive.org reports SlowDown (HTTP 503). No files were sent.");
+        };
         globalThis.__archiveUploadFixture = async (input) => {
           active++;
           maxActive = Math.max(maxActive, active);
@@ -238,7 +243,7 @@ test("playlist upload jobs use one Archive.org item and clean up without changin
             await new Promise((resolve) => setTimeout(resolve, 20));
           }
           assert.notEqual(savedJob.status, "uploading", "job must reach a terminal state");
-          assert.equal(maxActive, 1, "playlist tracks must upload sequentially");
+          assert.equal(maxActive, scenario === "preflight" ? 0 : 1, "playlist tracks must upload sequentially");
           assert.deepEqual(await readFile(zipPath), sourceBefore, "original ZIP must not change");
           const state = JSON.parse(await readFile(statePath, "utf8"));
           assert.equal(state.conversions[0].status, "done");
@@ -256,6 +261,11 @@ test("playlist upload jobs use one Archive.org item and clean up without changin
             assert.ok(calls.every((call) => JSON.stringify(call.itemMetadata) === JSON.stringify(metadata)));
             assert.deepEqual(savedJob.results.map(({ trackIndex }) => trackIndex), [1, 2, 3]);
             assert.equal(savedJob.iaPageUrl, started.iaPageUrl);
+          } else if (scenario === "preflight") {
+            assert.equal(calls.length, 0, "a blocked account must send no files");
+            assert.equal(extractedPaths.length, 0);
+            assert.equal(savedJob.status, "error");
+            assert.match(savedJob.error, /503/);
           } else if (scenario === "normal") {
             assert.equal(calls.length, 1);
             assert.equal(calls[0].mimeType, "application/zip");
@@ -286,6 +296,7 @@ test("playlist upload jobs use one Archive.org item and clean up without changin
     process.chdir(originalCwd);
     globalThis.__archiveUploadFixture = originalMock;
     globalThis.__archiveAbortFixture = originalAbort;
+    globalThis.__archiveCheckFixture = originalCheck;
     for (const [key, value] of Object.entries(previousEnv)) {
       if (value === undefined) delete process.env[key]; else process.env[key] = value;
     }
