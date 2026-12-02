@@ -37,6 +37,10 @@ import { getRandomUserAgent } from "../lib/useragents";
 import { youtubePlaylistQueue } from "../lib/youtube-playlist-queue";
 import { fetchPublicChannelVideos, channelCacheKey, isPublicListingEntry } from "../lib/youtube-channel";
 import { buildYouTubeAudioFormat } from "../lib/youtube-audio-format";
+import {
+  isYtDlpIncompleteReadError,
+  YOUTUBE_INCOMPLETE_READ_FALLBACK_ARGS,
+} from "../lib/youtube-download-recovery";
 import { historyGroups } from "../lib/history-groups";
 import { isStorageCleanupRunning } from "../lib/storage-cleanup-lock";
 import {
@@ -805,6 +809,53 @@ async function downloadSingle(
   }
 }
 
+class YouTubeStreamFallbackError extends Error {}
+
+async function downloadWithIncompleteReadFallback(
+  jobId: number,
+  url: string,
+  outputTemplate: string,
+  onProgress: ((pct: number) => void) | undefined,
+  primaryArgs: string[],
+  audioFormat: string,
+): Promise<string> {
+  try {
+    return await downloadSingle(jobId, url, outputTemplate, onProgress, primaryArgs, audioFormat);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    if (
+      !isYouTubeUrl(url)
+      || !isYtDlpIncompleteReadError(message)
+      || activeJobs.get(jobId)?.cancelled
+    ) {
+      throw error;
+    }
+
+    logger.warn(
+      { jobId, err: message },
+      "YouTube stream ended early; retrying with the embedded player and excluding Android VR",
+    );
+    throwIfCancelled(jobId);
+    try {
+      return await downloadSingle(
+        jobId,
+        url,
+        outputTemplate,
+        onProgress,
+        YOUTUBE_INCOMPLETE_READ_FALLBACK_ARGS,
+        audioFormat,
+      );
+    } catch (fallbackError) {
+      const fallbackMessage = fallbackError instanceof Error
+        ? fallbackError.message
+        : String(fallbackError);
+      throw new YouTubeStreamFallbackError(
+        `YouTube stream ended early and the alternate web player also failed: ${fallbackMessage}`,
+      );
+    }
+  }
+}
+
 async function convertToMp3(
   jobId: number,
   rawFile: string,
@@ -1109,12 +1160,16 @@ async function downloadSingleSmart(
   const isYoutube = !!id;
   // yt-dlp-only modes — skip all streaming backends
   if (isYoutube && downloadServer in PLAYER_CLIENT_ARGS) {
-    return downloadSingle(jobId, url, outputTemplate, onProgress, PLAYER_CLIENT_ARGS[downloadServer], audioFormat);
+    const primaryArgs = PLAYER_CLIENT_ARGS[downloadServer];
+    return downloadServer === "best"
+      ? downloadWithIncompleteReadFallback(jobId, url, outputTemplate, onProgress, primaryArgs, audioFormat)
+      : downloadSingle(jobId, url, outputTemplate, onProgress, primaryArgs, audioFormat);
   }
   if (downloadServer === "direct") {
     try {
-      return await downloadSingle(jobId, url, outputTemplate, onProgress, [], audioFormat);
+      return await downloadWithIncompleteReadFallback(jobId, url, outputTemplate, onProgress, [], audioFormat);
     } catch (error) {
+      if (error instanceof YouTubeStreamFallbackError) throw error;
       const message = error instanceof Error ? error.message : String(error);
       if (!isYoutube || !/HTTP Error 403:\s*Forbidden/i.test(message)) throw error;
       throwIfCancelled(jobId);
@@ -1126,7 +1181,9 @@ async function downloadSingleSmart(
   // Invidious-only mode: no instances are currently available, fall back to yt-dlp
   if (downloadServer === "invidious") {
     logger.warn({ jobId, url }, "Invidious mode selected but no instances available; using yt-dlp");
-    return downloadSingle(jobId, url, outputTemplate, onProgress, isYoutube ? PLAYER_CLIENT_ARGS.best : [], audioFormat);
+    return isYoutube
+      ? downloadWithIncompleteReadFallback(jobId, url, outputTemplate, onProgress, PLAYER_CLIENT_ARGS.best, audioFormat)
+      : downloadSingle(jobId, url, outputTemplate, onProgress, [], audioFormat);
   }
 
   // Piped doesn't expose language-tagged tracks — skip it when a non-original language is requested
@@ -1160,9 +1217,18 @@ async function downloadSingleSmart(
   if (id) {
     try {
       throwIfCancelled(jobId);
-      return await downloadSingle(jobId, url, outputTemplate, onProgress, PLAYER_CLIENT_ARGS.best, audioFormat);
+      return await downloadWithIncompleteReadFallback(
+        jobId,
+        url,
+        outputTemplate,
+        onProgress,
+        PLAYER_CLIENT_ARGS.best,
+        audioFormat,
+      );
     } catch (e: any) {
       if (e?.message === "Cancelled" || activeJobs.get(jobId)?.cancelled) throw e;
+      if (e instanceof YouTubeStreamFallbackError) throw e;
+      if (isYtDlpIncompleteReadError(e?.message ?? String(e))) throw e;
       if (id && isPermanentAvailabilityError(e?.message ?? String(e))) throw e;
       logger.warn({ jobId, url, err: e?.message }, "All-clients yt-dlp failed, trying plain fallback");
     }

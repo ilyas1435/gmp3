@@ -15,6 +15,7 @@
     "test:soundcloud-metadata": "node --experimental-strip-types --test tests/soundcloud-metadata.test.mjs",
     "test:archive-upload": "node --test tests/archive-upload.test.mjs tests/archive-uploader.test.mjs tests/archive-playlist.test.mjs",
     "test:audio-language": "node --experimental-strip-types --test tests/youtube-audio-format.test.mjs",
+    "test:download-recovery": "node --experimental-strip-types --test tests/youtube-download-recovery.test.mjs",
     "test:disk-space": "node --experimental-strip-types --test tests/disk-space.test.mjs"
   },
   "dependencies": {
