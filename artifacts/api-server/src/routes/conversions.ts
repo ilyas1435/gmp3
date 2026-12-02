@@ -41,6 +41,10 @@ import {
   isYtDlpIncompleteReadError,
   YOUTUBE_INCOMPLETE_READ_FALLBACK_ARGS,
 } from "../lib/youtube-download-recovery";
+import {
+  playlistTrackFilename,
+  reconcilePlaylistRetryState,
+} from "../lib/playlist-retry";
 import { historyGroups } from "../lib/history-groups";
 import { isStorageCleanupRunning } from "../lib/storage-cleanup-lock";
 import {
@@ -52,6 +56,8 @@ import {
 import { getDiskSpaceMetrics } from "../lib/disk-space";
 
 const router: IRouter = Router();
+const playlistRetryReconcileTails = new Map<number, Promise<void>>();
+const playlistRetryZipRefreshBlocked = new Set<number>();
 
 const UPLOADS_DIR = join(process.cwd(), "uploads");
 if (!existsSync(UPLOADS_DIR)) mkdirSync(UPLOADS_DIR, { recursive: true });
@@ -383,6 +389,28 @@ function sanitizeDownloadFilename(name: string): string {
     .trim() || "audio";
 }
 
+function playlistTrackOutputPath(operationId: number, index: number, title: string): string {
+  return join(UPLOADS_DIR, playlistTrackFilename(operationId, index, sanitizeFilename(title)));
+}
+
+function isPlaylistRetryParent(parent: Conversion | undefined): parent is Conversion {
+  return !!parent?.isPlaylist
+    && !parent.youtubeUrl.startsWith("bundle://")
+    && !isArchiveUrl(parent.youtubeUrl)
+    && !(parent.sourceUrls && parent.sourceUrls.length > 1);
+}
+
+async function conversionOutputPath(job: Conversion, title: string): Promise<string> {
+  if (job.retryOfConversionId !== null && job.retryOfItemIndex !== null) {
+    const [parent] = await db.select().from(conversionsTable)
+      .where(eq(conversionsTable.id, job.retryOfConversionId));
+    if (isPlaylistRetryParent(parent)) {
+      return playlistTrackOutputPath(job.retryOfConversionId, job.retryOfItemIndex, title);
+    }
+  }
+  return join(UPLOADS_DIR, `${job.id}_${sanitizeFilename(title)}.mp3`);
+}
+
 function contentDisposition(filename: string): string {
   const asciiOnly = filename.replace(/[^\x20-\x7e]/g, "_").replace(/["\\]/g, "_");
   const encoded = encodeURIComponent(filename).replace(/'/g, "%27");
@@ -532,6 +560,137 @@ async function createZipAtomically(zipPath: string, files: string[]): Promise<vo
       .filter((file): file is string => typeof file === "string" && isNonEmptyFile(file))
       .map((file) => ({ path: file, name: basename(file) })),
   );
+}
+
+async function reconcileSuccessfulPlaylistRetryNow(child: Conversion): Promise<void> {
+  if (
+    child.status !== "done"
+    || child.retryOfConversionId === null
+    || child.retryOfItemIndex === null
+    || !child.outputPath
+    || !isNonEmptyFile(child.outputPath)
+  ) return;
+
+  const [parent] = await db.select().from(conversionsTable)
+    .where(eq(conversionsTable.id, child.retryOfConversionId));
+  if (!isPlaylistRetryParent(parent)) return;
+
+  const index = child.retryOfItemIndex;
+  const stableOutputPath = playlistTrackOutputPath(parent.id, index, child.title ?? `track_${index + 1}`);
+  const outputPathChanged = child.outputPath !== stableOutputPath;
+  if (outputPathChanged) {
+    if (isNonEmptyFile(stableOutputPath)) {
+      safeUnlink(child.outputPath);
+    } else {
+      renameSync(child.outputPath, stableOutputPath);
+    }
+    await db.update(conversionsTable)
+      .set({ outputPath: stableOutputPath })
+      .where(eq(conversionsTable.id, child.id));
+    child.outputPath = stableOutputPath;
+  }
+
+  const reconciled = reconcilePlaylistRetryState(parent, child);
+  const nextState = {
+    completedItems: reconciled?.completedItems ?? parent.completedItems ?? [],
+    failedItems: reconciled?.failedItems ?? parent.failedItems ?? [],
+  };
+  const zipNeedsRefresh = parent.statusLabel?.includes("ZIP refresh failed") === true
+    && !playlistRetryZipRefreshBlocked.has(parent.id);
+  if (!reconciled && !outputPathChanged && !zipNeedsRefresh) return;
+
+  const trackFilePattern = new RegExp(`^${parent.id}_\\d{3,}_.+\\.mp3$`, "i");
+  const trackFiles = readdirSync(UPLOADS_DIR)
+    .filter((name) => trackFilePattern.test(name) && !name.endsWith(".part.mp3"))
+    .sort()
+    .map((name) => join(UPLOADS_DIR, name))
+    .filter(isNonEmptyFile);
+  const zipPath = parent.zipPath
+    || join(UPLOADS_DIR, `${parent.id}_${sanitizeFilename(parent.title || `Playlist_${parent.id}`)}.zip`);
+  let zipSize: number | null = null;
+  let zipError: string | null = null;
+
+  try {
+    await createZipAtomically(zipPath, trackFiles);
+    if (!isValidZip(zipPath)) throw new Error("The refreshed playlist ZIP failed validation");
+    zipSize = statSync(zipPath).size;
+  } catch (error) {
+    zipError = error instanceof Error ? error.message : String(error);
+    playlistRetryZipRefreshBlocked.add(parent.id);
+    logger.warn({ jobId: child.id, parentId: parent.id, err: zipError }, "Retry succeeded, but the playlist ZIP could not be refreshed");
+  }
+  if (zipSize !== null) playlistRetryZipRefreshBlocked.delete(parent.id);
+
+  const total = parent.itemCount ?? nextState.completedItems.length;
+  const statusLabel = zipError
+    ? `Retry saved — ${nextState.completedItems.length} of ${total} tracks; ZIP refresh failed`
+    : nextState.failedItems.length > 0
+      ? `Done — ${nextState.completedItems.length} of ${total} tracks (${nextState.failedItems.length} failed)`
+      : `Done — ${nextState.completedItems.length} of ${total} tracks (${formatBytes(zipSize ?? 0)})`;
+
+  await db.update(conversionsTable)
+    .set({
+      status: "done",
+      statusLabel,
+      progress: 100,
+      completedItems: nextState.completedItems,
+      failedItems: nextState.failedItems,
+      ...(zipSize !== null ? { zipPath, fileSizeBytes: zipSize } : {}),
+      error: null,
+      completedAt: new Date(),
+    })
+    .where(eq(conversionsTable.id, parent.id));
+
+  if (zipSize !== null && nextState.failedItems.length === 0 && total > 0
+      && nextState.completedItems.length >= total) {
+    const retryChildren = await db.select().from(conversionsTable)
+      .where(eq(conversionsTable.retryOfConversionId, parent.id));
+    const preservedRetries = new Set(
+      retryChildren
+        .filter((retry) => retry.status === "done" && retry.outputPath)
+        .map((retry) => retry.outputPath!),
+    );
+    for (const file of trackFiles) {
+      if (!preservedRetries.has(file)) safeUnlink(file);
+    }
+  }
+}
+
+async function reconcileSuccessfulPlaylistRetry(childId: number): Promise<void> {
+  const [child] = await db.select().from(conversionsTable)
+    .where(eq(conversionsTable.id, childId));
+  if (!child || child.retryOfConversionId === null || child.status !== "done") return;
+
+  const parentId = child.retryOfConversionId;
+  const previous = playlistRetryReconcileTails.get(parentId) ?? Promise.resolve();
+  const next = previous.catch(() => {}).then(() => reconcileSuccessfulPlaylistRetryNow(child));
+  playlistRetryReconcileTails.set(parentId, next);
+  try {
+    await next;
+  } finally {
+    if (playlistRetryReconcileTails.get(parentId) === next) {
+      playlistRetryReconcileTails.delete(parentId);
+    }
+  }
+}
+
+function playlistRetryNeedsReconciliation(child: Conversion, parent: Conversion | undefined): boolean {
+  if (
+    child.status !== "done"
+    || child.retryOfConversionId === null
+    || child.retryOfItemIndex === null
+    || !child.outputPath
+    || !isNonEmptyFile(child.outputPath)
+    || !isPlaylistRetryParent(parent)
+  ) return false;
+
+  const index = child.retryOfItemIndex;
+  const expectedPath = playlistTrackOutputPath(parent.id, index, child.title ?? `track_${index + 1}`);
+  return parent.failedItems.some((item) => item.index === index)
+    || !(parent.completedItems ?? []).includes(index)
+    || child.outputPath !== expectedPath
+    || (parent.statusLabel?.includes("ZIP refresh failed") === true
+      && !playlistRetryZipRefreshBlocked.has(parent.id));
 }
 
 async function createNamedZipAtomically(
@@ -1919,8 +2078,7 @@ async function runConversionNow(jobId: number, downloadServer = "auto", audioLan
           completedItems.delete(index);
           continue;
         }
-        const name = sanitizeFilename(`${String(index + 1).padStart(3, "0")}_${item.entry.title || `track_${index + 1}`}`);
-        const output = join(UPLOADS_DIR, `${jobId}_${name}.mp3`);
+        const output = playlistTrackOutputPath(jobId, index, item.entry.title || `track_${index + 1}`);
         if (!isNonEmptyFile(output)) completedItems.delete(index);
       }
 
@@ -1928,8 +2086,7 @@ async function runConversionNow(jobId: number, downloadServer = "auto", audioLan
         throwIfCancelled(jobId);
 
         const trackTitle = item.entry.title || `track_${i + 1}`;
-        const safeName = sanitizeFilename(`${String(i + 1).padStart(3, "0")}_${trackTitle}`);
-        const outputMp3 = join(UPLOADS_DIR, `${jobId}_${safeName}.mp3`);
+        const outputMp3 = playlistTrackOutputPath(jobId, i, trackTitle);
         const partialMp3 = outputMp3.replace(/\.mp3$/i, ".part.mp3");
 
         // ── Resume: skip tracks already converted (e.g. after server restart) ──
@@ -2059,8 +2216,7 @@ async function runConversionNow(jobId: number, downloadServer = "auto", audioLan
           await db.update(conversionsTable)
             .set({ title: outputTitle, status: "converting", statusLabel: "Streaming & converting...", progress: 5 })
             .where(eq(conversionsTable.id, jobId));
-           const safeName = sanitizeFilename(outputTitle);
-          const finalMp3 = join(UPLOADS_DIR, `${jobId}_${safeName}.mp3`);
+          const finalMp3 = await conversionOutputPath(job, outputTitle);
           await pipePipedStreamToMp3(jobId, audio.url, pipedVideo.duration, finalMp3, job, (frac) => {
             db.update(conversionsTable)
               .set({ statusLabel: `Converting... ${Math.round(frac * 100)}%`, progress: Math.round(5 + frac * 93) })
@@ -2071,6 +2227,9 @@ async function runConversionNow(jobId: number, downloadServer = "auto", audioLan
           await db.update(conversionsTable)
             .set({ status: "done", statusLabel: `Done (${formatBytes(stat.size)})`, progress: 100, outputPath: finalMp3, fileSizeBytes: stat.size, completedAt: new Date() })
             .where(eq(conversionsTable.id, jobId));
+          await reconcileSuccessfulPlaylistRetry(jobId).catch((error) => {
+            logger.warn({ jobId, err: (error as Error).message }, "Could not update playlist after the retried item completed");
+          });
           logger.info({ jobId }, "Conversion complete (Piped streaming)");
           return;
         } catch (e: any) {
@@ -2105,8 +2264,7 @@ async function runConversionNow(jobId: number, downloadServer = "auto", audioLan
          .set({ title: outputTitle, status: "converting", statusLabel: "Converting to MP3...", progress: 62 })
         .where(eq(conversionsTable.id, jobId));
 
-       const safeName = sanitizeFilename(outputTitle);
-      const finalMp3 = join(UPLOADS_DIR, `${jobId}_${safeName}.mp3`);
+      const finalMp3 = await conversionOutputPath(job, outputTitle);
 
       await convertToMp3(jobId, rawFile, finalMp3, job, (frac) => {
         db.update(conversionsTable)
@@ -2120,6 +2278,9 @@ async function runConversionNow(jobId: number, downloadServer = "auto", audioLan
       await db.update(conversionsTable)
         .set({ status: "done", statusLabel: `Done (${formatBytes(stat.size)})`, progress: 100, outputPath: finalMp3, fileSizeBytes: stat.size, completedAt: new Date() })
         .where(eq(conversionsTable.id, jobId));
+      await reconcileSuccessfulPlaylistRetry(jobId).catch((error) => {
+        logger.warn({ jobId, err: (error as Error).message }, "Could not update playlist after the retried item completed");
+      });
       safeUnlink(rawFile);
     }
 
@@ -2228,7 +2389,17 @@ router.get("/disk-space", async (_req, res) => {
 
 router.get("/conversions", async (_req, res) => {
   const rows = await db.select().from(conversionsTable).orderBy(conversionsTable.createdAt);
-  res.json(rows.reverse());
+  const rowsById = new Map(rows.map((row) => [row.id, row]));
+  for (const child of rows) {
+    const parent = child.retryOfConversionId === null ? undefined : rowsById.get(child.retryOfConversionId);
+    if (parent && playlistRetryNeedsReconciliation(child, parent)) {
+      await reconcileSuccessfulPlaylistRetry(child.id).catch((error) => {
+        logger.warn({ jobId: child.id, err: (error as Error).message }, "Could not reconcile completed playlist retry");
+      });
+    }
+  }
+  const refreshedRows = await db.select().from(conversionsTable).orderBy(conversionsTable.createdAt);
+  res.json(refreshedRows.reverse());
 });
 
 router.post("/conversions", async (req, res) => {
@@ -2678,8 +2849,16 @@ router.get("/conversions/:id/download", async (req, res) => {
   const parsed = DownloadConversionParams.safeParse(req.params);
   if (!parsed.success) { res.status(400).json({ error: "Invalid id" }); return; }
 
-  const [job] = await db.select().from(conversionsTable).where(eq(conversionsTable.id, parsed.data.id));
+  let [job] = await db.select().from(conversionsTable).where(eq(conversionsTable.id, parsed.data.id));
   if (!job || job.status !== "done") { res.status(404).json({ error: "File not found or not ready" }); return; }
+  if (job.retryOfConversionId !== null) {
+    await reconcileSuccessfulPlaylistRetry(job.id).catch((error) => {
+      logger.warn({ jobId: job!.id, err: (error as Error).message }, "Could not reconcile retry before download");
+    });
+    const [refreshedJob] = await db.select().from(conversionsTable)
+      .where(eq(conversionsTable.id, parsed.data.id));
+    if (refreshedJob) job = refreshedJob;
+  }
 
   if (job.isPlaylist && job.zipPath) {
     if (!existsSync(job.zipPath)) { res.status(404).json({ error: "ZIP file missing from disk" }); return; }
@@ -2693,7 +2872,10 @@ router.get("/conversions/:id/download", async (req, res) => {
   if (!job.outputPath || !existsSync(job.outputPath)) { res.status(404).json({ error: "File missing from disk" }); return; }
 
   const safeName = sanitizeFilename(job.title ?? `audio_${job.id}`);
-  res.setHeader("Content-Disposition", contentDisposition(`${safeName}.mp3`));
+  const downloadName = job.retryOfConversionId !== null && job.outputPath
+    ? basename(job.outputPath)
+    : `${safeName}.mp3`;
+  res.setHeader("Content-Disposition", contentDisposition(downloadName));
   res.setHeader("Content-Type", "audio/mpeg");
   res.sendFile(job.outputPath);
 });
