@@ -14,7 +14,7 @@ const DEFAULT_PART_SIZE_BYTES = 16 * 1024 * 1024;
 const DEFAULT_PART_CONCURRENCY = 2;
 const MAX_MULTIPART_PARTS = 10_000;
 const MAX_REDIRECTS = 5;
-const REQUEST_TIMEOUT_MS = 20 * 60 * 1000;
+const REQUEST_TIMEOUT_MS = 90_000;
 const PROGRESS_STREAM_HIGH_WATER_MARK = 1024 * 1024;
 
 export interface ArchiveUploadCredentials {
@@ -45,6 +45,7 @@ type ArchiveRequest = (
 ) => ClientRequest;
 
 export interface ArchiveUploaderOptions {
+  requestTimeoutMs?: number;
   endpoint?: string;
   request?: ArchiveRequest;
   agent?: https.Agent;
@@ -63,6 +64,7 @@ interface RequestResult {
 interface UploadContext {
   endpoint: URL;
   request: ArchiveRequest;
+  requestTimeoutMs: number;
   agent?: https.Agent;
 }
 
@@ -137,6 +139,7 @@ function requestStreamOnce(
     let request: ClientRequest;
     let stream: ReturnType<typeof createReadStream> | undefined;
     let fallbackTimer: NodeJS.Timeout | undefined;
+    let deadline: NodeJS.Timeout | undefined;
     let settled = false;
     let bodyStarted = false;
     let bytesSent = 0;
@@ -145,6 +148,8 @@ function requestStreamOnce(
       if (settled) return;
       settled = true;
       if (fallbackTimer) clearTimeout(fallbackTimer);
+      if (deadline) clearTimeout(deadline);
+      stream?.destroy();
       signal?.removeEventListener("abort", abort);
       if (error) reject(error);
       else resolve(result!);
@@ -203,8 +208,23 @@ function requestStreamOnce(
 
     request.on("continue", startBody);
     request.on("error", (error) => finish(error));
-    request.setTimeout(REQUEST_TIMEOUT_MS, () => {
-      request.destroy(new Error("Archive.org upload timed out after 20 minutes"));
+    const timeout = () => {
+      const error = new Error("Archive.org connection or confirmation timed out. Check connectivity and account upload limits. No retry was started.");
+      request.destroy(error);
+      finish(error);
+    };
+    request.setTimeout(context.requestTimeoutMs, timeout);
+    deadline = setTimeout(timeout, context.requestTimeoutMs);
+    request.once("socket", (socket) => {
+      const connected = () => { if (deadline) clearTimeout(deadline); };
+      if (!socket.connecting) connected();
+      else socket.once("encrypted" in socket ? "secureConnect" : "connect", connected);
+    });
+    request.once("finish", () => {
+      if (!settled) {
+        if (deadline) clearTimeout(deadline);
+        deadline = setTimeout(timeout, context.requestTimeoutMs);
+      }
     });
 
     signal?.addEventListener("abort", abort, { once: true });
@@ -259,10 +279,12 @@ function requestBufferOnce(
   return new Promise((resolve, reject) => {
     let request: ClientRequest;
     let settled = false;
+    let deadline: NodeJS.Timeout | undefined;
 
     const finish = (error?: Error, result?: RequestResult) => {
       if (settled) return;
       settled = true;
+      if (deadline) clearTimeout(deadline);
       signal?.removeEventListener("abort", abort);
       if (error) reject(error);
       else resolve(result!);
@@ -298,9 +320,13 @@ function requestBufferOnce(
       },
     );
     request.on("error", (error) => finish(error));
-    request.setTimeout(REQUEST_TIMEOUT_MS, () => {
-      request.destroy(new Error("Archive.org request timed out after 20 minutes"));
-    });
+    const timeout = () => {
+      const error = new Error("Archive.org request timed out. Check connectivity and account upload limits. No retry was started.");
+      request.destroy(error);
+      finish(error);
+    };
+    request.setTimeout(context.requestTimeoutMs, timeout);
+    deadline = setTimeout(timeout, context.requestTimeoutMs);
     signal?.addEventListener("abort", abort, { once: true });
     if (signal?.aborted) {
       abort();
@@ -350,6 +376,7 @@ function metadataHeaders(
     ...authHeaders(credentials),
     "x-amz-auto-make-bucket": "1",
     "x-archive-meta-mediatype": "audio",
+    ...(itemMetadata ? { "x-archive-meta01-collection": "opensource_audio" } : {}),
     // IA decodes the URI envelope into UTF-8 metadata.
     "x-archive-meta-title": encode(itemMetadata?.title ?? title, 180),
     "x-archive-meta-description": encode(
@@ -357,7 +384,6 @@ function metadataHeaders(
       2000,
     ),
     ...(itemMetadata?.creator ? { "x-archive-meta-creator": encode(itemMetadata.creator, 300) } : {}),
-    ...(itemMetadata?.sourceUrl ? { "x-archive-meta-source": encode(itemMetadata.sourceUrl, 2048) } : {}),
     "x-archive-queue-derive": "0",
     "x-archive-size-hint": String(totalBytes),
     "Content-Type": mimeType,
@@ -402,6 +428,7 @@ export function createArchiveUploader(options: ArchiveUploaderOptions = {}) {
   const context: UploadContext = {
     endpoint,
     request,
+    requestTimeoutMs: options.requestTimeoutMs ?? REQUEST_TIMEOUT_MS,
     agent: options.agent ?? (options.request ? undefined : new https.Agent({ keepAlive: true, maxSockets: 2 })),
   };
   const multipartThresholdBytes = options.multipartThresholdBytes ?? DEFAULT_MULTIPART_THRESHOLD_BYTES;

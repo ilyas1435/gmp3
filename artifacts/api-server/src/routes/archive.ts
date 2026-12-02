@@ -168,23 +168,16 @@ function normalizePlaylistMetadata(value: unknown): ArchivePlaylistMetadata | nu
   if (!value || typeof value !== "object") return null;
   const input = value as Record<string, unknown>;
   const title = typeof input.title === "string" ? input.title.trim() : "";
-  const sourceUrl = typeof input.sourceUrl === "string" ? input.sourceUrl.trim() : "";
   const creator = typeof input.creator === "string" ? input.creator.trim() : "";
   const description = typeof input.description === "string" ? input.description.trim() : "";
-  if (!title || title.length > 180 || sourceUrl.length > 2048 || creator.length > 300 || description.length > 2000) {
+  if (!title || title.length > 180 || creator.length > 300 || description.length > 2000) {
     return null;
   }
-  try {
-    const parsed = new URL(sourceUrl);
-    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
-  } catch {
-    return null;
-  }
-  return { title, sourceUrl, creator, description };
+  return { title, creator, description };
 }
 
 function isArchiveRateLimitError(message: string): boolean {
-  return /HTTP\s+(?:401|403|429|503)|SlowDown|TooManyRequests|rate.?limit|service unavailable/i.test(message);
+  return /HTTP\s+(?:4\d\d|5\d\d)|SlowDown|TooManyRequests|rate.?limit|service unavailable|timed out|ENOTFOUND|EAI_AGAIN|ECONN|ETIMEDOUT|EHOSTUNREACH|certificate|socket hang up|connection closed/i.test(message);
 }
 
 function toArchiveUploadStatus(job: ArchiveUploadJob) {
@@ -197,7 +190,13 @@ function toArchiveUploadStatus(job: ArchiveUploadJob) {
     total: job.total,
     completed: job.completed,
     failed: job.failed,
-    percent: job.status === "done" ? 100 : Math.min(99, Math.round((doneFraction + inFlightFraction) * 100)),
+    percent: job.status === "done" ? 100 : Math.min(99.9, Math.round((doneFraction + inFlightFraction) * 1000) / 10),
+    currentFilePercent: Math.round(job.currentFileFraction * 100),
+    currentFileNumber: job.currentFileId === null ? null : Math.min(job.total, job.completed + job.failed + 1),
+    activity: job.status !== "uploading" ? null
+      : job.currentFileId === null ? "Reading playlist ZIP and preparing files"
+      : job.currentFileFraction >= 1 ? "Waiting for Archive.org confirmation"
+      : "Preparing or uploading the current file",
     results: job.results,
     iaPageUrl: job.iaPageUrl,
     identifier: job.identifier,
@@ -496,7 +495,7 @@ async function runPlaylistArchiveUploadJob(jobId: string): Promise<void> {
     if (conversion.status !== "done" || !existsSync(conversion.zipPath) || !statSync(conversion.zipPath).isFile()) {
       throw new Error("The completed playlist ZIP is missing.");
     }
-    if (!job.metadata) throw new Error("Playlist title and source details are required.");
+    if (!job.metadata) throw new Error("Playlist title and details are required.");
 
     const previousAttempts = job.attempts ?? 0;
     if (previousAttempts >= MAX_ARCHIVE_UPLOAD_ATTEMPTS) {
@@ -595,7 +594,7 @@ async function runPlaylistArchiveUploadJob(jobId: string): Promise<void> {
           remoteFilename,
           title: job.metadata.title,
           itemMetadata: job.metadata,
-          queueDerive: true,
+          queueDerive: track.order === total,
           credentials: creds,
           mimeType: "audio/mpeg",
           signal: controller.signal,
@@ -695,7 +694,7 @@ async function runPlaylistArchiveUploadJob(jobId: string): Promise<void> {
           title: track.title,
           trackIndex: track.order,
           url: "",
-          error: "Not uploaded: Archive.org limited requests. No retry was started.",
+          error: "Not uploaded: the upload stopped after a service, connection or authorization failure. No retry was started.",
         });
       }
       failed = Math.max(failed, total - completed);
@@ -708,7 +707,7 @@ async function runPlaylistArchiveUploadJob(jobId: string): Promise<void> {
     const error = cancelled
       ? ARCHIVE_UPLOAD_CANCELLED
       : rateLimited
-        ? "Archive.org rejected or limited this upload. Remaining tracks were stopped; no retry was made."
+        ? `${results.find((result) => result.error)?.error ?? "Archive.org rejected this upload."} Remaining tracks were stopped; no retry was made.`
         : failed > 0
           ? `${failed} of ${total} playlist track(s) failed. Failed tracks were not retried.`
           : null;
@@ -914,7 +913,7 @@ router.post("/archive/upload", async (req, res) => {
     : null;
   if (uploadMode === "playlist") {
     if (!metadata) {
-      res.status(400).json({ error: "Playlist title and a valid source link are required." });
+      res.status(400).json({ error: "A playlist title is required; check the description and creator lengths." });
       return;
     }
     if (

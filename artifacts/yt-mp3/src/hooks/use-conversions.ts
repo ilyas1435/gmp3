@@ -351,6 +351,9 @@ export interface ArchiveJobStatus {
   completed: number;
   failed: number;
   percent: number;
+  currentFilePercent?: number;
+  currentFileNumber?: number | null;
+  activity?: string | null;
   results: Array<{ id: number; title: string; url: string; trackIndex?: number; error?: string }>;
   iaPageUrl: string;
   identifier: string;
@@ -402,12 +405,12 @@ export function useArchiveUpload() {
     },
   });
 
-  const { data: jobStatus } = useQuery({
+  const { data: jobStatus, error: statusError } = useQuery({
     queryKey: ["archive-job", activeJobId],
     queryFn: async () => {
       const res = await fetch(`/api/archive/status/${activeJobId}`);
       if (!res.ok) throw new Error("Failed to get upload status");
-      return (await res.json()) as ArchiveJobStatus;
+    return (await res.json()) as ArchiveJobStatus;
     },
     enabled: !!activeJobId,
     refetchInterval: (query) => {
@@ -419,7 +422,7 @@ export function useArchiveUpload() {
 
   const clearJob = useCallback(() => setActiveJobId(null), []);
 
-  const isUploading = startMutation.isPending || (!!activeJobId && jobStatus?.status === "uploading");
+  const isUploading = startMutation.isPending || (!!activeJobId && (!jobStatus || jobStatus.status === "uploading"));
 
   return {
     startUpload: startMutation.mutate,
@@ -428,7 +431,10 @@ export function useArchiveUpload() {
     isCancelling: cancelMutation.isPending,
     isUploading,
     activeJobId,
-    jobStatus,
+    statusError: statusError instanceof Error ? statusError.message : statusError ? "Upload status could not be fetched." : null,
+    jobStatus: jobStatus && statusError
+      ? { ...jobStatus, error: `Could not refresh upload status: ${statusError instanceof Error ? statusError.message : "network error"}. The server may still be uploading; use Cancel to stop.` }
+      : jobStatus,
     clearJob,
   };
 }

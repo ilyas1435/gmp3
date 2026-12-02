@@ -66,7 +66,6 @@ export interface ArchiveUploadResult {
 
 export interface ArchivePlaylistMetadata {
   title: string;
-  sourceUrl: string;
   creator: string;
   description: string;
 }

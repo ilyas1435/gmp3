@@ -617,8 +617,6 @@ export const startArchiveUploadBodyIdsMax = 1000;
 
 export const startArchiveUploadBodyMetadataTitleMax = 180;
 
-export const startArchiveUploadBodyMetadataSourceUrlMax = 2048;
-
 export const startArchiveUploadBodyMetadataCreatorMax = 300;
 
 export const startArchiveUploadBodyMetadataDescriptionMax = 2000;
@@ -628,10 +626,6 @@ export const StartArchiveUploadBody = zod.object({
   metadata: zod
     .object({
       title: zod.string().min(1).max(startArchiveUploadBodyMetadataTitleMax),
-      sourceUrl: zod
-        .string()
-        .url()
-        .max(startArchiveUploadBodyMetadataSourceUrlMax),
       creator: zod.string().max(startArchiveUploadBodyMetadataCreatorMax),
       description: zod
         .string()

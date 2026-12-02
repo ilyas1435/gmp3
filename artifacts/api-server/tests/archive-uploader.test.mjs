@@ -217,7 +217,6 @@ test("playlist metadata and Arabic filenames arrive as UTF-8 without changing no
       queueDerive: true,
       itemMetadata: {
         title: "قائمة عربية", creator: "المُنشئ", description: "وصف عربي",
-        sourceUrl: "https://example.com/قائمة",
       },
     });
     const decode = (key) => {
@@ -228,10 +227,43 @@ test("playlist metadata and Arabic filenames arrive as UTF-8 without changing no
     assert.equal(decode("title"), "قائمة عربية");
     assert.equal(decode("creator"), "المُنشئ");
     assert.equal(decode("description"), "وصف عربي");
-    assert.equal(decode("source"), "https://example.com/قائمة");
+    assert.equal(received[0].headers["x-archive-meta-source"], undefined);
+    assert.equal(received[0].headers["x-archive-meta01-collection"], "opensource_audio");
+    assert.equal(received[0].headers["x-archive-meta-mediatype"], "audio");
     assert.equal(decodeURIComponent(received[0].path), "/arabic-item/001 - الأول.mp3");
     assert.equal(received[0].headers["x-archive-queue-derive"], "1");
   } finally {
+    await stopServer(server);
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("an unresponsive Archive.org server fails promptly instead of leaving progress stuck", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "archive-uploader-stall-"));
+  const filePath = join(directory, "track.mp3");
+  await writeFile(filePath, "ID3-test");
+  let requests = 0;
+  const server = createServer((request) => { requests++; request.resume(); });
+  const endpoint = await startServer(server);
+  try {
+    const { createArchiveUploader } = await loadUploader();
+    const uploader = createArchiveUploader({ endpoint, request: httpRequest, requestTimeoutMs: 80 });
+    await assert.rejects(uploader.upload({
+      filePath, conversionId: 1, identifier: "stalled", remoteFilename: "one.mp3",
+      title: "test", credentials: { access: "test", secret: "test" }, mimeType: "audio/mpeg",
+    }), /timed out/);
+    assert.equal(requests, 1, "a stalled upload must not retry");
+    const multipartUploader = createArchiveUploader({
+      endpoint, request: httpRequest, requestTimeoutMs: 80,
+      multipartThresholdBytes: 1, partSizeBytes: 4,
+    });
+    await assert.rejects(multipartUploader.upload({
+      filePath, conversionId: 1, identifier: "stalled", remoteFilename: "two.mp3",
+      title: "test", credentials: { access: "test", secret: "test" }, mimeType: "audio/mpeg",
+    }), /timed out/);
+    assert.equal(requests, 2, "multipart initiation must also fail without retry");
+  } finally {
+    server.closeAllConnections();
     await stopServer(server);
     await rm(directory, { recursive: true, force: true });
   }

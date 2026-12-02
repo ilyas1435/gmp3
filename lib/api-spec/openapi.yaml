@@ -616,16 +616,12 @@ components:
     ArchivePlaylistMetadata:
       type: object
       additionalProperties: false
-      required: [title, sourceUrl, creator, description]
+      required: [title, creator, description]
       properties:
         title:
           type: string
           minLength: 1
           maxLength: 180
-        sourceUrl:
-          type: string
-          format: uri
-          maxLength: 2048
         creator:
           type: string
           maxLength: 300

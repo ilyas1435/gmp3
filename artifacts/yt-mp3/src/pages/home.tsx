@@ -256,6 +256,7 @@ export default function Home() {
     isCancelling,
     activeJobId,
     jobStatus,
+    statusError: uploadStatusError,
     clearJob,
   } = useArchiveUpload();
   const archiveUploadObservedThisPageRef = useRef(false);
@@ -852,11 +853,15 @@ export default function Home() {
         open={archivePlaylist !== null}
         onOpenChange={(open) => { if (!open) setArchivePlaylist(null); }}
         playlistTitle={archivePlaylist?.title ?? "Audio playlist"}
-        sourceUrl={/^https?:\/\//i.test(archivePlaylist?.youtubeUrl ?? "") ? archivePlaylist!.youtubeUrl : ""}
         trackCount={archivePlaylist?.itemCount}
         isSaving={isUploading}
         onSubmit={uploadArchivePlaylist}
       />
+      {uploadStatusError && (
+        <p role="alert" className="mx-auto max-w-5xl break-words px-3 py-2 text-xs text-destructive">
+          Could not refresh Archive.org upload status: {uploadStatusError}. The upload may still be running.
+        </p>
+      )}
       <div className="max-w-4xl mx-auto px-3 sm:px-5 py-3 sm:py-6">
         <ArchiveUploadResults
           job={jobStatus?.status === "uploading" ? jobStatus : lastArchiveResult}
@@ -1367,7 +1372,7 @@ export default function Home() {
                 <span className="ml-0.5 text-xs opacity-70">({selectedDoneCount})</span>
               )}
             </button>
-            {jobStatus?.status === "uploading" && activeJobId && (
+            {isUploading && activeJobId && (
               <button
                 onClick={handleCancelArchiveUpload}
                 data-testid="button-cancel-archive-upload"

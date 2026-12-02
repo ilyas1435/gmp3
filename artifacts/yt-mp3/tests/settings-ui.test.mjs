@@ -12,6 +12,8 @@ const advancedSettingsSource = await readFile(new URL("../src/components/Advance
 const updatePanelSource = await readFile(new URL("../src/components/UpdatePanel.tsx", import.meta.url), "utf8");
 const profilePickerSource = await readFile(new URL("../src/components/AudioProfilePicker.tsx", import.meta.url), "utf8");
 const conversionsHookSource = await readFile(new URL("../src/hooks/use-conversions.ts", import.meta.url), "utf8");
+const archiveDialogSource = await readFile(new URL("../src/components/ArchivePlaylistUploadDialog.tsx", import.meta.url), "utf8");
+const archiveResultsSource = await readFile(new URL("../src/components/ArchiveUploadResults.tsx", import.meta.url), "utf8");
 const homeSource = await readFile(new URL("../src/pages/home.tsx", import.meta.url), "utf8");
 
 test("settings tabs expose connection, advanced, Archive.org, cookies and updates destinations", () => {
@@ -98,6 +100,14 @@ test("storage summary keeps only the quota and short usage ratio visible", () =>
   assert.match(homeSource, /\{diskSpaceDisplay\.usagePercent\}%/);
   assert.doesNotMatch(homeSource, /Converted files:/);
   assert.match(homeSource, /converted files/); // Full detail remains available to assistive technology.
+});
+
+test("archive playlists need no source URL and show current-file progress and network failures", () => {
+  assert.doesNotMatch(archiveDialogSource, /sourceUrl|Source link|archive-playlist-source/);
+  assert.match(archiveDialogSource, /opensource_audio/);
+  assert.match(archiveResultsSource, /job.currentFilePercent/);
+  assert.match(archiveResultsSource, /job.activity/);
+  assert.match(homeSource, /uploadStatusError &&/);
 });
 
 test("settings query displays loading, error and ready states", () => {

@@ -47,7 +47,7 @@ const fixtureEntries = [
   ["77_001_الأول.mp3", "ID3-one"],
 ];
 const metadata = {
-  title: "قائمة عربية", sourceUrl: "https://example.com/playlist",
+  title: "قائمة عربية",
   creator: "المُنشئ", description: "وصف عربي للقائمة",
 };
 
@@ -144,7 +144,7 @@ test("playlist upload jobs use one Archive.org item and clean up without changin
         if (interruptedDirectory) await writeFile(join(interruptedDirectory, "stale.mp3"), "ID3");
         await writeFile(statePath, JSON.stringify({
           version: 1, nextConversionId: 78,
-          conversions: [{ id: 77, title: "عنوان القائمة", youtubeUrl: metadata.sourceUrl, status: "done", isPlaylist: true, zipPath, itemCount: 3, createdAt: now, completedAt: now }],
+          conversions: [{ id: 77, title: "عنوان القائمة", youtubeUrl: "https://example.com/playlist", status: "done", isPlaylist: true, zipPath, itemCount: 3, createdAt: now, completedAt: now }],
           settings: [{ key: "archiveUploadMode", value: scenario === "normal" ? "normal" : "playlist", updatedAt: now }],
           archiveUploadJobs: scenario === "restart" ? [{
             id: "interrupted", uploadMode: "playlist", metadata, status: "uploading",
@@ -194,6 +194,11 @@ test("playlist upload jobs use one Archive.org item and clean up without changin
         base = `http://127.0.0.1:${server.address().port}/api/archive`;
         try {
           if (scenario === "restart") {
+            const progress = await fetch(`${base}/status/interrupted`).then((response) => response.json());
+            assert.equal(progress.percent, 50);
+            assert.equal(progress.currentFilePercent, 50);
+            assert.equal(progress.currentFileNumber, 2);
+            assert.match(progress.activity, /current file/);
             await loaded.finalizeInterruptedArchiveUploadJobs();
             const job = JSON.parse(await readFile(statePath, "utf8")).archiveUploadJobs[0];
             assert.equal(job.status, "error");
@@ -208,7 +213,7 @@ test("playlist upload jobs use one Archive.org item and clean up without changin
           if (scenario === "invalid") {
             for (const body of [
               { ids: [77] }, { ids: [77, 999], metadata },
-              { ids: [77.1], metadata }, { ids: [77], metadata: { ...metadata, sourceUrl: "file:///tmp/a" } },
+              { ids: [77.1], metadata }, { ids: [77], metadata: { ...metadata, title: "" } },
             ]) {
               const response = await fetch(`${base}/upload`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
               assert.ok([400, 409].includes(response.status));
@@ -244,6 +249,7 @@ test("playlist upload jobs use one Archive.org item and clean up without changin
           assert.deepEqual(savedJob.multipartSessions, []);
           if (scenario === "success") {
             assert.equal(savedJob.completed, 3);
+            assert.deepEqual(calls.map(({ queueDerive }) => queueDerive), [false, false, true], "derive only after the final track");
             assert.deepEqual(calls.map(({ remoteFilename }) => remoteFilename), ["001 - الأول.mp3", "002 - الثاني.mp3", "003 - العاشر.mp3"]);
             assert.deepEqual(calls.map(({ contents }) => contents), ["ID3-one", "ID3-two", "ID3-ten"]);
             assert.ok(calls.every((call) => call.identifier === started.identifier && call.mimeType === "audio/mpeg"));

@@ -339,8 +339,6 @@ export interface ArchivePlaylistMetadata {
    * @maxLength 180
    */
   title: string;
-  /** @maxLength 2048 */
-  sourceUrl: string;
   /** @maxLength 300 */
   creator: string;
   /** @maxLength 2000 */

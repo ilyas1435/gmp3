@@ -16,7 +16,6 @@ interface Props {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   playlistTitle: string;
-  sourceUrl: string;
   trackCount?: number | null;
   isSaving: boolean;
   onSubmit: (metadata: ArchivePlaylistMetadata) => void;
@@ -29,28 +28,23 @@ export function ArchivePlaylistUploadDialog({
   open,
   onOpenChange,
   playlistTitle,
-  sourceUrl,
   trackCount,
   isSaving,
   onSubmit,
 }: Props) {
   const [title, setTitle] = useState("");
-  const [source, setSource] = useState("");
   const [creator, setCreator] = useState("");
   const [description, setDescription] = useState("");
 
   useEffect(() => {
     if (!open) return;
     setTitle(playlistTitle);
-    setSource(sourceUrl);
     setCreator("");
     setDescription("Playlist uploaded with MP3Coffee.");
-  }, [open, playlistTitle, sourceUrl]);
+  }, [open, playlistTitle]);
 
   const canSubmit = title.trim().length > 0
     && title.trim().length <= 180
-    && source.trim().length > 0
-    && source.trim().length <= 2048
     && creator.trim().length <= 300
     && description.trim().length <= 2000;
 
@@ -59,7 +53,6 @@ export function ArchivePlaylistUploadDialog({
     if (!canSubmit || isSaving) return;
     onSubmit({
       title: title.trim(),
-      sourceUrl: source.trim(),
       creator: creator.trim(),
       description: description.trim(),
     });
@@ -91,20 +84,9 @@ export function ArchivePlaylistUploadDialog({
                 className={fieldClass}
               />
             </div>
-            <div>
-              <label htmlFor="archive-playlist-source" className="mb-1 block text-xs font-semibold">Source link</label>
-              <input
-                id="archive-playlist-source"
-                data-testid="input-archive-playlist-source"
-                type="url"
-                value={source}
-                onChange={(event) => setSource(event.target.value)}
-                maxLength={2048}
-                placeholder="https://..."
-                required
-                className={fieldClass}
-              />
-            </div>
+            <p className="text-xs text-muted-foreground">
+              Collection: Community Audio · <code>opensource_audio</code> · Audio
+            </p>
             <div>
               <label htmlFor="archive-playlist-creator" className="mb-1 block text-xs font-semibold">Creator (optional)</label>
               <input

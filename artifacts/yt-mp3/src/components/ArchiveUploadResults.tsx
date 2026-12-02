@@ -21,6 +21,12 @@ export function ArchiveUploadResults({ job, onDismiss }: {
           </button>
         )}
       </div>
+      {job.status === "uploading" && (
+        <p role="status" className="mt-2 break-words text-muted-foreground">
+          {job.activity ?? "Connecting to Archive.org"}
+          {job.currentFileNumber != null && ` · File ${job.currentFileNumber}/${job.total} · ${job.currentFilePercent ?? 0}%`}
+        </p>
+      )}
       {job.error && <p className="mt-2 break-words text-destructive">{job.error}</p>}
       <ul className="mt-2 max-h-48 space-y-1 overflow-y-auto" aria-label="Uploaded files">
         {job.results.map((result, index) => (
