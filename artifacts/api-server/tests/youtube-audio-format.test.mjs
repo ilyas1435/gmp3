@@ -1,0 +1,166 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import test from "node:test";
+import {
+  buildYouTubeAudioFormat,
+  buildYouTubeVideoAudioFormat,
+} from "../src/lib/youtube-audio-format.ts";
+
+const selectWithBundledYtDlp = (selector, formats) => JSON.parse(execFileSync(
+  "python3",
+  ["-c", `
+import json
+import sys
+sys.path.insert(0, "bin/yt-dlp")
+from yt_dlp import YoutubeDL
+
+ydl = YoutubeDL({"quiet": True, "no_warnings": True})
+selector = ydl.build_format_selector(sys.argv[1])
+formats = json.load(sys.stdin)
+selected = list(selector({
+    "formats": formats,
+    "incomplete_formats": False,
+    "has_merged_format": True,
+}))
+print(json.dumps([fmt["format_id"] for fmt in selected]))
+`, selector],
+  { input: JSON.stringify(formats), encoding: "utf8" },
+));
+
+const audio = (format_id, language, language_preference) => ({
+  format_id, ext: "m4a", acodec: "mp4a.40.2", vcodec: "none",
+  url: `https://example.test/${format_id}`,
+  language, language_preference, abr: 24, filesize: 2400,
+});
+const combined = (format_id, language, language_preference) => ({
+  format_id, ext: "mp4", acodec: "mp4a.40.2", vcodec: "avc1",
+  url: `https://example.test/${format_id}`,
+  language, language_preference, abr: 24, filesize: 2400,
+});
+const video = (format_id) => ({
+  format_id, ext: "mp4", acodec: "none", vcodec: "avc1", height: 720, filesize: 4000,
+  url: `https://example.test/${format_id}`,
+});
+
+test("requested language is selected before the original and all other dubs", () => {
+  const formats = [
+    audio("french", "fr", -1),
+    audio("original", "en", 10),
+    audio("arabic", "ar", -1),
+  ];
+  assert.deepEqual(selectWithBundledYtDlp(buildYouTubeAudioFormat("ar"), formats), ["arabic"]);
+});
+
+test("regional variants of the requested language match the selected base language", () => {
+  const formats = [
+    audio("original", "en", 10),
+    audio("arabic-eg", "ar-EG", -1),
+    audio("french", "fr", -1),
+  ];
+  assert.deepEqual(selectWithBundledYtDlp(buildYouTubeAudioFormat("ar"), formats), ["arabic-eg"]);
+});
+
+test("missing requested language falls back to explicitly marked original audio only", () => {
+  const formats = [
+    audio("french", "fr", -1),
+    audio("default-german", "de", 5),
+    audio("dubbed-english", "en", -1),
+    audio("original", "en", 10),
+  ];
+  assert.deepEqual(selectWithBundledYtDlp(buildYouTubeAudioFormat("ar"), formats), ["original"]);
+});
+
+test("combined YouTube formats obey requested-language then original-only fallback", () => {
+  assert.deepEqual(
+    selectWithBundledYtDlp(buildYouTubeAudioFormat("ar"), [
+      combined("french-combined", "fr", -1),
+      combined("original-combined", "en", 10),
+    ]),
+    ["original-combined"],
+  );
+  assert.deepEqual(
+    selectWithBundledYtDlp(buildYouTubeAudioFormat("ar"), [
+      combined("original-combined", "en", 10),
+      combined("arabic-combined", "ar-EG", -1),
+    ]),
+    ["arabic-combined"],
+  );
+});
+
+test("it fails closed when neither the requested language nor original is identifiable", () => {
+  const formats = [
+    audio("french", "fr", -1),
+    audio("unknown", undefined, undefined),
+    audio("default-german", "de", 5),
+  ];
+  assert.deepEqual(selectWithBundledYtDlp(buildYouTubeAudioFormat("ar"), formats), []);
+});
+
+test("original mode prefers marked tracks then supports an unmarked single-language source", () => {
+  const defaultOnly = [
+    audio("french", "fr", -1),
+    audio("default", "ar", 5),
+  ];
+  assert.deepEqual(selectWithBundledYtDlp(buildYouTubeAudioFormat("original"), defaultOnly), ["default"]);
+
+  const formats = [
+    audio("unmarked-arabic", "ar", -1),
+    audio("unmarked-arabic-alt", "ar", undefined),
+  ];
+  assert.equal(selectWithBundledYtDlp(buildYouTubeAudioFormat("original"), formats).length, 1);
+
+  assert.deepEqual(
+    selectWithBundledYtDlp(buildYouTubeAudioFormat("original"), [audio("default", "ar", 5), audio("original", "en", 10)]),
+    ["original"],
+  );
+});
+
+test("a requested dub still refuses an unmarked source when its language is missing", () => {
+  assert.deepEqual(
+    selectWithBundledYtDlp(buildYouTubeAudioFormat("en"), [
+      audio("unmarked-arabic", "ar", -1),
+      audio("default-arabic", "ar", 5),
+    ]),
+    [],
+  );
+});
+
+test("every selected-language selector ends in original-only filters with no global fallback", () => {
+  const selector = buildYouTubeAudioFormat("ar");
+  assert.equal(selector, "bestaudio[language^=ar]/best[language^=ar]/bestaudio[language_preference=10]/best[language_preference=10]");
+  assert.doesNotMatch(selector, /\/(?:bestaudio|best)(?:\/|$)/);
+  assert.doesNotMatch(selector, /language_preference[><]0/);
+});
+
+test("Original mode alone has a final fallback for unlabeled YouTube audio formats", () => {
+  assert.equal(
+    buildYouTubeAudioFormat("original"),
+    "bestaudio[language_preference=10]/best[language_preference=10]/bestaudio[language_preference=5]/best[language_preference=5]/bestaudio/best",
+  );
+});
+
+test("the video-plus-audio fallback keeps the requested language filters", () => {
+  const selector = buildYouTubeVideoAudioFormat("ar");
+  assert.equal(
+    selector,
+    "bestvideo+bestaudio[language^=ar]/best[language^=ar]/bestvideo+bestaudio[language_preference=10]/best[language_preference=10]",
+  );
+  assert.doesNotMatch(selector, /\/(?:bestvideo\+bestaudio|best)(?:\/|$)/);
+});
+
+test("the video-plus-audio fallback allows the marked original in Original mode", () => {
+  assert.equal(
+    buildYouTubeVideoAudioFormat("original"),
+    "bestvideo+bestaudio[language_preference=10]/best[language_preference=10]/bestvideo+bestaudio[language_preference=5]/best[language_preference=5]/bestvideo+bestaudio/best",
+  );
+  const selected = selectWithBundledYtDlp(buildYouTubeVideoAudioFormat("original"), [
+    video("720p"),
+    audio("dub", "ar", -1),
+    audio("original", "en", 10),
+  ]);
+  assert.deepEqual(selected, ["720p+original"]);
+});
+
+test("invalid language values are rejected rather than interpolated into yt-dlp selectors", () => {
+  assert.throws(() => buildYouTubeAudioFormat("ar]/best"), /Unsupported YouTube audio language/);
+});

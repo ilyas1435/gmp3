@@ -36,9 +36,13 @@ import {
 import { getRandomUserAgent } from "../lib/useragents";
 import { youtubePlaylistQueue } from "../lib/youtube-playlist-queue";
 import { fetchPublicChannelVideos, channelCacheKey, isPublicListingEntry } from "../lib/youtube-channel";
-import { buildYouTubeAudioFormat } from "../lib/youtube-audio-format";
 import {
-  isYtDlpIncompleteReadError,
+  buildYouTubeAudioFormat,
+  buildYouTubeVideoAudioFormat,
+} from "../lib/youtube-audio-format";
+import {
+  isYtDlpRecoverableNetworkError,
+  parseYtDlpDownloadProgress,
   YOUTUBE_INCOMPLETE_READ_FALLBACK_ARGS,
 } from "../lib/youtube-download-recovery";
 import {
@@ -829,6 +833,11 @@ function fetchSoundCloudJson(
   });
 }
 
+type YtDlpFormatSelection = {
+  format?: string;
+  prioritizeSmall?: boolean;
+};
+
 async function downloadSingleAttempt(
   jobId: number,
   url: string,
@@ -837,17 +846,20 @@ async function downloadSingleAttempt(
   extraArgs: string[] = [],
   audioFormat = buildYouTubeAudioFormat("original"),
   useAria2c = true,
+  formatSelection: YtDlpFormatSelection = {},
 ): Promise<string> {
   // YouTube format fields (worstaudio, language_preference, etc.) must never be
   // sent to other extractors. Sites such as Internet Archive expose arbitrary
   // format IDs, so use the lowest generic audio format there.
   const isYoutube = isYouTubeUrl(url);
   const tuning = getSiteDownloadTuning(isYoutube, networkSettings);
-  const format = isYoutube ? audioFormat : "worstaudio/worst";
+  const format = isYoutube ? formatSelection.format ?? audioFormat : "worstaudio/worst";
   const dlArgs = [
     "--no-playlist", "--no-warnings",
     "-f", format,
-    ...(isYoutube ? ["--format-sort-force", "-S", "+abr,+size,+asr,+tbr"] : []),
+    ...(isYoutube && formatSelection.prioritizeSmall !== false
+      ? ["--format-sort-force", "-S", "+abr,+size,+asr,+tbr"]
+      : []),
     // Download the selected source as-is; FFmpeg encodes the final MP3 once.
     // This avoids a redundant extraction pass and saves both time and disk space.
     "-N", String(tuning.fragmentConcurrency),
@@ -879,8 +891,8 @@ async function downloadSingleAttempt(
       if (allLines.length >= 40) allLines.shift();
       allLines.push(t);
       if (onProgress) {
-        const m = t.match(/(\d+(?:\.\d+)?)%/);
-        if (m) onProgress(parseFloat(m[1]));
+        const progress = parseYtDlpDownloadProgress(t);
+        if (progress !== null) onProgress(progress);
       }
       const destMatch = t.match(/\[ExtractAudio\] Destination: (.+)/);
       if (destMatch) rawFile = destMatch[1].trim();
@@ -933,11 +945,14 @@ async function downloadSingle(
   onProgress?: (pct: number) => void,
   extraArgs: string[] = [],
   audioFormat = buildYouTubeAudioFormat("original"),
+  formatSelection: YtDlpFormatSelection = {},
 ): Promise<string> {
   let useAria2c = isAria2cAvailable();
   let lastError: unknown;
   try {
-    return await downloadSingleAttempt(jobId, url, outputTemplate, onProgress, extraArgs, audioFormat, useAria2c);
+    return await downloadSingleAttempt(
+      jobId, url, outputTemplate, onProgress, extraArgs, audioFormat, useAria2c, formatSelection,
+    );
   } catch (error) {
     lastError = error;
     let message = error instanceof Error ? error.message : String(error);
@@ -947,7 +962,9 @@ async function downloadSingle(
       logger.warn({ jobId, url, err: message }, "aria2c download failed; retrying with yt-dlp's native downloader");
       useAria2c = false;
       try {
-        return await downloadSingleAttempt(jobId, url, outputTemplate, onProgress, extraArgs, audioFormat, false);
+        return await downloadSingleAttempt(
+          jobId, url, outputTemplate, onProgress, extraArgs, audioFormat, false, formatSelection,
+        );
       } catch (nativeError) {
         lastError = nativeError;
         message = nativeError instanceof Error ? nativeError.message : String(nativeError);
@@ -956,7 +973,7 @@ async function downloadSingle(
     }
 
     const isYoutube = isYouTubeUrl(url);
-    const selectedFormat = isYoutube ? audioFormat : "worstaudio/worst";
+    const selectedFormat = isYoutube ? formatSelection.format ?? audioFormat : "worstaudio/worst";
     const fallbackFormat = isYoutube ? buildYouTubeAudioFormat("original") : "worst";
     if (isYoutube && /requested format is not available/i.test(message)) {
       const audioReason = selectedFormat === fallbackFormat
@@ -968,8 +985,6 @@ async function downloadSingle(
   }
 }
 
-class YouTubeStreamFallbackError extends Error {}
-
 async function downloadWithIncompleteReadFallback(
   jobId: number,
   url: string,
@@ -977,14 +992,15 @@ async function downloadWithIncompleteReadFallback(
   onProgress: ((pct: number) => void) | undefined,
   primaryArgs: string[],
   audioFormat: string,
+  formatSelection: YtDlpFormatSelection = {},
 ): Promise<string> {
   try {
-    return await downloadSingle(jobId, url, outputTemplate, onProgress, primaryArgs, audioFormat);
+    return await downloadSingle(jobId, url, outputTemplate, onProgress, primaryArgs, audioFormat, formatSelection);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     if (
       !isYouTubeUrl(url)
-      || !isYtDlpIncompleteReadError(message)
+      || !isYtDlpRecoverableNetworkError(message)
       || activeJobs.get(jobId)?.cancelled
     ) {
       throw error;
@@ -992,7 +1008,7 @@ async function downloadWithIncompleteReadFallback(
 
     logger.warn(
       { jobId, err: message },
-      "YouTube stream ended early; retrying with the embedded player and excluding Android VR",
+      "YouTube download connection failed; retrying with the embedded player and excluding Android VR",
     );
     throwIfCancelled(jobId);
     try {
@@ -1003,15 +1019,98 @@ async function downloadWithIncompleteReadFallback(
         onProgress,
         YOUTUBE_INCOMPLETE_READ_FALLBACK_ARGS,
         audioFormat,
+        formatSelection,
       );
     } catch (fallbackError) {
       const fallbackMessage = fallbackError instanceof Error
         ? fallbackError.message
         : String(fallbackError);
-      throw new YouTubeStreamFallbackError(
-        `YouTube stream ended early and the alternate web player also failed: ${fallbackMessage}`,
-      );
+      throw new Error(`The alternate YouTube web player also failed: ${fallbackMessage}`);
     }
+  }
+}
+
+function discardYtDlpPartialFiles(outputTemplate: string): void {
+  const templateName = basename(outputTemplate);
+  const formatMarker = templateName.indexOf("%(");
+  const prefix = formatMarker >= 0 ? templateName.slice(0, formatMarker) : templateName;
+  if (!prefix) return;
+
+  for (const name of readdirSync(UPLOADS_DIR)) {
+    if (!name.startsWith(prefix) || !/\.part(?:-Frag)?$/i.test(name)) continue;
+    try {
+      rmSync(join(UPLOADS_DIR, name), { recursive: true, force: true });
+    } catch (error) {
+      logger.warn({ file: name, err: (error as Error).message }, "Could not remove an incompatible yt-dlp partial before changing format");
+    }
+  }
+}
+
+async function downloadYouTubeBestEffort(
+  jobId: number,
+  url: string,
+  outputTemplate: string,
+  onProgress: ((pct: number) => void) | undefined,
+  primaryArgs: string[],
+  audioFormat: string,
+  audioLanguage: string | undefined,
+): Promise<string> {
+  try {
+    return await downloadWithIncompleteReadFallback(
+      jobId, url, outputTemplate, onProgress, primaryArgs, audioFormat,
+    );
+  } catch (firstError) {
+    if (activeJobs.get(jobId)?.cancelled) throw firstError;
+    const firstMessage = firstError instanceof Error ? firstError.message : String(firstError);
+    if (firstMessage === "Cancelled") throw firstError;
+    if (isPermanentAvailabilityError(firstMessage)) throw firstError;
+
+    let lastError: unknown = firstError;
+    const strategies: Array<{
+      label: string;
+      formatSelection: YtDlpFormatSelection;
+    }> = [
+      {
+        label: "higher-quality audio",
+        formatSelection: { format: audioFormat, prioritizeSmall: false },
+      },
+      {
+        label: "video plus audio",
+        formatSelection: {
+          format: buildYouTubeVideoAudioFormat(audioLanguage),
+          prioritizeSmall: false,
+        },
+      },
+    ];
+
+    for (const strategy of strategies) {
+      throwIfCancelled(jobId);
+      discardYtDlpPartialFiles(outputTemplate);
+      logger.warn({ jobId, strategy: strategy.label, err: firstMessage }, "Retrying YouTube download with a more compatible source format");
+      try {
+        return await downloadWithIncompleteReadFallback(
+          jobId,
+          url,
+          outputTemplate,
+          onProgress,
+          PLAYER_CLIENT_ARGS.best,
+          audioFormat,
+          strategy.formatSelection,
+        );
+      } catch (error) {
+        if (activeJobs.get(jobId)?.cancelled || (error instanceof Error && error.message === "Cancelled")) {
+          throw error;
+        }
+        lastError = error;
+        const message = error instanceof Error ? error.message : String(error);
+        if (isPermanentAvailabilityError(message)) break;
+      }
+    }
+
+    const lastMessage = lastError instanceof Error ? lastError.message : String(lastError);
+    throw new Error(
+      `YouTube download failed after trying low-size audio, higher-quality audio, and video with audio. Last error: ${lastMessage}`,
+    );
   }
 }
 
@@ -1320,28 +1419,23 @@ async function downloadSingleSmart(
   // yt-dlp-only modes — skip all streaming backends
   if (isYoutube && downloadServer in PLAYER_CLIENT_ARGS) {
     const primaryArgs = PLAYER_CLIENT_ARGS[downloadServer];
-    return downloadServer === "best"
-      ? downloadWithIncompleteReadFallback(jobId, url, outputTemplate, onProgress, primaryArgs, audioFormat)
-      : downloadSingle(jobId, url, outputTemplate, onProgress, primaryArgs, audioFormat);
+    return downloadYouTubeBestEffort(
+      jobId, url, outputTemplate, onProgress, primaryArgs, audioFormat, opts.audioLanguage,
+    );
   }
   if (downloadServer === "direct") {
-    try {
-      return await downloadWithIncompleteReadFallback(jobId, url, outputTemplate, onProgress, [], audioFormat);
-    } catch (error) {
-      if (error instanceof YouTubeStreamFallbackError) throw error;
-      const message = error instanceof Error ? error.message : String(error);
-      if (!isYoutube || !/HTTP Error 403:\s*Forbidden/i.test(message)) throw error;
-      throwIfCancelled(jobId);
-      logger.warn({ jobId, url }, "Direct YouTube download was forbidden; retrying alternate player clients");
-      return downloadSingle(jobId, url, outputTemplate, onProgress, PLAYER_CLIENT_ARGS.best, audioFormat);
-    }
+    return downloadYouTubeBestEffort(
+      jobId, url, outputTemplate, onProgress, [], audioFormat, opts.audioLanguage,
+    );
   }
 
   // Invidious-only mode: no instances are currently available, fall back to yt-dlp
   if (downloadServer === "invidious") {
     logger.warn({ jobId, url }, "Invidious mode selected but no instances available; using yt-dlp");
     return isYoutube
-      ? downloadWithIncompleteReadFallback(jobId, url, outputTemplate, onProgress, PLAYER_CLIENT_ARGS.best, audioFormat)
+      ? downloadYouTubeBestEffort(
+        jobId, url, outputTemplate, onProgress, PLAYER_CLIENT_ARGS.best, audioFormat, opts.audioLanguage,
+      )
       : downloadSingle(jobId, url, outputTemplate, onProgress, [], audioFormat);
   }
 
@@ -1374,23 +1468,10 @@ async function downloadSingleSmart(
 
   // yt-dlp: for YouTube use all viable player clients; for others use plain download
   if (id) {
-    try {
-      throwIfCancelled(jobId);
-      return await downloadWithIncompleteReadFallback(
-        jobId,
-        url,
-        outputTemplate,
-        onProgress,
-        PLAYER_CLIENT_ARGS.best,
-        audioFormat,
-      );
-    } catch (e: any) {
-      if (e?.message === "Cancelled" || activeJobs.get(jobId)?.cancelled) throw e;
-      if (e instanceof YouTubeStreamFallbackError) throw e;
-      if (isYtDlpIncompleteReadError(e?.message ?? String(e))) throw e;
-      if (id && isPermanentAvailabilityError(e?.message ?? String(e))) throw e;
-      logger.warn({ jobId, url, err: e?.message }, "All-clients yt-dlp failed, trying plain fallback");
-    }
+    throwIfCancelled(jobId);
+    return downloadYouTubeBestEffort(
+      jobId, url, outputTemplate, onProgress, PLAYER_CLIENT_ARGS.best, audioFormat, opts.audioLanguage,
+    );
   }
 
   // Final fallback: plain yt-dlp (non-YouTube or all clients failed)

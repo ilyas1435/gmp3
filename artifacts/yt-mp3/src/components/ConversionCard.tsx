@@ -58,6 +58,19 @@ export function ConversionCard({
   const inputRef = useRef<HTMLInputElement>(null);
 
   const displayTitle = conversion.title || conversion.youtubeUrl;
+  const rawProgress = conversion.progress ?? 0;
+  const displayProgress = Math.round(
+    Math.min(99, Math.max(0, Number.isFinite(rawProgress) ? rawProgress : 0)),
+  );
+  const displayStatusLabel = (conversion.statusLabel || "Processing...").replace(
+    /(\d+(?:\.\d+)?)%/g,
+    (_match, value: string) => {
+      const progress = Number(value);
+      return Number.isFinite(progress) && progress >= 0 && progress <= 100
+        ? `${Math.round(progress)}%`
+        : "";
+    },
+  ).trim();
 
   const startEditing = () => {
     setEditValue(conversion.title || "");
@@ -302,10 +315,10 @@ export function ConversionCard({
         <div className="mt-4">
           <div className="flex justify-between items-end mb-2">
             <span className="text-sm font-medium text-foreground">
-              {conversion.statusLabel || "Processing..."}
+              {displayStatusLabel}
             </span>
             <span className="text-sm font-bold text-primary tabular-nums">
-              {Math.round(conversion.progress ?? 0)}%
+              {displayProgress}%
             </span>
           </div>
           <div
@@ -314,12 +327,12 @@ export function ConversionCard({
             aria-label={`Conversion progress for ${displayTitle}`}
             aria-valuemin={0}
             aria-valuemax={100}
-            aria-valuenow={Math.round(conversion.progress ?? 0)}
+            aria-valuenow={displayProgress}
             data-testid={`progress-conversion-${conversion.id}`}
           >
             <div
               className="h-full bg-primary transition-all duration-500 ease-out"
-              style={{ width: `${Math.max(conversion.progress ?? 0, 1)}%` }}
+              style={{ width: `${Math.max(displayProgress, 1)}%` }}
             />
           </div>
         </div>

@@ -5,6 +5,11 @@ function audioChoices(filter: string): string[] {
   return [`bestaudio${constraint}`, `best${constraint}`];
 }
 
+function videoAudioChoices(filter: string): string[] {
+  const constraint = filter ? `[${filter}]` : "";
+  return [`bestvideo+bestaudio${constraint}`, `best${constraint}`];
+}
+
 /**
  * Choose a requested YouTube dub first and the explicitly marked original
  * track second. For an explicit Original selection, accept YouTube's marked
@@ -26,6 +31,30 @@ export function buildYouTubeAudioFormat(language: string | null | undefined): st
   }
   return [
     ...audioChoices(`language^=${requested}`),
+    ...originalOnly,
+  ].join("/");
+}
+
+/**
+ * Last-resort source selector: download a separate video and audio stream, or
+ * yt-dlp's best combined stream, then let FFmpeg extract the audio.
+ * Preserve the same requested-language/original fallback rules as audio-only.
+ */
+export function buildYouTubeVideoAudioFormat(language: string | null | undefined): string {
+  const requested = language?.trim().toLowerCase() || "original";
+  const originalOnly = videoAudioChoices("language_preference=10");
+  if (requested === "original") {
+    return [
+      ...originalOnly,
+      ...videoAudioChoices("language_preference=5"),
+      ...videoAudioChoices(""),
+    ].join("/");
+  }
+  if (!LANGUAGE_TAG.test(requested)) {
+    throw new Error(`Unsupported YouTube audio language: ${language}`);
+  }
+  return [
+    ...videoAudioChoices(`language^=${requested}`),
     ...originalOnly,
   ].join("/");
 }
