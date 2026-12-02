@@ -29,6 +29,7 @@ import { AudioProfilePicker } from "@/components/AudioProfilePicker";
 import { createAudioProfileColor, getAudioProfileColor } from "@/lib/audio-profile-colors";
 import { shouldNotifyArchiveTerminalStatus } from "@/lib/archive-terminal-notice";
 import { getDiskSpaceDisplay } from "@/lib/disk-space-display";
+import { parseConversionUrls } from "@/lib/conversion-urls";
 import {
   Loader2, Music, Settings2, Link2, ChevronDown, History, ListVideo,
   HardDrive, Trash2, Download, X, CheckSquare, Square, CheckCheck, Archive,
@@ -380,10 +381,10 @@ export default function Home() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const urls = [...new Set(url.split(",").map(value => value.trim()).filter(Boolean))];
+    const urls = [...new Set(parseConversionUrls(url))];
     if (urls.length === 0) return;
     if (urls.some(candidate => !/^https?:\/\/\S+$/i.test(candidate))) {
-      toast({ title: "Check the URLs", description: "Use full http:// or https:// links separated by commas.", variant: "destructive" });
+      toast({ title: "Check the URLs", description: "Use full http:// or https:// links separated by commas or new lines.", variant: "destructive" });
       return;
     }
     if (urls.length > 150) {
@@ -838,7 +839,7 @@ export default function Home() {
   }, [conversions, groups, expandedGroups, groupsReady, groupsSectionExpanded]);
 
   const selectClass = "w-full pl-4 pr-10 py-3 rounded-xl bg-background border border-border/80 focus:border-primary focus:ring-2 focus:ring-primary/20 appearance-none font-medium text-sm transition-all";
-  const submittedUrlCount = url.split(",").map(value => value.trim()).filter(Boolean).length;
+  const submittedUrlCount = parseConversionUrls(url).length;
 
   // Archive upload progress label
   const archiveProgressLabel = isUploading && jobStatus
@@ -940,7 +941,7 @@ export default function Home() {
                   data-testid="input-conversion-urls"
                   required
                   rows={1}
-                  aria-label="URL or comma-separated URLs"
+                  aria-label="URL or multiple URLs"
                   autoComplete="off"
                   spellCheck={false}
                   value={url}
