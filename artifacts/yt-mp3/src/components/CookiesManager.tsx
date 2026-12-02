@@ -97,6 +97,40 @@ export function CookiesManager({ defaultOpen = false, initiallyOpen = false }: P
             Get cookies file <ExternalLink className="w-3 h-3" />
           </a>
 
+          <details className="rounded-lg border border-border/60 bg-background/50 px-3 py-2 text-[11px] leading-4">
+            <summary className="cursor-pointer font-semibold text-foreground">
+              Export YouTube cookies using yt-dlp’s official guide
+            </summary>
+            <ol className="mt-2 list-decimal space-y-1.5 pl-4 text-muted-foreground">
+              <li>Use this only when YouTube requires sign-in, such as for age-restricted or members-only videos.</li>
+              <li>Open a new private/incognito window, sign in to YouTube, then visit <code className="break-all text-foreground">https://www.youtube.com/robots.txt</code> in the same tab.</li>
+              <li>Export the <code className="text-foreground">youtube.com</code> cookies with <strong className="text-foreground">Get cookies.txt LOCALLY</strong> for Chrome, or <a className="text-primary underline" href="https://addons.mozilla.org/en-US/firefox/addon/cookies-txt/" target="_blank" rel="noopener noreferrer">cookies.txt for Firefox</a>. Avoid similarly named extensions that are not “LOCALLY”.</li>
+              <li>Close that private window after exporting. Do not open the session again; YouTube may rotate its cookies.</li>
+              <li>Paste the exported Mozilla/Netscape-format file below, then save it. Use cookies only when necessary and keep requests moderate; yt-dlp warns account use can lead to temporary or permanent bans.</li>
+            </ol>
+            <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1">
+              <a
+                href="https://github.com/yt-dlp/yt-dlp/wiki/extractors#exporting-youtube-cookies"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 text-primary hover:underline"
+              >
+                yt-dlp Extractors guide <ExternalLink className="h-3 w-3" />
+              </a>
+              <a
+                href="https://github.com/yt-dlp/yt-dlp/wiki/FAQ#how-do-i-pass-cookies-to-yt-dlp"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 text-primary hover:underline"
+              >
+                yt-dlp FAQ <ExternalLink className="h-3 w-3" />
+              </a>
+            </div>
+            <p className="mt-2 break-words text-destructive">
+              Cookies contain your login session. Only paste them into a private, trusted copy of MP3Coffee; never share or commit the file.
+            </p>
+          </details>
+
           <label htmlFor="cookies-file-content" className="block text-xs font-semibold text-foreground">Cookies.txt contents</label>
           <textarea
             id="cookies-file-content"

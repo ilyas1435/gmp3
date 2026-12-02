@@ -14,6 +14,7 @@ const profilePickerSource = await readFile(new URL("../src/components/AudioProfi
 const conversionsHookSource = await readFile(new URL("../src/hooks/use-conversions.ts", import.meta.url), "utf8");
 const archiveDialogSource = await readFile(new URL("../src/components/ArchivePlaylistUploadDialog.tsx", import.meta.url), "utf8");
 const archiveResultsSource = await readFile(new URL("../src/components/ArchiveUploadResults.tsx", import.meta.url), "utf8");
+const cookiesManagerSource = await readFile(new URL("../src/components/CookiesManager.tsx", import.meta.url), "utf8");
 const homeSource = await readFile(new URL("../src/pages/home.tsx", import.meta.url), "utf8");
 
 test("settings tabs expose connection, advanced, Archive.org, cookies and updates destinations", () => {
@@ -147,4 +148,13 @@ test("playlist and YouTube preferences live in Advanced settings, not the conver
   assert.doesNotMatch(homeSource, /<StorageCleanupPanel \/>/);
   assert.doesNotMatch(homeSource, /playlistConcurrency/);
   assert.match(homeSource, /playlistDownloadMode === "all"[\s\S]*?startConversion\(trimmed,[\s\S]*?true\)/);
+});
+
+test("cookies settings link to yt-dlp's official export steps and warn about session safety", () => {
+  assert.match(cookiesManagerSource, /yt-dlp\/yt-dlp\/wiki\/extractors#exporting-youtube-cookies/);
+  assert.match(cookiesManagerSource, /yt-dlp\/yt-dlp\/wiki\/FAQ#how-do-i-pass-cookies-to-yt-dlp/);
+  assert.match(cookiesManagerSource, /youtube\.com\/robots\.txt/);
+  assert.match(cookiesManagerSource, /Get cookies\.txt LOCALLY/);
+  assert.match(cookiesManagerSource, /private\/incognito window/);
+  assert.match(cookiesManagerSource, /never share or commit the file/);
 });
