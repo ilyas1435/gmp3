@@ -2,7 +2,7 @@ import { useEffect, useState, type FormEvent, type MouseEvent } from "react";
 import type { AudioProfile } from "@workspace/api-client-react";
 import { BookmarkPlus, Headphones, Loader2, Trash2 } from "lucide-react";
 import { getAudioProfileColor } from "@/lib/audio-profile-colors";
-import { Select, SelectContent, SelectItem, SelectSeparator, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Select, SelectContent, SelectGroup, SelectItem, SelectSeparator, SelectTrigger, SelectValue } from "@/components/ui/select";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -174,6 +174,34 @@ export function AudioProfilePicker({
             </SelectValue>
           </SelectTrigger>
           <SelectContent align="start" className="max-h-64 min-w-[150px] border-border/70 bg-popover/95 shadow-lg backdrop-blur">
+            <SelectGroup
+              aria-label="Audio profile actions"
+              className="sticky top-0 z-10 flex items-center justify-center gap-1 bg-popover px-2 py-1.5"
+            >
+              <SelectItem
+                value={SAVE_PROFILE_ACTION}
+                aria-label="Save current audio profile"
+                title="Save current audio profile"
+                data-testid="menu-save-audio-profile"
+                className="h-8 w-8 justify-center rounded-md border border-border/60 bg-background/70 px-0 py-1 text-muted-foreground hover:text-foreground"
+              >
+                <BookmarkPlus className="h-4 w-4" aria-hidden="true" />
+                <span className="sr-only">Save current settings</span>
+              </SelectItem>
+              {selectedProfile && (
+                <SelectItem
+                  value={DELETE_PROFILE_ACTION}
+                  aria-label="Delete selected audio profile"
+                  title="Delete selected audio profile"
+                  data-testid="menu-delete-audio-profile"
+                  className="h-8 w-8 justify-center rounded-md border border-border/60 bg-background/70 px-0 py-1 text-muted-foreground hover:text-destructive"
+                >
+                  <Trash2 className="h-4 w-4" aria-hidden="true" />
+                  <span className="sr-only">Delete selected profile</span>
+                </SelectItem>
+              )}
+            </SelectGroup>
+            {profiles.length > 0 && <SelectSeparator className="my-1" />}
             {profiles.map((profile) => (
               <SelectItem key={profile.name} value={`${PROFILE_ITEM_PREFIX}${profile.name}`} data-testid={`option-audio-profile-${profile.name}`} className="py-1.5 pl-2 pr-8 text-xs">
                 <span className="flex min-w-0 items-center gap-1.5">
@@ -182,29 +210,6 @@ export function AudioProfilePicker({
                 </span>
               </SelectItem>
             ))}
-            {profiles.length > 0 && <SelectSeparator className="my-1.5" />}
-            <SelectItem
-              value={SAVE_PROFILE_ACTION}
-              data-testid="menu-save-audio-profile"
-              className="py-1.5 pl-2 pr-8 text-xs text-muted-foreground focus:text-foreground"
-            >
-              <span className="flex items-center gap-2">
-                <BookmarkPlus className="h-3.5 w-3.5" aria-hidden="true" />
-                Save current settings
-              </span>
-            </SelectItem>
-            {selectedProfile && (
-              <SelectItem
-                value={DELETE_PROFILE_ACTION}
-                data-testid="menu-delete-audio-profile"
-                className="py-1.5 pl-2 pr-8 text-xs text-muted-foreground focus:text-destructive"
-              >
-                <span className="flex items-center gap-2">
-                  <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                  Delete selected profile
-                </span>
-              </SelectItem>
-            )}
           </SelectContent>
         </Select>
       </div>
