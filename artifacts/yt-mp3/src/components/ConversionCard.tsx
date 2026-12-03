@@ -1,7 +1,7 @@
 import { useRef, useState } from "react";
 import type { Conversion } from "@workspace/api-client-react";
-import { FileAudio, Download, AlertCircle, CheckCircle2, Loader2, Activity, HardDrive, Archive, ListMusic, CheckCheck, X, Ban, Trash2, Pencil, Check, RotateCw, ChevronRight, Unlink } from "lucide-react";
-import { formatDistanceToNow } from "date-fns";
+import { FileAudio, Download, AlertCircle, CheckCircle2, Loader2, Activity, HardDrive, Archive, CheckCheck, X, Ban, Trash2, Pencil, Check, RotateCw, ChevronRight, Unlink } from "lucide-react";
+import { formatDistanceToNowStrict } from "date-fns";
 
 interface ConversionCardProps {
   conversion: Conversion;
@@ -204,21 +204,6 @@ export function ConversionCard({
                 </div>
               )}
 
-              {conversion.isPlaylist && !editing && (
-                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-primary/10 text-primary text-xs font-semibold flex-shrink-0">
-                  {isGroupArchive ? <Archive className="w-3 h-3" /> : <ListMusic className="w-3 h-3" />}
-                  {isGroupArchive ? "Group ZIP" : "Playlist"}{conversion.itemCount != null
-                    ? hasMissingPlaylistZipItems
-                      ? ` · ${playlistCompletedCount}/${conversion.itemCount}`
-                      : ` · ${conversion.itemCount}`
-                    : ""}
-                </span>
-              )}
-              {isDone && isDownloaded && !editing && (
-                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-muted text-muted-foreground text-xs font-medium flex-shrink-0">
-                  Downloaded
-                </span>
-              )}
               {isCancelled && (
                 <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-muted text-muted-foreground text-xs font-medium flex-shrink-0">
                   Cancelled
@@ -283,7 +268,7 @@ export function ConversionCard({
           </div>
         </div>
 
-        <div className="flex min-w-0 items-center justify-between gap-2">
+        <div className="flex min-w-0 items-center justify-between gap-1">
           <div className="flex min-w-0 flex-wrap items-center justify-start gap-1.5">
           {isDone && (
             <a
@@ -292,7 +277,7 @@ export function ConversionCard({
               download
               onClick={onDownload}
               title={isDownloaded ? "Download again" : conversion.isPlaylist ? "Download ZIP" : "Download MP3"}
-              className={`inline-flex h-8 flex-none items-center justify-center gap-1 px-2 text-[11px] font-semibold rounded-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
+              className={`inline-flex h-8 w-36 flex-none items-center justify-center gap-1 px-2 text-[11px] font-semibold rounded-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
                 isDownloaded
                   ? "bg-muted text-muted-foreground hover:bg-muted/80 border border-border/60"
                   : "bg-primary text-primary-foreground hover:bg-primary/90"
@@ -349,14 +334,25 @@ export function ConversionCard({
               disabled={isDeleting}
               title="Delete this file"
               aria-label="Delete"
-              className="inline-flex h-8 w-8 flex-none items-center justify-center rounded-lg border border-border/60 p-0 text-muted-foreground hover:text-destructive hover:border-destructive/40 hover:bg-destructive/5 disabled:opacity-50 disabled:cursor-not-allowed transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+              className="inline-flex h-8 w-11 flex-none items-center justify-center rounded-lg border border-border/60 p-0 text-muted-foreground hover:text-destructive hover:border-destructive/40 hover:bg-destructive/5 disabled:opacity-50 disabled:cursor-not-allowed transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
             >
               {isDeleting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Trash2 className="w-3.5 h-3.5" />}
             </button>
           )}
           </div>
-          <span className="ml-auto shrink-0 text-right text-[10px] text-muted-foreground/60">
-            {formatDistanceToNow(new Date(conversion.createdAt), { addSuffix: true })}
+          <span className="ml-auto flex shrink-0 items-center gap-1 text-right text-[10px] text-muted-foreground/70">
+            {conversion.isPlaylist && !editing && (
+              <span className="inline-flex items-center gap-1 whitespace-nowrap font-medium text-muted-foreground">
+                {isGroupArchive ? "Group ZIP" : "Playlist"}{conversion.itemCount != null
+                  ? hasMissingPlaylistZipItems
+                    ? ` · ${playlistCompletedCount}/${conversion.itemCount}`
+                    : ` · ${conversion.itemCount}`
+                  : ""}
+              </span>
+            )}
+            <span className="whitespace-nowrap">
+              {formatDistanceToNowStrict(new Date(conversion.createdAt), { addSuffix: true })}
+            </span>
           </span>
         </div>
       </div>

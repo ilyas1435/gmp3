@@ -107,9 +107,11 @@ test("Go button and history actions use the requested compact alignment", () => 
   assert.match(homeSource, /<Archive className="h-4 w-4"/);
   assert.match(conversionCardSource, /rounded-xl p-3 sm:p-3\.5/);
   assert.match(conversionCardSource, /gap-x-2 gap-y-1 text-\[11px\]/);
-  assert.match(conversionCardSource, /items-center justify-between gap-2[\s\S]*?text-right text-\[10px\]/);
-  assert.match(conversionCardSource, /data-testid=\{`button-delete-conversion-\$\{conversion\.id\}`\}[\s\S]*?h-8 w-8 flex-none/);
-  assert.match(conversionCardSource, /data-testid=\{`link-download-conversion-\$\{conversion\.id\}`\}[\s\S]*?h-8 flex-none/);
+  assert.match(conversionCardSource, /items-center justify-between gap-1[\s\S]*?text-right text-\[10px\]/);
+  assert.match(conversionCardSource, /data-testid=\{`button-delete-conversion-\$\{conversion\.id\}`\}[\s\S]*?h-8 w-11 flex-none/);
+  assert.match(conversionCardSource, /data-testid=\{`link-download-conversion-\$\{conversion\.id\}`\}[\s\S]*?h-8 w-36 flex-none/);
+  assert.doesNotMatch(conversionCardSource, />\s*Downloaded\s*</);
+  assert.match(conversionCardSource, /conversion\.isPlaylist && !editing[\s\S]*?Playlist[\s\S]*?formatDistanceToNow/);
 });
 
 test("idle disk status does not poll or reload the page", () => {
