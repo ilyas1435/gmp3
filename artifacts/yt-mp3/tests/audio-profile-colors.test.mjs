@@ -1,31 +1,22 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {
-  AUDIO_PROFILE_COLORS,
-  createAudioProfileColor,
-  getAudioProfileColor,
-} from "../src/lib/audio-profile-colors.ts";
+import { getAudioProfileColor } from "../src/lib/audio-profile-colors.ts";
 
-test("a saved profile color takes precedence and survives a reload-shaped copy", () => {
-  const saved = { name: "Music", color: "#2563eb" };
-  const reloaded = JSON.parse(JSON.stringify(saved));
-  assert.equal(getAudioProfileColor(reloaded), saved.color);
+test("profile colors reflect quality from green at low bitrate to red at high bitrate", () => {
+  assert.equal(getAudioProfileColor({ bitrate: 24 }), "#22c55e");
+  assert.equal(getAudioProfileColor({ bitrate: 64 }), "#14b8a6");
+  assert.equal(getAudioProfileColor({ bitrate: 128 }), "#3b82f6");
+  assert.equal(getAudioProfileColor({ bitrate: 192 }), "#f59e0b");
+  assert.equal(getAudioProfileColor({ bitrate: 320 }), "#ef4444");
 });
 
-test("older profiles receive a stable name-based fallback color", () => {
-  const oldProfile = { name: "Voice" };
-  const restored = JSON.parse(JSON.stringify(oldProfile));
-  assert.equal(getAudioProfileColor(oldProfile), getAudioProfileColor(restored));
-  assert.ok(AUDIO_PROFILE_COLORS.includes(getAudioProfileColor(oldProfile)));
+test("stored random colors do not override the bitrate quality color", () => {
+  const profile = { bitrate: 128, color: "#ff00ff" };
+  assert.equal(getAudioProfileColor(profile), "#3b82f6");
+  assert.equal(getAudioProfileColor(JSON.parse(JSON.stringify(profile))), "#3b82f6");
 });
 
-test("new colors are chosen from unused palette colors when possible", () => {
-  const usedColors = AUDIO_PROFILE_COLORS.slice(0, 3);
-  const nextColor = createAudioProfileColor([...usedColors]);
-  assert.ok(AUDIO_PROFILE_COLORS.includes(nextColor));
-  assert.ok(!usedColors.includes(nextColor));
-});
-
-test("palette colors remain available after the full palette is used", () => {
-  assert.ok(AUDIO_PROFILE_COLORS.includes(createAudioProfileColor([...AUDIO_PROFILE_COLORS])));
+test("equal bitrates always use the same color regardless of profile name", () => {
+  assert.equal(getAudioProfileColor({ bitrate: 64 }), getAudioProfileColor({ bitrate: 64 }));
+  assert.notEqual(getAudioProfileColor({ bitrate: 32 }), getAudioProfileColor({ bitrate: 320 }));
 });

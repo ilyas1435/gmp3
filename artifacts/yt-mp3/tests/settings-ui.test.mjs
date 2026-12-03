@@ -11,6 +11,9 @@ const settingsSource = await readFile(new URL("../src/pages/settings.tsx", impor
 const advancedSettingsSource = await readFile(new URL("../src/components/AdvancedSettingsPanel.tsx", import.meta.url), "utf8");
 const updatePanelSource = await readFile(new URL("../src/components/UpdatePanel.tsx", import.meta.url), "utf8");
 const profilePickerSource = await readFile(new URL("../src/components/AudioProfilePicker.tsx", import.meta.url), "utf8");
+const profileActionsSource = await readFile(new URL("../src/components/AudioProfileActions.tsx", import.meta.url), "utf8");
+const archiveAccountSource = await readFile(new URL("../src/components/ArchiveAccountLinkSettings.tsx", import.meta.url), "utf8");
+const conversionCardSource = await readFile(new URL("../src/components/ConversionCard.tsx", import.meta.url), "utf8");
 const conversionsHookSource = await readFile(new URL("../src/hooks/use-conversions.ts", import.meta.url), "utf8");
 const archiveDialogSource = await readFile(new URL("../src/components/ArchivePlaylistUploadDialog.tsx", import.meta.url), "utf8");
 const archiveResultsSource = await readFile(new URL("../src/components/ArchiveUploadResults.tsx", import.meta.url), "utf8");
@@ -77,11 +80,31 @@ test("settings and update cards use compact sizing and wrap long errors", () => 
 });
 
 test("audio profiles sit on the left and use compact colored headphone icons", () => {
-  assert.match(homeSource, /mb-2 flex flex-wrap items-center justify-start/);
+  assert.match(homeSource, /mb-2 flex min-w-0 flex-nowrap items-center gap-2/);
   assert.match(profilePickerSource, /Headphones/);
   assert.match(profilePickerSource, /SelectContent align="start"/);
   assert.match(profilePickerSource, /ProfileHeadphoneIcon profile=\{profile\}/);
-  assert.doesNotMatch(profilePickerSource, /rounded-full.*getAudioProfileColor/);
+  assert.match(profilePickerSource, /max-h-56 min-w-\[150px\].*bg-popover shadow-sm/);
+  assert.doesNotMatch(profilePickerSource, /backdrop-blur|BookmarkPlus|Trash2/);
+  assert.match(homeSource, /showAdvanced && \([\s\S]*?<AudioProfileActions/);
+  assert.match(profileActionsSource, /aria-label="Save current audio profile"/);
+  assert.match(profileActionsSource, /aria-label=\{`Delete \$\{selectedProfile\.name\} audio profile`\}/);
+  assert.match(homeSource, /button-toggle-advanced-settings/);
+});
+
+test("Archive account link editing is inside the Archive settings tab", () => {
+  assert.match(settingsSource, /value="archive"[\s\S]*?<ArchiveAccountLinkSettings \/>[\s\S]*?<ArchiveManager defaultOpen \/>/);
+  assert.match(archiveAccountSource, /data-testid="input-archive-account-link"/);
+  assert.match(archiveAccountSource, /data-testid="button-save-archive-account-link"/);
+  assert.doesNotMatch(homeSource, /button-edit-archive-account-link/);
+});
+
+test("conversion button is icon-only and history cards use compact spacing", () => {
+  assert.match(homeSource, /aria-label=\{submittedUrlCount > 1 \? "Convert links to ZIP" : "Convert to MP3"\}/);
+  assert.match(homeSource, /<Headphones className="mx-auto h-4 w-4"/);
+  assert.match(homeSource, /<Archive className="mx-auto h-4 w-4"/);
+  assert.match(conversionCardSource, /rounded-xl p-3 sm:p-3\.5/);
+  assert.match(conversionCardSource, /gap-x-2 gap-y-1 text-\[11px\]/);
 });
 
 test("idle disk status does not poll or reload the page", () => {

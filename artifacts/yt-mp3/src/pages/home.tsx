@@ -22,18 +22,20 @@ import { ConversionCard } from "@/components/ConversionCard";
 import { ConversionGroupSection, ColorPicker } from "@/components/ConversionGroupSection";
 import { BrandMark } from "@/components/BrandMark";
 import { ArchivePlaylistUploadDialog, type ArchivePlaylistMetadata } from "@/components/ArchivePlaylistUploadDialog";
+import { AudioProfileActions } from "@/components/AudioProfileActions";
 import { ArchiveUploadResults } from "@/components/ArchiveUploadResults";
 import { useConversionGroups, useCreateGroup, useUpdateGroup, useDissolveGroup, useDeleteGroupContents, useArchiveGroup, errorMessage, GROUP_COLORS } from "@/hooks/use-conversion-groups";
 import { getVisibleHistoryIds, removeHiddenGroupSelections, toggleGroupSelection, updateExpandedGroupIds } from "@/lib/history-group-visibility";
 import { AudioProfilePicker } from "@/components/AudioProfilePicker";
-import { createAudioProfileColor, getAudioProfileColor } from "@/lib/audio-profile-colors";
+import { getAudioProfileColor } from "@/lib/audio-profile-colors";
+import { getArchiveAccountUrl } from "@/lib/archive-account-link";
 import { shouldNotifyArchiveTerminalStatus } from "@/lib/archive-terminal-notice";
 import { getDiskSpaceDisplay } from "@/lib/disk-space-display";
 import { parseConversionUrls } from "@/lib/conversion-urls";
 import {
   Loader2, Music, Settings2, Link2, ChevronDown, History, ListVideo,
   HardDrive, Trash2, Download, X, CheckSquare, Square, CheckCheck, Archive,
-  ExternalLink, Pencil, Check, Moon, Sun, Languages, Clock3, TrendingUp, FolderPlus, FolderOpen, AlertCircle,
+  Headphones, ExternalLink, Moon, Sun, Languages, Clock3, TrendingUp, FolderPlus, FolderOpen, AlertCircle,
 } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { Link } from "wouter";
@@ -63,8 +65,6 @@ function formatBytes(bytes: number): string {
 
 const DOWNLOADED_KEY = "mp3conv-downloaded";
 const LAST_IA_URL_KEY = "mp3conv-last-ia-url";
-const IA_ACCOUNT_URL_KEY = "mp3conv-ia-account-url";
-const DEFAULT_IA_ACCOUNT_URL = "https://archive.org/details/@ilyas143555";
 
 function loadDownloaded(): Set<number> {
   try {
@@ -128,6 +128,7 @@ export default function Home() {
   const [audioLanguage, setAudioLanguage] = useState<string>("original");
   const [playlistDownloadMode, setPlaylistDownloadMode] = useState<PlaylistDownloadMode>("all");
   const [audioProfiles, setAudioProfiles] = useState<AudioProfile[]>([]);
+  const [selectedAudioProfileName, setSelectedAudioProfileName] = useState("");
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [confirmDeleteKey, setConfirmDeleteKey] = useState<string | null>(null);
   const [downloadedIds, setDownloadedIds] = useState<Set<number>>(loadDownloaded);
@@ -141,11 +142,7 @@ export default function Home() {
     && parsedChannelLimit > 0;
   const [isLoadingChannel, setIsLoadingChannel] = useState(false);
   const [lastIaUrl, setLastIaUrl] = useState<string>(() => localStorage.getItem(LAST_IA_URL_KEY) ?? "");
-  const [iaAccountUrl, setIaAccountUrl] = useState<string>(
-    () => localStorage.getItem(IA_ACCOUNT_URL_KEY) ?? DEFAULT_IA_ACCOUNT_URL,
-  );
-  const [editingIaUrl, setEditingIaUrl] = useState(false);
-  const [iaUrlDraft, setIaUrlDraft] = useState("");
+  const [iaAccountUrl] = useState<string>(getArchiveAccountUrl);
 
   // Apply DB settings once loaded (one-time hydration)
   useEffect(() => {
@@ -201,11 +198,7 @@ export default function Home() {
       channels: channels as AudioProfile["channels"],
       speed: speed as AudioProfile["speed"],
       audioLanguage,
-      color: audioProfiles[matchingIndex]?.color ?? createAudioProfileColor(
-        audioProfiles
-          .filter((_, index) => index !== matchingIndex)
-          .map(getAudioProfileColor),
-      ),
+      color: getAudioProfileColor({ bitrate }),
     };
     const nextProfiles = [...audioProfiles];
     if (matchingIndex >= 0) nextProfiles[matchingIndex] = profile;
@@ -222,6 +215,16 @@ export default function Home() {
     await saveSettingsMutation.mutateAsync({ data: { audioProfiles: nextProfiles } });
     setAudioProfiles(nextProfiles);
   };
+
+  const selectedAudioProfile = audioProfiles.find(
+    (profile) => profile.name === selectedAudioProfileName
+      && profile.bitrate === bitrate
+      && profile.bitrateType === bitrateType
+      && profile.sampleRate === sampleRate
+      && profile.channels === channels
+      && profile.speed === speed
+      && profile.audioLanguage === audioLanguage,
+  );
 
   const applyAudioProfile = (profile: AudioProfile) => {
     setBitrate(profile.bitrate);
@@ -923,10 +926,10 @@ export default function Home() {
             <AudioProfilePicker
               profiles={audioProfiles}
               current={{ bitrate, bitrateType, sampleRate, channels, speed, audioLanguage }}
+              selectedProfileName={selectedAudioProfileName}
+              onSelectedProfileNameChange={setSelectedAudioProfileName}
               isLoading={!settingsLoaded}
               onSelect={applyAudioProfile}
-              onSave={saveAudioProfile}
-              onDelete={deleteAudioProfile}
             />
           </div>
           <form onSubmit={handleSubmit} aria-label="Convert a link" data-testid="form-conversion">
@@ -952,11 +955,17 @@ export default function Home() {
               <button
                 type="submit"
                 data-testid="button-start-conversion"
+                aria-label={submittedUrlCount > 1 ? "Convert links to ZIP" : "Convert to MP3"}
+                title={submittedUrlCount > 1 ? "Convert links to ZIP" : "Convert to MP3"}
                 disabled={isPending || isChecking || !url.trim()}
-                className="w-full sm:w-auto min-h-11 px-5 py-2.5 sm:py-3 rounded-xl font-semibold bg-primary text-primary-foreground hover:bg-primary/90 disabled:opacity-50 disabled:cursor-not-allowed transition-colors flex items-center justify-center gap-2 text-sm flex-shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2"
+                className="h-11 w-11 shrink-0 self-end rounded-xl bg-primary p-0 font-semibold text-primary-foreground transition-colors hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2"
               >
-                {(isPending || isChecking) ? <Loader2 className="w-4 h-4 animate-spin" /> : null}
-                {submittedUrlCount > 1 ? "Convert to ZIP" : "Convert to MP3"}
+                {(isPending || isChecking)
+                  ? <Loader2 className="mx-auto h-4 w-4 animate-spin" aria-hidden="true" />
+                  : submittedUrlCount > 1
+                    ? <Archive className="mx-auto h-4 w-4" aria-hidden="true" />
+                    : <Headphones className="mx-auto h-4 w-4" aria-hidden="true" />}
+                <span className="sr-only">{submittedUrlCount > 1 ? "Convert links to ZIP" : "Convert to MP3"}</span>
               </button>
             </div>
             <div className="flex flex-wrap items-center justify-end gap-2 mt-2 text-xs text-muted-foreground">
@@ -968,18 +977,29 @@ export default function Home() {
             </div>
 
             {/* Advanced toggle */}
-            <button
-              type="button"
-              onClick={() => setShowAdvanced(!showAdvanced)}
-              aria-expanded={showAdvanced}
-              aria-controls={showAdvanced ? "advanced-settings" : undefined}
-              data-testid="button-toggle-advanced-settings"
-              className="mt-2 flex items-center gap-1.5 rounded-lg py-1.5 pr-2 text-sm font-medium text-muted-foreground hover:text-foreground transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
-            >
-              <Settings2 className="w-3.5 h-3.5" />
-              {showAdvanced ? "Hide" : "Show"} settings
-              <ChevronDown className={`w-3.5 h-3.5 transition-transform ${showAdvanced ? "rotate-180" : ""}`} />
-            </button>
+            <div className="mt-2 flex items-center gap-2">
+              {showAdvanced && (
+                <AudioProfileActions
+                  selectedProfile={selectedAudioProfile}
+                  isLoading={!settingsLoaded}
+                  onSave={saveAudioProfile}
+                  onDelete={deleteAudioProfile}
+                  onSelectedProfileNameChange={setSelectedAudioProfileName}
+                />
+              )}
+              <button
+                type="button"
+                onClick={() => setShowAdvanced(!showAdvanced)}
+                aria-expanded={showAdvanced}
+                aria-controls={showAdvanced ? "advanced-settings" : undefined}
+                data-testid="button-toggle-advanced-settings"
+                className="flex items-center gap-1.5 rounded-lg py-1.5 pr-2 text-sm font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+              >
+                <Settings2 className="w-3.5 h-3.5" />
+                {showAdvanced ? "Hide" : "Show"} settings
+                <ChevronDown className={`w-3.5 h-3.5 transition-transform ${showAdvanced ? "rotate-180" : ""}`} />
+              </button>
+            </div>
 
             {showAdvanced && (
                 <div id="advanced-settings" className="mt-2 grid grid-cols-2 gap-2 border-t border-border/50 pt-2.5 sm:grid-cols-3 lg:grid-cols-6">
@@ -1613,68 +1633,21 @@ export default function Home() {
           </div>
         )}
 
-        {/* Footer — Archive.org account link (editable) */}
+        {/* Archive account link is managed in Settings → Archive */}
         <footer className="mt-12 pt-6 border-t border-border/40 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-muted-foreground">
           <div className="flex items-center gap-3 flex-wrap">
             <Archive className="w-3.5 h-3.5 flex-shrink-0" />
-            {editingIaUrl ? (
-              <form
-                className="flex items-center gap-1.5"
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  const trimmed = iaUrlDraft.trim();
-                  if (trimmed) {
-                    setIaAccountUrl(trimmed);
-                    localStorage.setItem(IA_ACCOUNT_URL_KEY, trimmed);
-                  }
-                  setEditingIaUrl(false);
-                }}
-              >
-                <input
-                  data-testid="input-archive-account-link"
-                  autoFocus
-                  type="url"
-                  value={iaUrlDraft}
-                  onChange={(e) => setIaUrlDraft(e.target.value)}
-                  placeholder="https://archive.org/details/@username"
-                  className="w-64 px-2 py-0.5 rounded border border-border bg-background text-xs text-foreground focus:outline-none focus:border-primary"
-                />
-                <button type="submit" data-testid="button-save-archive-account-link" className="text-primary hover:text-primary/80 p-0.5" title="Save">
-                  <Check className="w-3.5 h-3.5" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setEditingIaUrl(false)}
-                  data-testid="button-cancel-archive-account-link"
-                  className="hover:text-foreground p-0.5"
-                  title="Cancel"
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
-              </form>
-            ) : (
-              <div className="flex items-center gap-1.5">
-                <a
-                  href={iaAccountUrl}
-                  data-testid="link-archive-account"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="flex items-center gap-1 hover:text-amber-600 transition-colors"
-                >
-                  Archive.org Account
-                  <ExternalLink className="w-3 h-3" />
-                </a>
-                <button
-                  onClick={() => { setIaUrlDraft(iaAccountUrl); setEditingIaUrl(true); }}
-                  data-testid="button-edit-archive-account-link"
-                  className="hover:text-foreground p-0.5 rounded transition-colors"
-                  title="Edit Archive.org account link"
-                >
-                  <Pencil className="w-3 h-3" />
-                </button>
-              </div>
-            )}
-            {lastIaUrl && !editingIaUrl && (
+            <a
+              href={iaAccountUrl}
+              data-testid="link-archive-account"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="flex items-center gap-1 hover:text-amber-600 transition-colors"
+            >
+              Archive.org Account
+              <ExternalLink className="w-3 h-3" />
+            </a>
+            {lastIaUrl && (
               <a
                 href={lastIaUrl}
                 data-testid="link-last-archive-upload"

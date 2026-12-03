@@ -26,7 +26,7 @@ test("browser title and favicon use the MP3Coffee identity", () => {
 
 test("home and settings headers share the reusable SVG mark and brand name", () => {
   assert.match(home, /<BrandMark className="h-9 w-9 shrink-0" \/>/);
-  assert.match(settings, /<BrandMark className="h-9 w-9 shrink-0" \/>/);
+  assert.match(settings, /<BrandMark className="h-8 w-8 shrink-0" \/>/);
   assert.match(home, /<h1[^>]*>MP3Coffee<\/h1>/);
   assert.match(settings, /tracking-tight">MP3Coffee<\/span>/);
   assert.match(mark, /<svg[\s\S]*?viewBox="0 0 48 48"[\s\S]*?aria-hidden="true"/);

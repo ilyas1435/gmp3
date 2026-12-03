@@ -109,8 +109,8 @@ export function ConversionCard({
   const channelLabel = conversion.channels === 1 ? "Mono" : "Stereo";
 
   const cardClass = (isDone && isDownloaded) || isCancelled
-    ? "bg-card rounded-2xl p-4 sm:p-5 border border-border/40 opacity-70"
-    : "bg-card rounded-2xl p-4 sm:p-5 border border-border/60";
+    ? "bg-card rounded-xl p-3 sm:p-3.5 border border-border/40 opacity-70"
+    : "bg-card rounded-xl p-3 sm:p-3.5 border border-border/60";
 
   const iconBg = isDone
     ? isDownloaded
@@ -132,32 +132,32 @@ export function ConversionCard({
 
   return (
     <div className={cardClass} data-testid={`conversion-card-${conversion.id}`}>
-      <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
+      <div className="flex flex-col justify-between gap-2 sm:flex-row sm:items-start">
 
-        <div className="flex items-start gap-4 flex-1 min-w-0">
+        <div className="flex min-w-0 flex-1 items-start gap-2.5">
           {showCheckbox && (
-            <label className="flex items-center justify-center pt-3 cursor-pointer flex-shrink-0" title={selected ? "Deselect" : "Select"}>
+            <label className="flex flex-shrink-0 cursor-pointer items-center justify-center pt-2" title={selected ? "Deselect" : "Select"}>
               <input
                 type="checkbox"
                 checked={selected}
                 onChange={onToggleSelect}
                 data-testid={`checkbox-select-conversion-${conversion.id}`}
-                className="w-5 h-5 rounded-md border-2 border-border accent-primary cursor-pointer"
+                className="h-4 w-4 cursor-pointer rounded border-2 border-border accent-primary"
               />
             </label>
           )}
-          <div className={`p-2.5 rounded-xl flex-shrink-0 ${iconBg}`} aria-hidden="true">
+          <div className={`flex-shrink-0 rounded-lg p-2 ${iconBg}`} aria-hidden="true">
             {isDone
               ? (isDownloaded
-                  ? <CheckCheck className="w-5 h-5" />
+                  ? <CheckCheck className="h-4 w-4" />
                   : conversion.isPlaylist
-                  ? <Archive className="w-5 h-5" />
-                  : <CheckCircle2 className="w-5 h-5" />)
+                  ? <Archive className="h-4 w-4" />
+                  : <CheckCircle2 className="h-4 w-4" />)
               : isError
-              ? <AlertCircle className="w-5 h-5" />
+              ? <AlertCircle className="h-4 w-4" />
               : isCancelled
-              ? <Ban className="w-5 h-5" />
-              : <Loader2 className="w-5 h-5 animate-spin" />}
+              ? <Ban className="h-4 w-4" />
+              : <Loader2 className="h-4 w-4 animate-spin" />}
           </div>
 
           <div className="flex-1 min-w-0 pt-0.5">
@@ -226,21 +226,21 @@ export function ConversionCard({
               )}
             </div>
 
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 mt-2 text-xs sm:text-sm text-muted-foreground">
-              <span className="flex items-center gap-1.5" title="Bitrate">
-                <FileAudio className="w-3.5 h-3.5" />
+            <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-muted-foreground">
+              <span className="flex items-center gap-1" title="Bitrate">
+                <FileAudio className="h-3 w-3" />
                 {conversion.bitrate} kbps ({bitrateLabel})
               </span>
-              <span className="flex items-center gap-1.5" title="Sample Rate">
+              <span className="flex items-center gap-1" title="Sample Rate">
                 {conversion.sampleRate} Hz
               </span>
-              <span className="flex items-center gap-1.5" title="Channels">
-                <Activity className="w-3.5 h-3.5" />
+              <span className="flex items-center gap-1" title="Channels">
+                <Activity className="h-3 w-3" />
                 {channelLabel}
               </span>
               {isDone && conversion.fileSizeBytes != null && (
-                <span className="flex items-center gap-1.5 font-medium text-foreground/70" title="File Size">
-                  <HardDrive className="w-3.5 h-3.5" />
+                <span className="flex items-center gap-1 font-medium text-foreground/70" title="File Size">
+                  <HardDrive className="h-3 w-3" />
                   {formatBytes(conversion.fileSizeBytes)}
                 </span>
               )}

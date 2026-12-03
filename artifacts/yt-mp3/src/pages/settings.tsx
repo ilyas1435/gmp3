@@ -20,6 +20,7 @@ import { useSettings, useSaveSettings } from "@/hooks/use-conversions";
 import { BrandMark } from "@/components/BrandMark";
 import UpdatePanel from "@/components/UpdatePanel";
 import { ArchiveManager } from "@/components/ArchiveManager";
+import { ArchiveAccountLinkSettings } from "@/components/ArchiveAccountLinkSettings";
 import { CookiesManager } from "@/components/CookiesManager";
 import { AdvancedSettingsPanel } from "@/components/AdvancedSettingsPanel";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -412,6 +413,7 @@ export default function Settings() {
               <h2 className="text-base font-bold tracking-tight">Archive.org backup</h2>
               <p className="text-[11px] leading-4 text-muted-foreground">Manage the credentials used when you back up audio files.</p>
             </section>
+            <ArchiveAccountLinkSettings />
             <ArchiveManager defaultOpen />
           </TabsContent>
 
