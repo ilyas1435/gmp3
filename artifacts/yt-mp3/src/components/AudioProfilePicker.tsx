@@ -2,7 +2,7 @@ import { useEffect, useState, type FormEvent, type MouseEvent } from "react";
 import type { AudioProfile } from "@workspace/api-client-react";
 import { BookmarkPlus, Headphones, Loader2, Trash2 } from "lucide-react";
 import { getAudioProfileColor } from "@/lib/audio-profile-colors";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Select, SelectContent, SelectItem, SelectSeparator, SelectTrigger, SelectValue } from "@/components/ui/select";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -52,6 +52,10 @@ function sameAudioSettings(profile: AudioProfile, current: AudioProfileValues) {
 function describeError(error: unknown) {
   return error instanceof Error ? error.message : "Could not save the audio profile.";
 }
+
+const PROFILE_ITEM_PREFIX = "profile:";
+const SAVE_PROFILE_ACTION = "action:save-profile";
+const DELETE_PROFILE_ACTION = "action:delete-profile";
 
 export function AudioProfilePicker({
   profiles,
@@ -133,9 +137,20 @@ export function AudioProfilePicker({
       <div className="flex shrink-0 items-center gap-1.5" data-testid="audio-profile-picker">
         <label className="sr-only" htmlFor="audio-profile-select">Audio profile</label>
         <Select
-          value={selectedProfile?.name ?? ""}
-          disabled={isLoading || profiles.length === 0}
-          onValueChange={(name) => {
+          value={selectedProfile ? `${PROFILE_ITEM_PREFIX}${selectedProfile.name}` : ""}
+          disabled={isLoading}
+          onValueChange={(value) => {
+            if (value === SAVE_PROFILE_ACTION) {
+              setSaveOpen(true);
+              return;
+            }
+            if (value === DELETE_PROFILE_ACTION) {
+              setProfileError("");
+              setDeleteOpen(true);
+              return;
+            }
+            if (!value.startsWith(PROFILE_ITEM_PREFIX)) return;
+            const name = value.slice(PROFILE_ITEM_PREFIX.length);
             const profile = profiles.find((item) => item.name === name);
             if (profile) {
               setSelectedName(profile.name);
@@ -147,7 +162,7 @@ export function AudioProfilePicker({
             id="audio-profile-select"
             aria-label="Choose an audio profile"
             data-testid="select-audio-profile"
-            className="h-8 w-[122px] rounded-lg border-border/70 bg-background px-2 text-[11px] font-medium shadow-sm transition-colors hover:border-primary/40 hover:bg-muted/30 focus:ring-2 focus:ring-primary/20 sm:w-[148px]"
+            className="h-8 w-[112px] rounded-lg border-border/70 bg-background px-2 text-[11px] font-medium shadow-sm transition-colors hover:border-primary/40 hover:bg-muted/30 focus:ring-2 focus:ring-primary/20 sm:w-[136px]"
           >
             <SelectValue placeholder={isLoading ? "Loading…" : "Custom"}>
               {selectedProfile && (
@@ -158,39 +173,40 @@ export function AudioProfilePicker({
               )}
             </SelectValue>
           </SelectTrigger>
-          <SelectContent align="start" className="max-h-64 border-border/70 bg-popover/95 shadow-lg backdrop-blur">
+          <SelectContent align="start" className="max-h-64 min-w-[150px] border-border/70 bg-popover/95 shadow-lg backdrop-blur">
             {profiles.map((profile) => (
-              <SelectItem key={profile.name} value={profile.name} data-testid={`option-audio-profile-${profile.name}`} className="py-1.5 pl-2 pr-8 text-xs">
+              <SelectItem key={profile.name} value={`${PROFILE_ITEM_PREFIX}${profile.name}`} data-testid={`option-audio-profile-${profile.name}`} className="py-1.5 pl-2 pr-8 text-xs">
                 <span className="flex min-w-0 items-center gap-1.5">
                   <ProfileHeadphoneIcon profile={profile} />
                   <span className="truncate">{profile.name}</span>
                 </span>
               </SelectItem>
             ))}
+            {profiles.length > 0 && <SelectSeparator className="my-1.5" />}
+            <SelectItem
+              value={SAVE_PROFILE_ACTION}
+              data-testid="menu-save-audio-profile"
+              className="py-1.5 pl-2 pr-8 text-xs text-muted-foreground focus:text-foreground"
+            >
+              <span className="flex items-center gap-2">
+                <BookmarkPlus className="h-3.5 w-3.5" aria-hidden="true" />
+                Save current settings
+              </span>
+            </SelectItem>
+            {selectedProfile && (
+              <SelectItem
+                value={DELETE_PROFILE_ACTION}
+                data-testid="menu-delete-audio-profile"
+                className="py-1.5 pl-2 pr-8 text-xs text-muted-foreground focus:text-destructive"
+              >
+                <span className="flex items-center gap-2">
+                  <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                  Delete selected profile
+                </span>
+              </SelectItem>
+            )}
           </SelectContent>
         </Select>
-        <button
-          type="button"
-          onClick={() => setSaveOpen(true)}
-          aria-label="Save audio profile"
-          title="Save current audio settings"
-          data-testid="button-save-audio-profile"
-          className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-border/70 text-muted-foreground transition-colors hover:border-primary/40 hover:bg-primary/5 hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
-        >
-          <BookmarkPlus className="h-4 w-4" aria-hidden="true" />
-        </button>
-        {selectedProfile && (
-          <button
-            type="button"
-            onClick={() => { setProfileError(""); setDeleteOpen(true); }}
-            aria-label={`Delete ${selectedProfile.name} audio profile`}
-            title="Delete selected profile"
-            data-testid="button-delete-audio-profile"
-            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-border/70 text-muted-foreground transition-colors hover:border-destructive/40 hover:bg-destructive/5 hover:text-destructive focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
-          >
-            <Trash2 className="h-4 w-4" aria-hidden="true" />
-          </button>
-        )}
       </div>
 
       {profileError && <p role="alert" className="mt-1 text-right text-[11px] text-destructive">{profileError}</p>}

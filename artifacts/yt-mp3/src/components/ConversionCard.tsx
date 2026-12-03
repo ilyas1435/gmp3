@@ -48,7 +48,16 @@ export function ConversionCard({
   const failuresId = `failures-${conversion.id}`;
   const failedCount = conversion.failedItems?.length
     || (isPartialDone ? (conversion.itemCount ?? 0) - (conversion.completedItems?.length ?? 0) : 0);
-  const hasFailureDetails = isError || failedCount > 0 || Boolean(conversion.error);
+  const hasMissingPlaylistZipItems = conversion.isPlaylist
+    && !conversion.youtubeUrl.startsWith("group-archive://")
+    && isDone
+    && failedCount > 0;
+  const playlistTotalCount = conversion.itemCount ?? 0;
+  const playlistCompletedCount = Math.min(
+    playlistTotalCount,
+    Math.max(0, conversion.completedItems?.length ?? playlistTotalCount - failedCount),
+  );
+  const hasFailureDetails = !hasMissingPlaylistZipItems && (isError || failedCount > 0 || Boolean(conversion.error));
   const failureSummary = conversion.status === "done" && conversion.error
     ? "ZIP ready · cleanup warning"
     : isError
@@ -198,7 +207,11 @@ export function ConversionCard({
               {conversion.isPlaylist && !editing && (
                 <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-primary/10 text-primary text-xs font-semibold flex-shrink-0">
                   {isGroupArchive ? <Archive className="w-3 h-3" /> : <ListMusic className="w-3 h-3" />}
-                  {isGroupArchive ? "Group ZIP" : "Playlist"}{conversion.itemCount ? ` · ${conversion.itemCount}` : ""}
+                  {isGroupArchive ? "Group ZIP" : "Playlist"}{conversion.itemCount != null
+                    ? hasMissingPlaylistZipItems
+                      ? ` · ${playlistCompletedCount}/${conversion.itemCount}`
+                      : ` · ${conversion.itemCount}`
+                    : ""}
                 </span>
               )}
               {isDone && isDownloaded && !editing && (
@@ -235,6 +248,41 @@ export function ConversionCard({
                 {formatDistanceToNow(new Date(conversion.createdAt), { addSuffix: true })}
               </span>
             </div>
+            {hasMissingPlaylistZipItems && (
+              <div className="mt-1">
+                <button
+                  type="button"
+                  onClick={() => setShowFailures((visible) => !visible)}
+                  aria-expanded={showFailures}
+                  aria-controls={failuresId}
+                  data-testid={`button-toggle-missing-files-${conversion.id}`}
+                  className="inline-flex items-center gap-1 text-[10px] leading-4 text-muted-foreground/80 transition-colors hover:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary/50"
+                >
+                  <ChevronRight className={`h-3 w-3 transition-transform ${showFailures ? "rotate-90" : ""}`} aria-hidden="true" />
+                  Missing files ({failedCount})
+                </button>
+                {showFailures && (
+                  <ul
+                    id={failuresId}
+                    data-testid={`list-missing-files-${conversion.id}`}
+                    className="mt-1 max-h-28 space-y-0.5 overflow-y-auto pl-4 text-[10px] leading-4 text-muted-foreground/80"
+                  >
+                    {(conversion.failedItems ?? []).length > 0
+                      ? [...(conversion.failedItems ?? [])]
+                        .sort((first, second) => first.index - second.index)
+                        .map((item) => (
+                          <li key={item.index} className="break-all">
+                            {playlistMissingFilename(conversion.id, item.index, item.title)}
+                          </li>
+                        ))
+                      : <li>Missing filenames were not recorded.</li>}
+                    {(conversion.failedItems?.length ?? 0) < failedCount && (
+                      <li>{failedCount - (conversion.failedItems?.length ?? 0)} more missing filename(s) were not recorded.</li>
+                    )}
+                  </ul>
+                )}
+              </div>
+            )}
           </div>
         </div>
 
@@ -400,4 +448,13 @@ export function ConversionCard({
       )}
     </div>
   );
+}
+
+function playlistMissingFilename(operationId: number, index: number, title: string): string {
+  const sanitizedTitle = title
+    .replace(/[<>:"/\\|?*\x00-\x1f]/g, "")
+    .replace(/\s+/g, "_")
+    .slice(0, 180)
+    .trim() || "audio";
+  return `${operationId}_${String(index + 1).padStart(3, "0")}_${sanitizedTitle}.mp3`;
 }

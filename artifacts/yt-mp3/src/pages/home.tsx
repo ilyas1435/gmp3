@@ -912,7 +912,14 @@ export default function Home() {
 
         {/* Convert form */}
         <div className="bg-card border border-border/60 rounded-2xl p-2.5 sm:p-4 mb-3 shadow-sm">
-          <div className="mb-2 flex flex-wrap items-center justify-start gap-x-2 gap-y-1.5">
+          <div className="mb-2 flex min-w-0 flex-nowrap items-center gap-2">
+            <span
+              className="inline-flex min-w-0 flex-1 items-center truncate rounded-full border border-border/50 bg-muted/70 px-2.5 py-1 text-[10px] font-semibold text-muted-foreground sm:text-[11px]"
+              aria-label={`Current output settings: ${bitrate} kbps ${bitrateType.toUpperCase()}, ${sampleRate} hertz, ${channels === 1 ? "mono" : "stereo"}`}
+              title={`MP3 · ${bitrate} kbps · ${sampleRate.toLocaleString()} Hz · ${channels === 1 ? "Mono" : "Stereo"}`}
+            >
+              MP3 · {bitrate} kbps · {sampleRate.toLocaleString()} Hz · {channels === 1 ? "Mono" : "Stereo"}
+            </span>
             <AudioProfilePicker
               profiles={audioProfiles}
               current={{ bitrate, bitrateType, sampleRate, channels, speed, audioLanguage }}
@@ -921,14 +928,6 @@ export default function Home() {
               onSave={saveAudioProfile}
               onDelete={deleteAudioProfile}
             />
-          </div>
-          <div className="mb-2">
-            <span
-              className="inline-flex w-fit items-center rounded-full bg-muted/70 border border-border/50 px-2.5 py-1 text-[11px] font-semibold text-muted-foreground"
-              aria-label={`Current output settings: ${bitrate} kbps ${bitrateType.toUpperCase()}, ${sampleRate} hertz, ${channels === 1 ? "mono" : "stereo"}`}
-            >
-              MP3 · {bitrate} kbps · {sampleRate.toLocaleString()} Hz · {channels === 1 ? "Mono" : "Stereo"}
-            </span>
           </div>
           <form onSubmit={handleSubmit} aria-label="Convert a link" data-testid="form-conversion">
             <div className="flex flex-col sm:flex-row gap-2.5 mb-3">

@@ -62,6 +62,20 @@ import { getDiskSpaceMetrics } from "../lib/disk-space";
 const router: IRouter = Router();
 const playlistRetryReconcileTails = new Map<number, Promise<void>>();
 const playlistRetryZipRefreshBlocked = new Set<number>();
+const CONVERSION_LIST_OMITTED_FIELDS = new Set([
+  "sourceUrls",
+  "sourceEntries",
+  "selectedItems",
+  "outputPath",
+  "zipPath",
+  "downloadServer",
+]);
+
+function toConversionListItem(conversion: Conversion): Record<string, unknown> {
+  return Object.fromEntries(
+    Object.entries(conversion).filter(([key]) => !CONVERSION_LIST_OMITTED_FIELDS.has(key)),
+  );
+}
 
 const UPLOADS_DIR = join(process.cwd(), "uploads");
 if (!existsSync(UPLOADS_DIR)) mkdirSync(UPLOADS_DIR, { recursive: true });
@@ -2471,16 +2485,20 @@ router.get("/disk-space", async (_req, res) => {
 router.get("/conversions", async (_req, res) => {
   const rows = await db.select().from(conversionsTable).orderBy(conversionsTable.createdAt);
   const rowsById = new Map(rows.map((row) => [row.id, row]));
-  for (const child of rows) {
+  const retryChildren = rows.filter((row) => row.retryOfConversionId !== null);
+  let reconciliationMayHaveChangedRows = false;
+  for (const child of retryChildren) {
     const parent = child.retryOfConversionId === null ? undefined : rowsById.get(child.retryOfConversionId);
-    if (parent && playlistRetryNeedsReconciliation(child, parent)) {
-      await reconcileSuccessfulPlaylistRetry(child.id).catch((error) => {
-        logger.warn({ jobId: child.id, err: (error as Error).message }, "Could not reconcile completed playlist retry");
-      });
-    }
+    if (!parent || !playlistRetryNeedsReconciliation(child, parent)) continue;
+    reconciliationMayHaveChangedRows = true;
+    await reconcileSuccessfulPlaylistRetry(child.id).catch((error) => {
+      logger.warn({ jobId: child.id, err: (error as Error).message }, "Could not reconcile completed playlist retry");
+    });
   }
-  const refreshedRows = await db.select().from(conversionsTable).orderBy(conversionsTable.createdAt);
-  res.json(refreshedRows.reverse());
+  const responseRows = reconciliationMayHaveChangedRows
+    ? await db.select().from(conversionsTable).orderBy(conversionsTable.createdAt)
+    : rows;
+  res.json(responseRows.reverse().map(toConversionListItem));
 });
 
 router.post("/conversions", async (req, res) => {
