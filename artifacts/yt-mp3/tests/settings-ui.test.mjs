@@ -86,7 +86,7 @@ test("audio profiles sit on the left and use compact colored headphone icons", (
   assert.match(profilePickerSource, /ProfileHeadphoneIcon profile=\{profile\}/);
   assert.match(profilePickerSource, /max-h-56 min-w-\[150px\].*bg-popover shadow-sm/);
   assert.doesNotMatch(profilePickerSource, /backdrop-blur|BookmarkPlus|Trash2/);
-  assert.match(homeSource, /showAdvanced && \([\s\S]*?<AudioProfileActions/);
+  assert.match(homeSource, /data-testid="button-toggle-advanced-settings"[\s\S]*?showAdvanced && \([\s\S]*?<AudioProfileActions/);
   assert.match(profileActionsSource, /aria-label="Save current audio profile"/);
   assert.match(profileActionsSource, /aria-label=\{`Delete \$\{selectedProfile\.name\} audio profile`\}/);
   assert.match(homeSource, /button-toggle-advanced-settings/);
@@ -99,12 +99,17 @@ test("Archive account link editing is inside the Archive settings tab", () => {
   assert.doesNotMatch(homeSource, /button-edit-archive-account-link/);
 });
 
-test("conversion button is icon-only and history cards use compact spacing", () => {
-  assert.match(homeSource, /aria-label=\{submittedUrlCount > 1 \? "Convert links to ZIP" : "Convert to MP3"\}/);
-  assert.match(homeSource, /<Headphones className="mx-auto h-4 w-4"/);
-  assert.match(homeSource, /<Archive className="mx-auto h-4 w-4"/);
+test("Go button and history actions use the requested compact alignment", () => {
+  assert.match(homeSource, /sm:flex-row-reverse/);
+  assert.match(homeSource, /className="flex h-11 w-\[92px\][^"]*self-start/);
+  assert.match(homeSource, /<span>Go<\/span>/);
+  assert.match(homeSource, /<Headphones className="h-4 w-4"/);
+  assert.match(homeSource, /<Archive className="h-4 w-4"/);
   assert.match(conversionCardSource, /rounded-xl p-3 sm:p-3\.5/);
   assert.match(conversionCardSource, /gap-x-2 gap-y-1 text-\[11px\]/);
+  assert.match(conversionCardSource, /items-center justify-between gap-2[\s\S]*?text-right text-\[10px\]/);
+  assert.match(conversionCardSource, /data-testid=\{`button-delete-conversion-\$\{conversion\.id\}`\}[\s\S]*?h-8 w-8 flex-none/);
+  assert.match(conversionCardSource, /data-testid=\{`link-download-conversion-\$\{conversion\.id\}`\}[\s\S]*?h-8 flex-none/);
 });
 
 test("idle disk status does not poll or reload the page", () => {

@@ -933,7 +933,7 @@ export default function Home() {
             />
           </div>
           <form onSubmit={handleSubmit} aria-label="Convert a link" data-testid="form-conversion">
-            <div className="flex flex-col sm:flex-row gap-2.5 mb-3">
+            <div className="flex flex-col gap-2.5 mb-3 sm:flex-row-reverse">
               <div className="relative flex-1">
                 <div className="absolute inset-y-0 left-3.5 flex items-center pointer-events-none text-muted-foreground">
                   <Link2 className="w-4 h-4" />
@@ -958,14 +958,14 @@ export default function Home() {
                 aria-label={submittedUrlCount > 1 ? "Convert links to ZIP" : "Convert to MP3"}
                 title={submittedUrlCount > 1 ? "Convert links to ZIP" : "Convert to MP3"}
                 disabled={isPending || isChecking || !url.trim()}
-                className="h-11 w-11 shrink-0 self-end rounded-xl bg-primary p-0 font-semibold text-primary-foreground transition-colors hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2"
+                className="flex h-11 w-[92px] shrink-0 self-start items-center justify-center gap-2 rounded-xl bg-primary px-3 font-semibold text-primary-foreground transition-colors hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2"
               >
                 {(isPending || isChecking)
-                  ? <Loader2 className="mx-auto h-4 w-4 animate-spin" aria-hidden="true" />
+                  ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
                   : submittedUrlCount > 1
-                    ? <Archive className="mx-auto h-4 w-4" aria-hidden="true" />
-                    : <Headphones className="mx-auto h-4 w-4" aria-hidden="true" />}
-                <span className="sr-only">{submittedUrlCount > 1 ? "Convert links to ZIP" : "Convert to MP3"}</span>
+                    ? <Archive className="h-4 w-4" aria-hidden="true" />
+                    : <Headphones className="h-4 w-4" aria-hidden="true" />}
+                <span>Go</span>
               </button>
             </div>
             <div className="flex flex-wrap items-center justify-end gap-2 mt-2 text-xs text-muted-foreground">
@@ -977,16 +977,7 @@ export default function Home() {
             </div>
 
             {/* Advanced toggle */}
-            <div className="mt-2 flex items-center gap-2">
-              {showAdvanced && (
-                <AudioProfileActions
-                  selectedProfile={selectedAudioProfile}
-                  isLoading={!settingsLoaded}
-                  onSave={saveAudioProfile}
-                  onDelete={deleteAudioProfile}
-                  onSelectedProfileNameChange={setSelectedAudioProfileName}
-                />
-              )}
+            <div className="mt-2 flex w-full items-center justify-between gap-2">
               <button
                 type="button"
                 onClick={() => setShowAdvanced(!showAdvanced)}
@@ -999,6 +990,15 @@ export default function Home() {
                 {showAdvanced ? "Hide" : "Show"} settings
                 <ChevronDown className={`w-3.5 h-3.5 transition-transform ${showAdvanced ? "rotate-180" : ""}`} />
               </button>
+              {showAdvanced && (
+                <AudioProfileActions
+                  selectedProfile={selectedAudioProfile}
+                  isLoading={!settingsLoaded}
+                  onSave={saveAudioProfile}
+                  onDelete={deleteAudioProfile}
+                  onSelectedProfileNameChange={setSelectedAudioProfileName}
+                />
+              )}
             </div>
 
             {showAdvanced && (

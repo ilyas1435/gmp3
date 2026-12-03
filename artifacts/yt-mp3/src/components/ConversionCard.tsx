@@ -132,7 +132,7 @@ export function ConversionCard({
 
   return (
     <div className={cardClass} data-testid={`conversion-card-${conversion.id}`}>
-      <div className="flex flex-col justify-between gap-2 sm:flex-row sm:items-start">
+      <div className="flex flex-col gap-2">
 
         <div className="flex min-w-0 flex-1 items-start gap-2.5">
           {showCheckbox && (
@@ -244,9 +244,6 @@ export function ConversionCard({
                   {formatBytes(conversion.fileSizeBytes)}
                 </span>
               )}
-              <span className="text-xs text-muted-foreground/60">
-                {formatDistanceToNow(new Date(conversion.createdAt), { addSuffix: true })}
-              </span>
             </div>
             {hasMissingPlaylistZipItems && (
               <div className="mt-1">
@@ -286,7 +283,8 @@ export function ConversionCard({
           </div>
         </div>
 
-        <div className="flex flex-wrap gap-1.5 flex-shrink-0 w-full sm:w-auto sm:flex-nowrap sm:justify-end">
+        <div className="flex min-w-0 items-center justify-between gap-2">
+          <div className="flex min-w-0 flex-wrap items-center justify-start gap-1.5">
           {isDone && (
             <a
               href={`/api/conversions/${conversion.id}/download`}
@@ -294,13 +292,13 @@ export function ConversionCard({
               download
               onClick={onDownload}
               title={isDownloaded ? "Download again" : conversion.isPlaylist ? "Download ZIP" : "Download MP3"}
-              className={`flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
+              className={`inline-flex h-8 flex-none items-center justify-center gap-1 px-2 text-[11px] font-semibold rounded-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
                 isDownloaded
                   ? "bg-muted text-muted-foreground hover:bg-muted/80 border border-border/60"
                   : "bg-primary text-primary-foreground hover:bg-primary/90"
               }`}
             >
-              <Download className="w-3.5 h-3.5" />
+              <Download className="h-3 w-3" />
               {conversion.isPlaylist ? "ZIP" : "MP3"}
             </a>
           )}
@@ -311,7 +309,7 @@ export function ConversionCard({
               data-testid={`button-cancel-conversion-${conversion.id}`}
               disabled={isCancelling}
               title="Cancel conversion"
-              className="flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg border border-border/60 text-muted-foreground hover:text-destructive hover:border-destructive/40 hover:bg-destructive/5 disabled:opacity-50 disabled:cursor-not-allowed transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+              className="inline-flex h-8 flex-none items-center justify-center gap-1 px-2 text-[11px] font-semibold rounded-lg border border-border/60 text-muted-foreground hover:text-destructive hover:border-destructive/40 hover:bg-destructive/5 disabled:opacity-50 disabled:cursor-not-allowed transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
             >
               {isCancelling ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <X className="w-3.5 h-3.5" />}
               Cancel
@@ -324,7 +322,7 @@ export function ConversionCard({
               data-testid={`button-retry-conversion-${conversion.id}`}
               disabled={isRetrying}
               title={isPartialDone ? "Retry unfinished items" : "Retry conversion"}
-              className="flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg border border-border/60 text-primary hover:bg-primary/5 disabled:opacity-50 disabled:cursor-not-allowed transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+              className="inline-flex h-8 flex-none items-center justify-center gap-1 px-2 text-[11px] font-semibold rounded-lg border border-border/60 text-primary hover:bg-primary/5 disabled:opacity-50 disabled:cursor-not-allowed transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
             >
               {isRetrying ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RotateCw className="w-3.5 h-3.5" />}
               Retry
@@ -338,7 +336,7 @@ export function ConversionCard({
               disabled={isRemovingFromGroup}
               title="Remove from group. File is kept."
               aria-label="Remove from group, file kept"
-              className="flex-1 sm:flex-none inline-flex items-center justify-center px-3 py-2 rounded-lg border border-border/60 text-muted-foreground hover:text-foreground hover:bg-muted/60 disabled:opacity-50 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+              className="inline-flex h-8 w-8 flex-none items-center justify-center rounded-lg border border-border/60 p-0 text-muted-foreground hover:text-foreground hover:bg-muted/60 disabled:opacity-50 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
             >
               {isRemovingFromGroup ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Unlink className="w-3.5 h-3.5" />}
             </button>
@@ -351,11 +349,15 @@ export function ConversionCard({
               disabled={isDeleting}
               title="Delete this file"
               aria-label="Delete"
-              className="flex-1 sm:flex-none inline-flex items-center justify-center px-3 py-2 rounded-lg border border-border/60 text-muted-foreground hover:text-destructive hover:border-destructive/40 hover:bg-destructive/5 disabled:opacity-50 disabled:cursor-not-allowed transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+              className="inline-flex h-8 w-8 flex-none items-center justify-center rounded-lg border border-border/60 p-0 text-muted-foreground hover:text-destructive hover:border-destructive/40 hover:bg-destructive/5 disabled:opacity-50 disabled:cursor-not-allowed transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
             >
               {isDeleting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Trash2 className="w-3.5 h-3.5" />}
             </button>
           )}
+          </div>
+          <span className="ml-auto shrink-0 text-right text-[10px] text-muted-foreground/60">
+            {formatDistanceToNow(new Date(conversion.createdAt), { addSuffix: true })}
+          </span>
         </div>
       </div>
 
