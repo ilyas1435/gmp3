@@ -38,7 +38,7 @@ test("size-first sorting picks tiny audio rather than a larger high-quality stre
 import json, sys
 sys.path.insert(0, "bin/yt-dlp")
 from yt_dlp import YoutubeDL
-ydl = YoutubeDL({"quiet": True, "no_warnings": True, "format_sort_force": True, "format_sort": ["+size", "+abr", "+asr", "+tbr"]})
+ydl = YoutubeDL({"quiet": True, "no_warnings": True, "format_sort_force": True, "format_sort": ["size", "abr", "asr", "tbr"]})
 info = {"formats": json.load(sys.stdin)}
 ydl.sort_formats(info)
 pick = ydl.build_format_selector(sys.argv[1])
@@ -143,7 +143,7 @@ test("a requested dub still refuses an unmarked source when its language is miss
 
 test("every selected-language selector ends in original-only filters with no global fallback", () => {
   const selector = buildYouTubeAudioFormat("ar");
-  assert.equal(selector, "bestaudio[language^=ar]/bestaudio[language_preference=10]");
+  assert.equal(selector, "worstaudio[language^=ar]/worstaudio[language_preference=10]");
   assert.doesNotMatch(selector, /(?:^|\/)best(?:\[|$)/);
   assert.doesNotMatch(selector, /language_preference[><]0/);
 });
@@ -151,7 +151,7 @@ test("every selected-language selector ends in original-only filters with no glo
 test("Original mode alone has a final fallback for unlabeled YouTube audio formats", () => {
   assert.equal(
     buildYouTubeAudioFormat("original"),
-    "bestaudio[language_preference=10]/bestaudio[language_preference=5]/bestaudio",
+    "worstaudio[language_preference=10]/worstaudio[language_preference=5]/worstaudio",
   );
 });
 
@@ -186,4 +186,9 @@ test("the video-plus-audio fallback allows the marked original in Original mode"
 
 test("invalid language values are rejected rather than interpolated into yt-dlp selectors", () => {
   assert.throws(() => buildYouTubeAudioFormat("ar]/best"), /Unsupported YouTube audio language/);
+});
+
+test("higher-quality audio recovery explicitly uses bestaudio without combined formats", () => {
+  assert.equal(buildYouTubeAudioFormat("ar", "bestaudio"), "bestaudio[language^=ar]/bestaudio[language_preference=10]");
+  assert.equal(buildYouTubeAudioFormat("original", "bestaudio"), "bestaudio[language_preference=10]/bestaudio[language_preference=5]/bestaudio");
 });

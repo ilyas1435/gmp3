@@ -1,8 +1,8 @@
 const LANGUAGE_TAG = /^[a-z]{2,3}(?:-[a-z0-9]{2,8})*$/i;
 
-function audioChoices(filter: string): string[] {
+function audioChoices(filter: string, preference: "worstaudio" | "bestaudio"): string[] {
   const constraint = filter ? `[${filter}]` : "";
-  return [`bestaudio${constraint}`];
+  return [`${preference}${constraint}`];
 }
 
 function videoAudioChoices(filter: string): string[] {
@@ -16,21 +16,21 @@ function videoAudioChoices(filter: string): string[] {
  * default track and then yt-dlp's ordinary audio choice when YouTube omits
  * track labels. A specific dub request never gets an unfiltered fallback.
  */
-export function buildYouTubeAudioFormat(language: string | null | undefined): string {
+export function buildYouTubeAudioFormat(language: string | null | undefined, preference: "worstaudio" | "bestaudio" = "worstaudio"): string {
   const requested = language?.trim().toLowerCase() || "original";
-  const originalOnly = audioChoices("language_preference=10");
+  const originalOnly = audioChoices("language_preference=10", preference);
   if (requested === "original") {
     return [
       ...originalOnly,
-      ...audioChoices("language_preference=5"),
-      ...audioChoices(""),
+      ...audioChoices("language_preference=5", preference),
+      ...audioChoices("", preference),
     ].join("/");
   }
   if (!LANGUAGE_TAG.test(requested)) {
     throw new Error(`Unsupported YouTube audio language: ${language}`);
   }
   return [
-    ...audioChoices(`language^=${requested}`),
+    ...audioChoices(`language^=${requested}`, preference),
     ...originalOnly,
   ].join("/");
 }

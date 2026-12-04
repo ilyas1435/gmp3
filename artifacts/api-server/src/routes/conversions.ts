@@ -924,7 +924,7 @@ async function downloadSingleAttempt(
     "--no-playlist", "--no-warnings",
     "-f", format,
     ...(isYoutube && formatSelection.prioritizeSmall !== false
-       ? ["--format-sort-force", "-S", "+size,+abr,+asr,+tbr"]
+        ? ["--format-sort-force", "-S", "size,abr,asr,tbr"]
       : []),
     // Download the selected source as-is; FFmpeg encodes the final MP3 once.
     // This avoids a redundant extraction pass and saves both time and disk space.
@@ -1146,7 +1146,7 @@ async function downloadYouTubeBestEffort(
     }> = [
       {
         label: "higher-quality audio",
-        formatSelection: { format: audioFormat, prioritizeSmall: false },
+        formatSelection: { format: buildYouTubeAudioFormat(audioLanguage, "bestaudio"), prioritizeSmall: false },
       },
       ...(allowAudioClientFallback ? [{
         label: "audio-only via compatible player clients",
