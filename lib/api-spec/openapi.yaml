@@ -885,7 +885,7 @@ components:
           type: string
     ConversionStats:
       type: object
-      required: [sourceSizeBytes, outputSizeBytes, elapsedSeconds]
+      required: [sourceSizeBytes, outputSizeBytes, elapsedSeconds, firstAudioSample]
       properties:
         sourceSizeBytes:
           type: [number, "null"]
@@ -893,6 +893,26 @@ components:
           type: [number, "null"]
         elapsedSeconds:
           type: [number, "null"]
+        firstAudioSample:
+          oneOf:
+            - $ref: "#/components/schemas/ConversionSourceSample"
+            - type: "null"
+    ConversionSourceSample:
+      type: object
+      required: [fileName, sourceSizeBytes]
+      properties:
+        fileName:
+          type: string
+        sourceSizeBytes:
+          type: number
+        formatId:
+          type: string
+        codec:
+          type: string
+        bitrateKbps:
+          type: number
+        sampleRateHz:
+          type: number
     Conversion:
       type: object
       properties:

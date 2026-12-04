@@ -1014,6 +1014,17 @@ export const GetConversionStatsResponse = zod.object({
   sourceSizeBytes: zod.number().nullable(),
   outputSizeBytes: zod.number().nullable(),
   elapsedSeconds: zod.number().nullable(),
+  firstAudioSample: zod.union([
+    zod.object({
+      fileName: zod.string(),
+      sourceSizeBytes: zod.number(),
+      formatId: zod.string().optional(),
+      codec: zod.string().optional(),
+      bitrateKbps: zod.number().optional(),
+      sampleRateHz: zod.number().optional(),
+    }),
+    zod.null(),
+  ]),
 });
 
 /**

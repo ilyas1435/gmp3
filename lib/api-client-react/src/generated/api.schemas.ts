@@ -522,6 +522,15 @@ export interface UpdateStatus {
   ytDlpError: string | null;
 }
 
+export interface ConversionSourceSample {
+  fileName: string;
+  sourceSizeBytes: number;
+  formatId?: string;
+  codec?: string;
+  bitrateKbps?: number;
+  sampleRateHz?: number;
+}
+
 export interface ConversionStats {
   /** @nullable */
   sourceSizeBytes: number | null;
@@ -529,6 +538,7 @@ export interface ConversionStats {
   outputSizeBytes: number | null;
   /** @nullable */
   elapsedSeconds: number | null;
+  firstAudioSample: ConversionSourceSample | null;
 }
 
 export type CreateConversionRequestBitrateType =

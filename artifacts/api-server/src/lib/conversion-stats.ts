@@ -1,6 +1,31 @@
+export interface SourceSample {
+  fileName: string;
+  sourceSizeBytes: number;
+  formatId?: string;
+  codec?: string;
+  bitrateKbps?: number;
+  sampleRateHz?: number;
+}
+
 export interface ProcessingStats {
   startedAt: number;
   sources: Record<string, number>;
+  firstAudioSample?: SourceSample | null;
+}
+
+export function parseSourceFormatLine(line: string): Omit<SourceSample, "fileName" | "sourceSizeBytes"> | null {
+  const match = line.match(/^FORMAT_SAMPLE:([^|]*)\|([^|]*)\|([^|]*)\|([^|]*)$/);
+  if (!match) return null;
+  const numberOrUndefined = (value: string) => {
+    const parsed = Number(value);
+    return value && value !== "NA" && Number.isFinite(parsed) ? parsed : undefined;
+  };
+  return {
+    ...(match[1] && match[1] !== "NA" ? { formatId: match[1] } : {}),
+    ...(match[2] && match[2] !== "NA" ? { codec: match[2] } : {}),
+    ...(numberOrUndefined(match[3]) !== undefined ? { bitrateKbps: numberOrUndefined(match[3]) } : {}),
+    ...(numberOrUndefined(match[4]) !== undefined ? { sampleRateHz: numberOrUndefined(match[4]) } : {}),
+  };
 }
 
 export function summarizeConversionStats(row: {
@@ -20,5 +45,6 @@ export function summarizeConversionStats(row: {
     elapsedSeconds: stats && end !== null
       ? Math.max(0, (end - stats.startedAt) / 1000)
       : null,
+    firstAudioSample: stats?.firstAudioSample ?? null,
   };
 }

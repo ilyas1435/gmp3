@@ -5,6 +5,7 @@
  * YouTube to MP3 Converter API
  * OpenAPI spec version: 0.1.0
  */
+import type { ConversionSourceSample } from "./conversionSourceSample";
 
 export interface ConversionStats {
   /** @nullable */
@@ -13,4 +14,5 @@ export interface ConversionStats {
   outputSizeBytes: number | null;
   /** @nullable */
   elapsedSeconds: number | null;
+  firstAudioSample: ConversionSourceSample | null;
 }

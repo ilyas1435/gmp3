@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { summarizeConversionStats } from "../src/lib/conversion-stats.ts";
+import { parseSourceFormatLine, summarizeConversionStats } from "../src/lib/conversion-stats.ts";
 import { shouldTryLargerYouTubeSource } from "../src/lib/youtube-download-recovery.ts";
 import { createStorageCleanupService } from "../src/lib/storage-cleanup.ts";
 import { mkdtempSync, mkdirSync, writeFileSync, existsSync, rmSync } from "node:fs";
@@ -11,9 +11,17 @@ test("statistics sum successful sources and preserve missing historical measurem
   assert.deepEqual(summarizeConversionStats({
     processingStats: { startedAt: 1000, sources: { "001.mp3": 100, "002.mp3": 200 } },
     fileSizeBytes: 80, completedAt: new Date(4500),
-  }), { sourceSizeBytes: 300, outputSizeBytes: 80, elapsedSeconds: 3.5 });
+  }), { sourceSizeBytes: 300, outputSizeBytes: 80, elapsedSeconds: 3.5, firstAudioSample: null });
+  const firstAudioSample = {
+    fileName: "001_track.mp3", sourceSizeBytes: 100, formatId: "251",
+    codec: "opus", bitrateKbps: 32, sampleRateHz: 48000,
+  };
+  assert.deepEqual(summarizeConversionStats({
+    processingStats: { startedAt: 1000, sources: {}, firstAudioSample },
+    fileSizeBytes: 80, completedAt: new Date(4500),
+  }).firstAudioSample, firstAudioSample);
   assert.deepEqual(summarizeConversionStats({ fileSizeBytes: 99, completedAt: new Date() }),
-    { sourceSizeBytes: null, outputSizeBytes: 99, elapsedSeconds: null });
+    { sourceSizeBytes: null, outputSizeBytes: 99, elapsedSeconds: null, firstAudioSample: null });
 });
 
 test("larger YouTube sources are restricted to recoverable source failures", () => {
@@ -23,6 +31,14 @@ test("larger YouTube sources are restricted to recoverable source failures", () 
   for (const message of ["Sign in to confirm", "No space left on device", "Permission denied", "Unknown extraction error", "HTTP Error 403: cookies required"]) {
     assert.equal(shouldTryLargerYouTubeSource(message), false, message);
   }
+});
+
+test("the first source sample parses yt-dlp format, codec, bitrate, and sample rate", () => {
+  assert.deepEqual(parseSourceFormatLine("FORMAT_SAMPLE:251|opus|32|48000"), {
+    formatId: "251", codec: "opus", bitrateKbps: 32, sampleRateHz: 48000,
+  });
+  assert.deepEqual(parseSourceFormatLine("FORMAT_SAMPLE:NA|NA|NA|NA"), {});
+  assert.equal(parseSourceFormatLine("not a format record"), null);
 });
 
 test("cleanup removes raw and partial audio, never completed or active files", () => {

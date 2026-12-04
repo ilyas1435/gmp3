@@ -23,6 +23,7 @@ export * from "./conversionGroup";
 export * from "./conversionGroupInput";
 export * from "./conversionGroupRemoval";
 export * from "./conversionGroupUpdate";
+export * from "./conversionSourceSample";
 export * from "./conversionStats";
 export * from "./conversionStatus";
 export * from "./createConversionRequest";

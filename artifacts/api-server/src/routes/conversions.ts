@@ -20,7 +20,7 @@ import {
   GetConversionStatsResponse,
 } from "@workspace/api-zod";
 import { logger } from "../lib/logger";
-import { summarizeConversionStats } from "../lib/conversion-stats";
+import { parseSourceFormatLine, summarizeConversionStats } from "../lib/conversion-stats";
 import {
   isYouTubeUrl,
   isYouTubeChannelUrl,
@@ -83,16 +83,43 @@ function toConversionListItem(conversion: Conversion): Record<string, unknown> {
 
 // One counter per completed item; no file scans, re-downloads or extra encoding.
 const statsWrites = new Map<number, Promise<void>>();
-async function recordSourceSize(jobId: number, output: string, bytes: number): Promise<void> {
+type SourceFormatSample = {
+  formatId?: string;
+  codec?: string;
+  bitrateKbps?: number;
+  sampleRateHz?: number;
+};
+const sourceFormatByPath = new Map<string, SourceFormatSample>();
+
+function isFirstAudioOutput(output: string): boolean {
+  const name = basename(output);
+  return /^\d+_001_/.test(name)
+    || /^\d+_(?:item|multi|af)0_/.test(name)
+    || !/^\d+_(?:\d{3}_|(?:item|multi|af)\d+_)/.test(name);
+}
+
+function toKbps(value: number): number | undefined {
+  if (!Number.isFinite(value) || value <= 0) return undefined;
+  return value >= 10_000 ? value / 1000 : value;
+}
+
+async function recordSourceSize(jobId: number, output: string, bytes: number, sourceFormat?: SourceFormatSample): Promise<void> {
   const previous = statsWrites.get(jobId) ?? Promise.resolve();
   const write = previous.catch(() => {}).then(async () => {
     const [row] = await db.select().from(conversionsTable).where(eq(conversionsTable.id, jobId));
     if (!row?.processingStats) return;
     const key = basename(output).replace(/\.part\.mp3$/i, ".mp3");
+    const firstAudioSample = row.processingStats.firstAudioSample
+      ?? (isFirstAudioOutput(output) ? {
+        fileName: key,
+        sourceSizeBytes: bytes,
+        ...sourceFormat,
+      } : null);
     await db.update(conversionsTable).set({
       processingStats: {
         ...row.processingStats,
         sources: { ...row.processingStats.sources, [key]: bytes },
+        ...(firstAudioSample ? { firstAudioSample } : {}),
       },
     }).where(eq(conversionsTable.id, jobId));
   });
@@ -909,6 +936,7 @@ async function downloadSingleAttempt(
     // Keep yt-dlp's resumable .part file; it promotes the file only after a
     // successful download, so a restart never treats a partial source as done.
     "--print", "after_move:filepath",
+    "--print", "after_move:FORMAT_SAMPLE:%(format_id)s|%(acodec)s|%(abr)s|%(asr)s",
     "--newline", "--progress",
     "-o", outputTemplate,
     url,
@@ -922,11 +950,13 @@ async function downloadSingleAttempt(
     const checkArgs = isYoutube ? ["--check-formats"] : [];
     const dl = registerProc(jobId, runYtDlp(dlArgs, [...extraArgs, ...downloaderArgs, ...checkArgs]));
     let rawFile = "";
+    let sourceFormat: SourceFormatSample | undefined;
     const allLines: string[] = [];
 
     const handleLine = (line: string) => {
       const t = line.trim();
       if (!t) return;
+      sourceFormat = parseSourceFormatLine(t) ?? sourceFormat;
       if (allLines.length >= 40) allLines.shift();
       allLines.push(t);
       if (onProgress) {
@@ -970,6 +1000,7 @@ async function downloadSingleAttempt(
         reject(new Error(`Downloaded audio file not found. Template: ${outputTemplate}`));
         return;
       }
+      if (sourceFormat) sourceFormatByPath.set(rawFile, sourceFormat);
       resolve(rawFile);
     });
 
@@ -1208,8 +1239,11 @@ async function convertToMp3(
     ff.on("error", reject);
     });
     if (partialOutput !== outputMp3) renameSync(partialOutput, outputMp3);
-    await recordSourceSize(jobId, outputMp3, statSync(rawFile).size);
+    const measuredFormat = sourceFormatByPath.get(rawFile);
+    sourceFormatByPath.delete(rawFile);
+    await recordSourceSize(jobId, outputMp3, statSync(rawFile).size, measuredFormat);
   } catch (error) {
+    sourceFormatByPath.delete(rawFile);
     safeUnlink(partialOutput);
     throw error;
   }
@@ -1529,6 +1563,7 @@ async function pipePipedStreamToMp3(
   outputMp3: string,
   job: { bitrate: number; bitrateType: string; sampleRate: number; channels: number; speed: number },
   onProgress?: (frac: number) => void,
+  sourceFormat?: SourceFormatSample,
 ): Promise<void> {
   const atempo = buildAtempoChain(job.speed);
   const filterArgs = atempo ? ["-filter:a", atempo] : [];
@@ -1583,7 +1618,7 @@ async function pipePipedStreamToMp3(
       ff.on("error", reject);
     })]);
     renameSync(partialOutput, outputMp3);
-    await recordSourceSize(jobId, outputMp3, receivedBytes);
+    await recordSourceSize(jobId, outputMp3, receivedBytes, sourceFormat);
   } catch (error) {
     safeUnlink(partialOutput);
     throw error;
@@ -2250,7 +2285,11 @@ async function runConversionNow(jobId: number, downloadServer = "auto", audioLan
                 const pv = await fetchPipedVideo(ytTrackId);
                 throwIfCancelled(jobId);
                 const audio = pickLowestBitrateAudio(pv.audioStreams);
-                await pipePipedStreamToMp3(jobId, audio.url, pv.duration, outputMp3, job);
+                await pipePipedStreamToMp3(jobId, audio.url, pv.duration, outputMp3, job, undefined, {
+                  formatId: audio.format,
+                  codec: audio.codec,
+                  bitrateKbps: toKbps(audio.bitrate),
+                });
                 throwIfCancelled(jobId);
                 mp3Files[i] = outputMp3;
                 completedItems.add(i);
@@ -2352,6 +2391,10 @@ async function runConversionNow(jobId: number, downloadServer = "auto", audioLan
             db.update(conversionsTable)
               .set({ statusLabel: `Converting... ${Math.round(frac * 100)}%`, progress: Math.round(5 + frac * 93) })
               .where(eq(conversionsTable.id, jobId)).catch(() => {});
+          }, {
+            formatId: audio.format,
+            codec: audio.codec,
+            bitrateKbps: toKbps(audio.bitrate),
           });
           throwIfCancelled(jobId);
           const stat = statSync(finalMp3);

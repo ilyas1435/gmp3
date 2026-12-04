@@ -51,7 +51,18 @@ export interface Conversion {
   outputPath: string | null;
   zipPath: string | null;
   fileSizeBytes: number | null;
-  processingStats?: { startedAt: number; sources: Record<string, number> } | null;
+  processingStats?: {
+    startedAt: number;
+    sources: Record<string, number>;
+    firstAudioSample?: {
+      fileName: string;
+      sourceSizeBytes: number;
+      formatId?: string;
+      codec?: string;
+      bitrateKbps?: number;
+      sampleRateHz?: number;
+    } | null;
+  } | null;
   createdAt: Date;
   completedAt: Date | null;
   error: string | null;

@@ -49,6 +49,19 @@ export function ConversionStatsDialog({ id, title }: { id: number; title: string
               </div>}
             </dl>
           )}
+        {data?.firstAudioSample && (
+          <div className="border-t pt-2 text-xs" data-testid="text-first-audio-sample">
+            <div className="font-semibold">First audio sample</div>
+            <div className="truncate text-muted-foreground" title={data.firstAudioSample.fileName}>{data.firstAudioSample.fileName}</div>
+            <div className="mt-1 flex flex-wrap gap-x-2 text-muted-foreground">
+              <span>{bytes(data.firstAudioSample.sourceSizeBytes)}</span>
+              {data.firstAudioSample.formatId && <span>Format {data.firstAudioSample.formatId}</span>}
+              {data.firstAudioSample.codec && <span>{data.firstAudioSample.codec}</span>}
+              {data.firstAudioSample.bitrateKbps != null && <span>{data.firstAudioSample.bitrateKbps} kbps</span>}
+              {data.firstAudioSample.sampleRateHz != null && <span>{data.firstAudioSample.sampleRateHz} Hz</span>}
+            </div>
+          </div>
+        )}
       </DialogContent>
     </Dialog>
   );
