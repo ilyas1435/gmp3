@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import {
   buildYouTubeAudioFormat,
-  buildYouTubeSmallAudioAttempts,
   buildYouTubeVideoAudioFormat,
 } from "../src/lib/youtube-audio-format.ts";
 
@@ -34,29 +34,12 @@ const audio = (format_id, language, language_preference) => ({
   language, language_preference, abr: 24, filesize: 2400,
 });
 
-test("separate attempts exhaust 139 across eligible tiers before 233 or dynamic 140", () => {
-  const attempts = buildYouTubeSmallAudioAttempts("original");
-  assert.deepEqual(attempts.map((attempt) => attempt.label), ["audio 139", "audio 233", "smallest remaining audio"]);
-  assert.deepEqual(selectWithBundledYtDlp(attempts[0].format, [
-    audio("139", "ar", -1), audio("140", "ar", 10),
-  ]), ["139"]);
-  assert.deepEqual(selectWithBundledYtDlp(attempts[1].format, [
-    audio("233", "ar", -1), audio("140", "ar", 10),
-  ]), ["233"]);
-  assert.deepEqual(selectWithBundledYtDlp(attempts[2].format, [
-    audio("139", "ar", 10), audio("233", "ar", 10), audio("140", "ar", 10),
-  ]), ["140"]);
-});
-
-test("separate fixed candidates retain requested-language and original-only fallback filters", () => {
-  for (const attempt of buildYouTubeSmallAudioAttempts("ar")) {
-    assert.deepEqual(selectWithBundledYtDlp(attempt.format, [
-      audio("139", "fr", -1), audio("233", "fr", -1), audio("140", "fr", -1),
-    ]), []);
-  }
-  assert.deepEqual(selectWithBundledYtDlp(buildYouTubeSmallAudioAttempts("ar")[0].format, [
-    audio("139", "ar-EG", -1), audio("140", "en", 10),
-  ]), ["139"]);
+test("YouTube uses one native smallest-audio attempt without guest or larger-source retries", () => {
+  const source = readFileSync(new URL("../src/routes/conversions.ts", import.meta.url), "utf8");
+  const path = source.slice(source.indexOf("async function downloadYouTubeBestEffort("), source.indexOf("async function convertToMp3("));
+  assert.equal((path.match(/await downloadSingle\(/g) || []).length, 1);
+  assert.doesNotMatch(path, /--no-cookies|bestaudio|buildYouTubeVideoAudioFormat|runYouTubeAudioAttempts|downloadWithIncompleteReadFallback/);
+  assert.doesNotMatch(buildYouTubeAudioFormat("original"), /139|233|ext=m4a|bestaudio/);
 });
 
 test("size-first sorting picks tiny audio rather than a larger high-quality stream", () => {
@@ -78,22 +61,6 @@ print(json.dumps([f["format_id"] for f in pick({"formats": info["formats"], "inc
   assert.deepEqual(selected, ["small-m4a"]);
 });
 
-test("format 139 wins before larger dynamic audio when it is available", () => {
-  const formats = [
-    { ...audio("251", "en", 10), ext: "webm", acodec: "opus", filesize: 32000000 },
-    { ...audio("140", "en", 10), filesize: 26000000 },
-    { ...audio("139", "en", 10), filesize: 14000000 },
-  ];
-  assert.deepEqual(selectWithBundledYtDlp(buildYouTubeAudioFormat("original"), formats), ["139"]);
-});
-
-test("format 233 is the second fixed low-size fallback when 139 is missing", () => {
-  const formats = [
-    { ...audio("251", "en", 10), ext: "webm", acodec: "opus", filesize: 32000000 },
-    { ...audio("233", "en", 10), filesize: 18000000 },
-  ];
-  assert.deepEqual(selectWithBundledYtDlp(buildYouTubeAudioFormat("original"), formats), ["233"]);
-});
 const combined = (format_id, language, language_preference) => ({
   format_id, ext: "mp4", acodec: "mp4a.40.2", vcodec: "avc1",
   url: `https://example.test/${format_id}`,
@@ -188,7 +155,7 @@ test("every selected-language selector ends in original-only filters with no glo
   const selector = buildYouTubeAudioFormat("ar");
   assert.equal(
     selector,
-    "139[language^=ar]/233[language^=ar]/worstaudio[ext=m4a][language^=ar]/worstaudio[language^=ar]/139[language_preference=10]/233[language_preference=10]/worstaudio[ext=m4a][language_preference=10]/worstaudio[language_preference=10]",
+    "worstaudio[language^=ar]/worstaudio[language_preference=10]",
   );
   assert.doesNotMatch(selector, /(?:^|\/)(?:139|233)(?:\/|$)/);
   assert.doesNotMatch(selector, /(?:^|\/)best(?:\[|$)/);
@@ -198,7 +165,7 @@ test("every selected-language selector ends in original-only filters with no glo
 test("Original mode alone has a final fallback for unlabeled YouTube audio formats", () => {
   assert.equal(
     buildYouTubeAudioFormat("original"),
-    "139[language_preference=10]/233[language_preference=10]/worstaudio[ext=m4a][language_preference=10]/worstaudio[language_preference=10]/139[language_preference=5]/233[language_preference=5]/worstaudio[ext=m4a][language_preference=5]/worstaudio[language_preference=5]/139/233/worstaudio[ext=m4a]/worstaudio",
+    "worstaudio[language_preference=10]/worstaudio[language_preference=5]/worstaudio",
   );
 });
 

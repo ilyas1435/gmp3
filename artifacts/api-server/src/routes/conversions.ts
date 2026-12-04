@@ -40,14 +40,9 @@ import { youtubePlaylistQueue } from "../lib/youtube-playlist-queue";
 import { fetchPublicChannelVideos, channelCacheKey, isPublicListingEntry } from "../lib/youtube-channel";
 import {
   buildYouTubeAudioFormat,
-  buildYouTubeSmallAudioAttempts,
-  buildYouTubeVideoAudioFormat,
 } from "../lib/youtube-audio-format";
 import {
   isYtDlpRecoverableNetworkError,
-  shouldTryLargerYouTubeSource,
-  runYouTubeAudioAttempts,
-  shouldRetryYouTubeCandidateWithoutCookies,
   parseYtDlpDownloadProgress,
   YOUTUBE_INCOMPLETE_READ_FALLBACK_ARGS,
 } from "../lib/youtube-download-recovery";
@@ -1111,89 +1106,12 @@ async function downloadYouTubeBestEffort(
   audioFormat: string,
   audioLanguage: string | undefined,
 ): Promise<string> {
-  try {
-    return await runYouTubeAudioAttempts(
-      buildYouTubeSmallAudioAttempts(audioLanguage),
-      async (attempt) => {
-        throwIfCancelled(jobId);
-        discardYtDlpPartialFiles(outputTemplate);
-        logger.info({ jobId, candidate: attempt.label, selector: attempt.format, downloader: "native", jsRuntime: "node" }, "Trying YouTube audio candidate");
-        let file: string;
-        try {
-          file = await downloadWithIncompleteReadFallback(
-            jobId, url, outputTemplate, onProgress, [], audioFormat, { format: attempt.format },
-          );
-        } catch (error) {
-          const reason = error instanceof Error ? error.message : String(error);
-          if (!_cookiesEnabled || !existsSync(COOKIES_FILE) || !shouldRetryYouTubeCandidateWithoutCookies(reason)) throw error;
-          throwIfCancelled(jobId);
-          logger.warn({ jobId, candidate: attempt.label, reason }, "Session cookies may hide this audio format; retrying the same candidate as a guest before increasing size");
-          file = await downloadWithIncompleteReadFallback(
-            jobId, url, outputTemplate, onProgress, ["--no-cookies"], audioFormat, { format: attempt.format },
-          );
-        }
-        logger.info({ jobId, candidate: attempt.label, format: sourceFormatByPath.get(file)?.formatId, bytes: statSync(file).size }, "YouTube audio candidate completed");
-        return file;
-      },
-      (attempt, reason) => {
-        logger.warn({ jobId, candidate: attempt.label, reason }, "YouTube audio candidate failed; considering next eligible format");
-      },
-    );
-  } catch (firstError) {
-    if (activeJobs.get(jobId)?.cancelled) throw firstError;
-    const firstMessage = firstError instanceof Error ? firstError.message : String(firstError);
-    if (firstMessage === "Cancelled") throw firstError;
-    if (isPermanentAvailabilityError(firstMessage)) throw firstError;
-    // Do not download a larger source for cookies, disk, extraction or setup errors.
-    if (!shouldTryLargerYouTubeSource(firstMessage)) throw firstError;
-
-    let lastError: unknown = firstError;
-    const strategies: Array<{
-      label: string;
-      formatSelection: YtDlpFormatSelection;
-    }> = [
-      {
-        label: "higher-quality audio",
-        formatSelection: { format: buildYouTubeAudioFormat(audioLanguage, "bestaudio"), prioritizeSmall: false },
-      },
-      {
-        label: "video plus audio",
-        formatSelection: {
-          format: buildYouTubeVideoAudioFormat(audioLanguage),
-          prioritizeSmall: false,
-        },
-      },
-    ];
-
-    for (const strategy of strategies) {
-      throwIfCancelled(jobId);
-      discardYtDlpPartialFiles(outputTemplate);
-      logger.warn({ jobId, strategy: strategy.label, err: firstMessage }, "Retrying YouTube download with a more compatible source format");
-      try {
-        return await downloadWithIncompleteReadFallback(
-          jobId,
-          url,
-          outputTemplate,
-          onProgress,
-          [],
-          audioFormat,
-          strategy.formatSelection,
-        );
-      } catch (error) {
-        if (activeJobs.get(jobId)?.cancelled || (error instanceof Error && error.message === "Cancelled")) {
-          throw error;
-        }
-        lastError = error;
-        const message = error instanceof Error ? error.message : String(error);
-        if (isPermanentAvailabilityError(message) || !shouldTryLargerYouTubeSource(message)) break;
-      }
-    }
-
-    const lastMessage = lastError instanceof Error ? lastError.message : String(lastError);
-    throw new Error(
-      `YouTube download failed after trying low-size audio, higher-quality audio, and video with audio. Last error: ${lastMessage}`,
-    );
-  }
+  // One extraction with the configured session; never re-fetch for alternate IDs,
+  // switch cookies, or escalate to a larger audio/video source.
+  throwIfCancelled(jobId);
+  const file = await downloadSingle(jobId, url, outputTemplate, onProgress, [], audioFormat);
+  logger.info({ jobId, format: sourceFormatByPath.get(file)?.formatId, bytes: statSync(file).size }, "Smallest eligible YouTube audio downloaded");
+  return file;
 }
 
 async function convertToMp3(
