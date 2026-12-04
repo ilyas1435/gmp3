@@ -7,6 +7,16 @@ YTDLP_BIN="$BIN_DIR/yt-dlp"
 
 mkdir -p "$BIN_DIR"
 
+# Build the optional NewPipeExtractor helper once and cache it outside the repo.
+# If this runtime lacks Java/Maven, existing yt-dlp paths remain available.
+if command -v java >/dev/null 2>&1 && command -v mvn >/dev/null 2>&1; then
+  if ! bash "$SCRIPT_DIR/build-newpipe-helper.sh"; then
+    echo "[setup] NewPipe helper could not be built; YouTube downloads will use yt-dlp."
+  fi
+else
+  echo "[setup] Java/Maven unavailable; YouTube downloads will use yt-dlp only."
+fi
+
 # Use the stable workspace Python runtime. Modern yt-dlp supports Python 3.11+.
 # Only install a stable Python 3 package if the workflow environment has none.
 if ! command -v python3 &>/dev/null; then

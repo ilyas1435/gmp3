@@ -14,8 +14,18 @@ if ! flock -w 240 9; then
   exit 1
 fi
 
-if command -v ffmpeg >/dev/null 2>&1 && command -v aria2c >/dev/null 2>&1 && command -v python3 >/dev/null 2>&1; then
-  echo "ffmpeg, aria2 and Python 3 are ready."
+JAVA_MAJOR=0
+if command -v java >/dev/null 2>&1; then
+  JAVA_MAJOR="$(java -version 2>&1 | sed -nE '1s/.*version "([0-9]+).*/\1/p')"
+  JAVA_MAJOR="${JAVA_MAJOR:-0}"
+fi
+
+if command -v ffmpeg >/dev/null 2>&1 \
+  && command -v aria2c >/dev/null 2>&1 \
+  && command -v python3 >/dev/null 2>&1 \
+  && (( JAVA_MAJOR >= 17 )) \
+  && command -v mvn >/dev/null 2>&1; then
+  echo "ffmpeg, aria2, Python 3, Java and Maven are ready."
   exit 0
 fi
 
@@ -35,9 +45,17 @@ else
 fi
 
 "${APT[@]}" update
-"${APT[@]}" install -y --no-install-recommends ffmpeg aria2 python3
+"${APT[@]}" install -y --no-install-recommends \
+  ffmpeg aria2 python3 openjdk-17-jdk-headless maven
 
 command -v ffmpeg >/dev/null 2>&1
 command -v aria2c >/dev/null 2>&1
 command -v python3 >/dev/null 2>&1
-echo "ffmpeg, aria2 and Python 3 are ready."
+command -v java >/dev/null 2>&1
+command -v mvn >/dev/null 2>&1
+JAVA_MAJOR="$(java -version 2>&1 | sed -nE '1s/.*version "([0-9]+).*/\1/p')"
+if [[ "${JAVA_MAJOR:-0}" -lt 17 ]]; then
+  echo "Java 17 or newer is required to build the NewPipe helper." >&2
+  exit 1
+fi
+echo "ffmpeg, aria2, Python 3, Java and Maven are ready."

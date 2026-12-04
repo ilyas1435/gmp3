@@ -1,6 +1,7 @@
 node_modules/
 **/node_modules/
 **/dist/
+artifacts/api-server/newpipe/target/
 *.tsbuildinfo
 
 artifacts/api-server/bin/yt-dlp

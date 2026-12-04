@@ -84,6 +84,10 @@ git -c core.fileMode=false pull --ff-only origin main
 pnpm install --frozen-lockfile
 bash scripts/cleanup-generated.sh
 bash scripts/configure-cloudshell-startup.sh
+bash scripts/cloudshell-system-dependencies.sh
+if ! bash artifacts/api-server/build-newpipe-helper.sh; then
+  echo "NewPipe helper build failed; gmp3 will continue with yt-dlp for YouTube."
+fi
 
 installed_version="$(tr -d '[:space:]' < VERSION)"
 package_version="$(node -p "require('./package.json').version")"
