@@ -6,21 +6,12 @@ ROOT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 cd "$ROOT_DIR"
 export PATH="$HOME/.local/bin:$PATH"
 
-JAVA_MAJOR=0
-if command -v java >/dev/null 2>&1; then
-  JAVA_MAJOR="$(java -version 2>&1 | sed -nE '1s/.*version "([0-9]+).*/\1/p')"
-  JAVA_MAJOR="${JAVA_MAJOR:-0}"
-fi
-
-if ! command -v ffmpeg >/dev/null 2>&1 \
-  || ! command -v aria2c >/dev/null 2>&1 \
-  || ! command -v mvn >/dev/null 2>&1 \
-  || (( JAVA_MAJOR < 17 )); then
-  echo "Preparing system dependencies (the first Cloud Shell start may take a moment)..."
+if ! command -v ffmpeg >/dev/null 2>&1 || ! command -v aria2c >/dev/null 2>&1; then
+  echo "Preparing ffmpeg and aria2 (the first Cloud Shell start may take a moment)..."
   bash "$SCRIPT_DIR/cloudshell-system-dependencies.sh"
 fi
 
-for command_name in node pnpm python3 ffmpeg aria2c curl java mvn; do
+for command_name in node pnpm python3 ffmpeg aria2c curl; do
   if ! command -v "$command_name" >/dev/null 2>&1; then
     echo "Missing required command: $command_name. Run ./gmp3 install first." >&2
     exit 1

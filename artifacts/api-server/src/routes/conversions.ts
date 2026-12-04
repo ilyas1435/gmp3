@@ -38,7 +38,6 @@ import {
 import { getRandomUserAgent } from "../lib/useragents";
 import { youtubePlaylistQueue } from "../lib/youtube-playlist-queue";
 import { fetchPublicChannelVideos, channelCacheKey, isPublicListingEntry } from "../lib/youtube-channel";
-import { downloadWithNewPipe } from "../lib/youtube-newpipe";
 import {
   buildYouTubeAudioFormat,
   buildYouTubeVideoAudioFormat,
@@ -1127,38 +1126,6 @@ async function downloadYouTubeBestEffort(
   audioLanguage: string | undefined,
   allowAudioClientFallback = true,
 ): Promise<string> {
-  if (allowAudioClientFallback) {
-    const controller = registerAborter(jobId);
-    try {
-      const newPipeResult = await downloadWithNewPipe({
-        url,
-        outputTemplate,
-        cookiesFile: existsSync(COOKIES_FILE) ? COOKIES_FILE : undefined,
-        audioLanguage,
-        signal: controller.signal,
-        onProgress,
-        registerProcess: (process) => registerProc(jobId, process),
-      });
-      sourceFormatByPath.set(newPipeResult.filePath, newPipeResult.sourceFormat);
-      logger.info({
-        jobId,
-        formatId: newPipeResult.sourceFormat.formatId,
-        codec: newPipeResult.sourceFormat.codec,
-        bitrateKbps: newPipeResult.sourceFormat.bitrateKbps,
-        bytes: statSync(newPipeResult.filePath).size,
-      }, "NewPipe selected the smallest compatible YouTube audio stream");
-      return newPipeResult.filePath;
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      if (activeJobs.get(jobId)?.cancelled || message === "Cancelled") {
-        throw new Error("Cancelled");
-      }
-      logger.info({ jobId, err: message }, "NewPipe audio unavailable; continuing with yt-dlp");
-    } finally {
-      releaseAborter(jobId, controller);
-    }
-  }
-
   try {
     return await downloadWithIncompleteReadFallback(
       jobId, url, outputTemplate, onProgress, primaryArgs, audioFormat,

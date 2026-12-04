@@ -55,4 +55,4 @@ trap - EXIT
 echo "Persistent Cloud Shell setup is ready:"
 echo "  pnpm and the gmp3 shortcut use $LOCAL_BIN"
 echo "  PATH is configured in $PROFILE"
-echo "  ffmpeg, aria2, Python 3, Java and Maven are restored at startup via $CUSTOMIZE"
+echo "  ffmpeg, aria2 and Python 3 are installed at Cloud Shell startup via $CUSTOMIZE"

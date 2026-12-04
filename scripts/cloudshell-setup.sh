@@ -47,9 +47,6 @@ if [[ -e "$LOCAL_BIN/gmp3" && ! -L "$LOCAL_BIN/gmp3" ]]; then
 fi
 
 pnpm install --frozen-lockfile
-if ! bash artifacts/api-server/build-newpipe-helper.sh; then
-  echo "NewPipe helper build failed; gmp3 will continue with yt-dlp for YouTube."
-fi
 bash scripts/cleanup-generated.sh
 bash scripts/configure-cloudshell-startup.sh
 ln -sfn "$PWD/gmp3" "$LOCAL_BIN/gmp3"
@@ -59,4 +56,4 @@ echo "gmp3 $(pnpm version:show) is installed."
 echo "The command shortcut is: $LOCAL_BIN/gmp3"
 echo "For this terminal, run: source ~/.bashrc"
 echo "Then start with: gmp3 start"
-echo "On the next Cloud Shell boot, ffmpeg, aria2, Java and Maven are restored automatically."
+echo "On the next Cloud Shell boot, ffmpeg and aria2 are reinstalled automatically."
