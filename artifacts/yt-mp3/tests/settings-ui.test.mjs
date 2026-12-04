@@ -181,13 +181,11 @@ test("playlist and YouTube preferences live in Advanced settings, not the conver
   assert.match(settingsSource, /value="advanced"[\s\S]*?data-testid="panel-settings-advanced-tab"/);
   assert.match(advancedSettingsSource, /data-testid="select-playlist-download-mode"/);
   assert.match(advancedSettingsSource, /data-testid="select-playlist-concurrency"/);
-  assert.match(advancedSettingsSource, /data-testid="select-download-server"/);
   assert.match(advancedSettingsSource, /<StorageCleanupPanel \/>/);
-  assert.match(advancedSettingsSource, /const DEFAULT_VALUES[\s\S]*?downloadServer:[\s\S]*?playlistDownloadMode:[\s\S]*?playlistConcurrency:/);
+  assert.match(advancedSettingsSource, /const DEFAULT_VALUES[\s\S]*?playlistDownloadMode:[\s\S]*?playlistConcurrency:/);
   assert.match(advancedSettingsSource, /saveMutation\.mutate\([\s\S]*?data: submitted/);
   assert.doesNotMatch(homeSource, /data-testid="select-playlist-download-mode"/);
   assert.doesNotMatch(homeSource, /data-testid="select-playlist-concurrency"/);
-  assert.doesNotMatch(homeSource, /data-testid="select-download-server"/);
   assert.doesNotMatch(homeSource, /<StorageCleanupPanel \/>/);
   assert.doesNotMatch(homeSource, /playlistConcurrency/);
   assert.match(homeSource, /playlistDownloadMode === "all"[\s\S]*?startConversion\(trimmed,[\s\S]*?true\)/);
