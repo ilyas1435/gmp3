@@ -51,6 +51,23 @@ print(json.dumps([f["format_id"] for f in pick({"formats": info["formats"], "inc
   }));
   assert.deepEqual(selected, ["small-m4a"]);
 });
+
+test("format 139 wins before larger dynamic audio when it is available", () => {
+  const formats = [
+    { ...audio("251", "en", 10), ext: "webm", acodec: "opus", filesize: 32000000 },
+    { ...audio("140", "en", 10), filesize: 26000000 },
+    { ...audio("139", "en", 10), filesize: 14000000 },
+  ];
+  assert.deepEqual(selectWithBundledYtDlp(buildYouTubeAudioFormat("original"), formats), ["139"]);
+});
+
+test("format 233 is the second fixed low-size fallback when 139 is missing", () => {
+  const formats = [
+    { ...audio("251", "en", 10), ext: "webm", acodec: "opus", filesize: 32000000 },
+    { ...audio("233", "en", 10), filesize: 18000000 },
+  ];
+  assert.deepEqual(selectWithBundledYtDlp(buildYouTubeAudioFormat("original"), formats), ["233"]);
+});
 const combined = (format_id, language, language_preference) => ({
   format_id, ext: "mp4", acodec: "mp4a.40.2", vcodec: "avc1",
   url: `https://example.test/${format_id}`,
@@ -143,7 +160,10 @@ test("a requested dub still refuses an unmarked source when its language is miss
 
 test("every selected-language selector ends in original-only filters with no global fallback", () => {
   const selector = buildYouTubeAudioFormat("ar");
-  assert.equal(selector, "worstaudio[language^=ar]/worstaudio[language_preference=10]");
+  assert.equal(
+    selector,
+    "139[language^=ar]/233[language^=ar]/worstaudio[ext=m4a][language^=ar]/worstaudio[language^=ar]/139[language_preference=10]/233[language_preference=10]/worstaudio[ext=m4a][language_preference=10]/worstaudio[language_preference=10]",
+  );
   assert.doesNotMatch(selector, /(?:^|\/)(?:139|233)(?:\/|$)/);
   assert.doesNotMatch(selector, /(?:^|\/)best(?:\[|$)/);
   assert.doesNotMatch(selector, /language_preference[><]0/);
@@ -152,7 +172,7 @@ test("every selected-language selector ends in original-only filters with no glo
 test("Original mode alone has a final fallback for unlabeled YouTube audio formats", () => {
   assert.equal(
     buildYouTubeAudioFormat("original"),
-    "worstaudio[language_preference=10]/worstaudio[language_preference=5]/worstaudio",
+    "139[language_preference=10]/233[language_preference=10]/worstaudio[ext=m4a][language_preference=10]/worstaudio[language_preference=10]/139[language_preference=5]/233[language_preference=5]/worstaudio[ext=m4a][language_preference=5]/worstaudio[language_preference=5]/139/233/worstaudio[ext=m4a]/worstaudio",
   );
 });
 
