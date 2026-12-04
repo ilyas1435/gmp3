@@ -16,11 +16,8 @@ test("recognizes yt-dlp short-read download failures", () => {
   assert.equal(isYtDlpIncompleteReadError("This video is unavailable"), false);
 });
 
-test("the recovery client excludes the known fragile Android VR stream", () => {
-  assert.deepEqual(YOUTUBE_INCOMPLETE_READ_FALLBACK_ARGS, [
-    "--extractor-args",
-    "youtube:player_client=default,web_embedded,-android_vr",
-  ]);
+test("YouTube retries leave player-client selection to yt-dlp", () => {
+  assert.deepEqual(YOUTUBE_INCOMPLETE_READ_FALLBACK_ARGS, []);
 });
 
 test("recognizes a remote disconnect as a recoverable download failure", () => {

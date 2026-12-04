@@ -144,6 +144,7 @@ test("a requested dub still refuses an unmarked source when its language is miss
 test("every selected-language selector ends in original-only filters with no global fallback", () => {
   const selector = buildYouTubeAudioFormat("ar");
   assert.equal(selector, "worstaudio[language^=ar]/worstaudio[language_preference=10]");
+  assert.doesNotMatch(selector, /(?:^|\/)(?:139|233)(?:\/|$)/);
   assert.doesNotMatch(selector, /(?:^|\/)best(?:\[|$)/);
   assert.doesNotMatch(selector, /language_preference[><]0/);
 });

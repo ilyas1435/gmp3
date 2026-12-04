@@ -389,26 +389,11 @@ function getAria2cArgs(isYoutube: boolean): string[] {
   ];
 }
 
-// Player-client args per download server mode — bypass YouTube bot detection.
-// yt-dlp tries clients left-to-right and stops at the first that works.
-const PLAYER_CLIENT_ARGS: Record<string, string[]> = {
-  // Single-client modes (user-selectable)
-  // NOTE: tv_embedded is excluded because when combined with stale/expired cookies
-  // it causes "Requested format is not available" on every video. 
-  // If cookies are fresh, the user can use "best" mode which still works.
-  android:           ["--extractor-args", "youtube:player_client=android,web"],
-  ios:               ["--extractor-args", "youtube:player_client=ios,web"],
-  tv:                ["--extractor-args", "youtube:player_client=tv_embedded,web"],
-  mweb:              ["--extractor-args", "youtube:player_client=mweb,web"],
-  android_testsuite: ["--extractor-args", "youtube:player_client=android_testsuite,web"],
-  // "best" = yt-dlp tries all viable clients automatically; most robust option.
-  // tv_embedded is intentionally excluded because it fails when cookies are stale.
-  best: [
-    "--extractor-args",
-    "youtube:player_client=android_testsuite,ios,android,mweb,web",
-    "--geo-bypass",
-  ],
-};
+// Older saved settings can still contain these modes. Treat all of them as
+// yt-dlp-only requests, but never pin a player client; yt-dlp owns that fallback.
+const YOUTUBE_YTDLP_MODES = new Set([
+  "best", "android", "ios", "tv", "mweb", "android_testsuite", "direct",
+]);
 
 function runYtDlp(args: string[], extraArgs: string[] = []): ReturnType<typeof spawn> {
   const cookieArgs = (_cookiesEnabled && existsSync(COOKIES_FILE) && !extraArgs.includes("--no-cookies")) ? ["--cookies", COOKIES_FILE] : [];
@@ -1078,7 +1063,7 @@ async function downloadWithIncompleteReadFallback(
 
     logger.warn(
       { jobId, err: message },
-      "YouTube download connection failed; retrying with the embedded player and excluding Android VR",
+      "YouTube download connection failed; retrying with yt-dlp's default player clients",
     );
     throwIfCancelled(jobId);
     try {
@@ -1095,7 +1080,7 @@ async function downloadWithIncompleteReadFallback(
       const fallbackMessage = fallbackError instanceof Error
         ? fallbackError.message
         : String(fallbackError);
-      throw new Error(`The alternate YouTube web player also failed: ${fallbackMessage}`);
+      throw new Error(`The yt-dlp default-client retry also failed: ${fallbackMessage}`);
     }
   }
 }
@@ -1121,14 +1106,12 @@ async function downloadYouTubeBestEffort(
   url: string,
   outputTemplate: string,
   onProgress: ((pct: number) => void) | undefined,
-  primaryArgs: string[],
   audioFormat: string,
   audioLanguage: string | undefined,
-  allowAudioClientFallback = true,
 ): Promise<string> {
   try {
     return await downloadWithIncompleteReadFallback(
-      jobId, url, outputTemplate, onProgress, primaryArgs, audioFormat,
+      jobId, url, outputTemplate, onProgress, [], audioFormat,
     );
   } catch (firstError) {
     if (activeJobs.get(jobId)?.cancelled) throw firstError;
@@ -1142,24 +1125,17 @@ async function downloadYouTubeBestEffort(
     const strategies: Array<{
       label: string;
       formatSelection: YtDlpFormatSelection;
-      primaryArgs?: string[];
     }> = [
       {
         label: "higher-quality audio",
         formatSelection: { format: buildYouTubeAudioFormat(audioLanguage, "bestaudio"), prioritizeSmall: false },
       },
-      ...(allowAudioClientFallback ? [{
-        label: "audio-only via compatible player clients",
-        formatSelection: { format: audioFormat, prioritizeSmall: true },
-        primaryArgs: YOUTUBE_INCOMPLETE_READ_FALLBACK_ARGS,
-      }] : []),
       {
         label: "video plus audio",
         formatSelection: {
           format: buildYouTubeVideoAudioFormat(audioLanguage),
           prioritizeSmall: false,
         },
-        primaryArgs: PLAYER_CLIENT_ARGS.best,
       },
     ];
 
@@ -1173,7 +1149,7 @@ async function downloadYouTubeBestEffort(
           url,
           outputTemplate,
           onProgress,
-          strategy.primaryArgs ?? PLAYER_CLIENT_ARGS.best,
+          [],
           audioFormat,
           strategy.formatSelection,
         );
@@ -1476,19 +1452,7 @@ async function fetchTitleSmart(url: string): Promise<string> {
   return fetchTitle(url);
 }
 
-/**
- * downloadServer options:
- *   "auto"             — Piped → Invidious → yt-dlp best-clients → direct
- *   "piped"            — Piped only
- *   "invidious"        — Invidious only
- *   "best"             — yt-dlp cycling all player clients
- *   "android"          — yt-dlp Android client
- *   "android_testsuite"— yt-dlp Android test suite client
- *   "ios"              — yt-dlp iOS client
- *   "tv"               — yt-dlp TV Embedded client
- *   "mweb"             — yt-dlp Mobile Web client
- *   "direct"           — yt-dlp, no client override
- */
+/** Legacy client-specific settings are aliases for yt-dlp's default client selection. */
 async function downloadSingleSmart(
   jobId: number,
   url: string,
@@ -1501,15 +1465,9 @@ async function downloadSingleSmart(
   const id = extractYouTubeId(url);
   const isYoutube = !!id;
   // yt-dlp-only modes — skip all streaming backends
-  if (isYoutube && downloadServer in PLAYER_CLIENT_ARGS) {
-    const primaryArgs = PLAYER_CLIENT_ARGS[downloadServer];
+  if (isYoutube && YOUTUBE_YTDLP_MODES.has(downloadServer)) {
     return downloadYouTubeBestEffort(
-      jobId, url, outputTemplate, onProgress, primaryArgs, audioFormat, opts.audioLanguage, downloadServer === "best",
-    );
-  }
-  if (downloadServer === "direct") {
-    return downloadYouTubeBestEffort(
-      jobId, url, outputTemplate, onProgress, [], audioFormat, opts.audioLanguage, false,
+      jobId, url, outputTemplate, onProgress, audioFormat, opts.audioLanguage,
     );
   }
 
@@ -1518,7 +1476,7 @@ async function downloadSingleSmart(
     logger.warn({ jobId, url }, "Invidious mode selected but no instances available; using yt-dlp");
     return isYoutube
       ? downloadYouTubeBestEffort(
-        jobId, url, outputTemplate, onProgress, PLAYER_CLIENT_ARGS.best, audioFormat, opts.audioLanguage,
+        jobId, url, outputTemplate, onProgress, audioFormat, opts.audioLanguage,
       )
       : downloadSingle(jobId, url, outputTemplate, onProgress, [], audioFormat);
   }
@@ -1550,11 +1508,11 @@ async function downloadSingleSmart(
     }
   }
 
-  // yt-dlp: for YouTube use all viable player clients; for others use plain download
+  // yt-dlp selects its own current YouTube player-client fallback.
   if (id) {
     throwIfCancelled(jobId);
     return downloadYouTubeBestEffort(
-      jobId, url, outputTemplate, onProgress, PLAYER_CLIENT_ARGS.best, audioFormat, opts.audioLanguage,
+      jobId, url, outputTemplate, onProgress, audioFormat, opts.audioLanguage,
     );
   }
 
@@ -2285,7 +2243,7 @@ async function runConversionNow(jobId: number, downloadServer = "auto", audioLan
         let trackDone = false;
         const useLanguageFilter = audioLanguage && audioLanguage !== "original";
 
-        const usePipedForTrack = ytTrackId && !audioLanguage && !useLanguageFilter && downloadServer !== "direct" && !(downloadServer in PLAYER_CLIENT_ARGS);
+        const usePipedForTrack = ytTrackId && !audioLanguage && !useLanguageFilter && !YOUTUBE_YTDLP_MODES.has(downloadServer);
         if (usePipedForTrack) {
           try {
             await withRetry(() => withTrackTimeout(
@@ -2380,7 +2338,7 @@ async function runConversionNow(jobId: number, downloadServer = "auto", audioLan
       const ytVideoId = extractYouTubeId(job.youtubeUrl);
       const useLanguageFilter = audioLanguage && audioLanguage !== "original";
       // Skip Piped when language filter is active — Piped doesn't expose language-tagged tracks
-      const usePiped = ytVideoId && !audioLanguage && !useLanguageFilter && downloadServer !== "direct" && !(downloadServer in PLAYER_CLIENT_ARGS);
+      const usePiped = ytVideoId && !audioLanguage && !useLanguageFilter && !YOUTUBE_YTDLP_MODES.has(downloadServer);
       if (usePiped) {
         try {
           const pipedVideo = await fetchPipedVideo(ytVideoId);

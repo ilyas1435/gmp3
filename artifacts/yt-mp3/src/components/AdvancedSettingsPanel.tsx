@@ -4,16 +4,6 @@ import { Check, ChevronDown, Loader2, Save, Settings2 } from "lucide-react";
 import { useSaveSettings, useSettings } from "@/hooks/use-conversions";
 import { StorageCleanupPanel } from "@/components/StorageCleanupPanel";
 
-const DOWNLOAD_SERVERS = [
-  { value: "best", label: "Automatic" },
-  { value: "android_testsuite", label: "Android test" },
-  { value: "ios", label: "iPhone / iPad" },
-  { value: "android", label: "Android" },
-  { value: "mweb", label: "Mobile web" },
-  { value: "tv", label: "TV" },
-  { value: "direct", label: "Direct" },
-] as const;
-
 type AdvancedSettingsValues = {
   downloadServer: NonNullable<SettingsUpdate["downloadServer"]>;
   playlistDownloadMode: NonNullable<SettingsUpdate["playlistDownloadMode"]>;
@@ -29,7 +19,8 @@ const DEFAULT_VALUES: AdvancedSettingsValues = {
 
 function getAdvancedValues(settings: SettingsSnapshot): AdvancedSettingsValues {
   return {
-    downloadServer: (settings.downloadServer ?? "best") as AdvancedSettingsValues["downloadServer"],
+    // Older saved client-specific choices now use yt-dlp's automatic defaults.
+    downloadServer: "best",
     playlistDownloadMode: settings.playlistDownloadMode ?? "all",
     playlistConcurrency: settings.playlistConcurrency ?? 2,
   };
@@ -171,24 +162,12 @@ export function AdvancedSettingsPanel() {
             </span>
           </label>
 
-          <label className="block min-w-0 space-y-1.5 sm:col-span-2">
-            <span className="text-xs font-semibold">YouTube mode</span>
-            <span className="relative block">
-              <select
-                aria-label="Download server"
-                data-testid="select-download-server"
-                value={values.downloadServer}
-                onChange={(event) => updateValue("downloadServer", event.target.value as AdvancedSettingsValues["downloadServer"])}
-                disabled={!settingsQuery.data || saveMutation.isPending}
-                className={selectClass}
-              >
-                {DOWNLOAD_SERVERS.map((server) => (
-                  <option key={server.value} value={server.value}>{server.label}</option>
-                ))}
-              </select>
-              <ChevronDown className="pointer-events-none absolute right-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
-            </span>
-          </label>
+          <div className="min-w-0 space-y-1.5 sm:col-span-2">
+            <span className="block text-xs font-semibold">YouTube mode</span>
+            <p className="rounded-lg border border-border/60 bg-muted/30 px-3 py-2 text-xs leading-4 text-muted-foreground">
+              Automatic — yt-dlp selects available player clients. No single client is forced.
+            </p>
+          </div>
         </div>
 
         <div className="flex flex-col gap-2 border-t border-border/60 pt-2 sm:flex-row sm:items-center sm:justify-between">
