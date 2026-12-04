@@ -83,8 +83,8 @@ export function StorageCleanupPanel() {
 
   const runCleanup = () => {
     const data = preview.data;
-    if (!data || data.blockedByActivity || data.totalFiles === 0 || cleanup.isPending) return;
-    const confirmed = window.confirm(
+    if (!data || data.blockedByActivity || cleanup.isPending) return;
+    const confirmed = data.totalFiles === 0 || window.confirm(
       `Remove ${data.totalFiles} temporary, empty, or cache file(s) (up to ${formatBytes(data.totalBytes)})? Completed MP3/ZIP files, history, settings, cookies, Archive.org data, yt-dlp, source files, and dependencies will be kept.`,
     );
     if (!confirmed) return;
@@ -155,7 +155,7 @@ export function StorageCleanupPanel() {
       {result && (
         <p className="mt-2 inline-flex items-center gap-1.5 text-[11px] text-primary" role="status" data-testid="status-cleanup-result">
           <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
-          Removed {result.removedFiles} file(s), freeing {formatBytes(result.removedBytes)}
+          {result.totalFiles === 0 ? "Nothing safe to remove. Completed downloads are kept." : `Removed ${result.removedFiles} file(s), freeing ${formatBytes(result.removedBytes)}`}
           {result.failedFiles > 0 ? `; ${result.failedFiles} could not be removed.` : "."}
         </p>
       )}
@@ -165,7 +165,7 @@ export function StorageCleanupPanel() {
       <button
         type="button"
         onClick={runCleanup}
-        disabled={!preview.data || preview.data.totalFiles === 0 || preview.data.blockedByActivity || cleanup.isPending || preview.isError}
+        disabled={!preview.data || preview.data.blockedByActivity || cleanup.isPending || preview.isError}
         data-testid="button-safe-storage-cleanup"
         className="mt-2 inline-flex min-h-8 items-center gap-1.5 rounded-lg border border-border/70 px-2.5 py-1.5 text-[11px] font-semibold text-foreground transition-colors hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50"
       >

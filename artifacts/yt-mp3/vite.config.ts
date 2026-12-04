@@ -35,6 +35,8 @@ export default defineConfig({
     emptyOutDir: true,
   },
   server: {
+    hmr: false,
+    watch: null,
     port,
     strictPort: true,
     host: "0.0.0.0",

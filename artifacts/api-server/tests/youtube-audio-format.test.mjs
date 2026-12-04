@@ -32,6 +32,25 @@ const audio = (format_id, language, language_preference) => ({
   url: `https://example.test/${format_id}`,
   language, language_preference, abr: 24, filesize: 2400,
 });
+
+test("size-first sorting picks tiny audio rather than a larger high-quality stream", () => {
+  const selected = JSON.parse(execFileSync("python3", ["-c", `
+import json, sys
+sys.path.insert(0, "bin/yt-dlp")
+from yt_dlp import YoutubeDL
+ydl = YoutubeDL({"quiet": True, "no_warnings": True, "format_sort_force": True, "format_sort": ["+abr", "+size", "+asr", "+tbr"]})
+info = {"formats": json.load(sys.stdin)}
+ydl.sort_formats(info)
+pick = ydl.build_format_selector(sys.argv[1])
+print(json.dumps([f["format_id"] for f in pick({"formats": info["formats"], "incomplete_formats": False, "has_merged_format": True})]))
+`, buildYouTubeAudioFormat("original")], {
+    input: JSON.stringify([
+      { ...audio("tiny-webm", "ar", 10), ext: "webm", acodec: "opus", abr: 32, filesize: 4000 },
+      { ...audio("large-m4a", "ar", 10), abr: 128, filesize: 16000 },
+    ]), encoding: "utf8",
+  }));
+  assert.deepEqual(selected, ["tiny-webm"]);
+});
 const combined = (format_id, language, language_preference) => ({
   format_id, ext: "mp4", acodec: "mp4a.40.2", vcodec: "avc1",
   url: `https://example.test/${format_id}`,

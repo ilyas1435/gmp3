@@ -51,6 +51,7 @@ export interface Conversion {
   outputPath: string | null;
   zipPath: string | null;
   fileSizeBytes: number | null;
+  processingStats?: { startedAt: number; sources: Record<string, number> } | null;
   createdAt: Date;
   completedAt: Date | null;
   error: string | null;
@@ -154,7 +155,7 @@ export const conversionsTable = defineTable<Conversion>("conversions", [
   "statusLabel", "progress", "bitrate", "bitrateType", "sampleRate", "channels",
   "speed", "downloadServer", "audioLanguage", "selectedItems", "completedItems",
   "playlistQueueHint", "isPlaylist", "itemCount", "outputPath", "zipPath", "fileSizeBytes",
-  "createdAt", "completedAt", "error",
+  "createdAt", "completedAt", "error", "processingStats",
 ]);
 
 export const settingsTable = defineTable<SettingRow>("settings", ["key", "value", "updatedAt"]);

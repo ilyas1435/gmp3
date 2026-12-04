@@ -1,6 +1,7 @@
 import { useRef, useState } from "react";
 import type { Conversion } from "@workspace/api-client-react";
-import { FileAudio, Download, AlertCircle, CheckCircle2, Loader2, Activity, HardDrive, Archive, CheckCheck, X, Ban, Trash2, Pencil, Check, RotateCw, ChevronRight, Unlink } from "lucide-react";
+import { FileAudio, Download, AlertCircle, CheckCircle2, Loader2, ListMusic, HardDrive, Archive, CheckCheck, X, Ban, Trash2, Pencil, Check, RotateCw, ChevronRight, Unlink } from "lucide-react";
+import { ConversionStatsDialog } from "./ConversionStatsDialog";
 import { formatDistanceToNowStrict } from "date-fns";
 
 interface ConversionCardProps {
@@ -106,7 +107,6 @@ export function ConversionCard({
   }
 
   const bitrateLabel = conversion.bitrateType?.toUpperCase() ?? "ABR";
-  const channelLabel = conversion.channels === 1 ? "Mono" : "Stereo";
 
   const cardClass = (isDone && isDownloaded) || isCancelled
     ? "bg-card rounded-xl p-3 sm:p-3.5 border border-border/40 opacity-70"
@@ -216,19 +216,21 @@ export function ConversionCard({
                 <FileAudio className="h-3 w-3" />
                 {conversion.bitrate} kbps ({bitrateLabel})
               </span>
-              <span className="flex items-center gap-1" title="Sample Rate">
-                {conversion.sampleRate} Hz
-              </span>
-              <span className="flex items-center gap-1" title="Channels">
-                <Activity className="h-3 w-3" />
-                {channelLabel}
-              </span>
+              {conversion.isPlaylist && (
+                <span className="inline-flex items-center gap-1" title={isGroupArchive ? "Files in group ZIP" : "Tracks"}>
+                  <ListMusic className="h-3 w-3" aria-hidden="true" />
+                  {conversion.itemCount != null
+                    ? hasMissingPlaylistZipItems ? `${playlistCompletedCount}/${conversion.itemCount}` : conversion.itemCount
+                    : "—"}
+                </span>
+              )}
               {isDone && conversion.fileSizeBytes != null && (
                 <span className="flex items-center gap-1 font-medium text-foreground/70" title="File Size">
                   <HardDrive className="h-3 w-3" />
                   {formatBytes(conversion.fileSizeBytes)}
                 </span>
               )}
+              {isDone && <ConversionStatsDialog id={conversion.id} title={displayTitle} />}
             </div>
             {hasMissingPlaylistZipItems && (
               <div className="mt-1">
@@ -341,15 +343,6 @@ export function ConversionCard({
           )}
           </div>
           <span className="ml-auto flex shrink-0 items-center gap-1 text-right text-[10px] text-muted-foreground/70">
-            {conversion.isPlaylist && !editing && (
-              <span className="inline-flex items-center gap-1 whitespace-nowrap font-medium text-muted-foreground">
-                {isGroupArchive ? "Group ZIP" : "Playlist"}{conversion.itemCount != null
-                  ? hasMissingPlaylistZipItems
-                    ? ` · ${playlistCompletedCount}/${conversion.itemCount}`
-                    : ` · ${conversion.itemCount}`
-                  : ""}
-              </span>
-            )}
             <span className="whitespace-nowrap">
               {formatDistanceToNowStrict(new Date(conversion.createdAt), { addSuffix: true })}
             </span>

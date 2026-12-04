@@ -25,6 +25,7 @@ import type {
   ConversionGroupInput,
   ConversionGroupRemoval,
   ConversionGroupUpdate,
+  ConversionStats,
   CreateConversionRequest,
   DeleteAllResponse,
   DiskSpace,
@@ -42,10 +43,6 @@ import type {
 
 import { customFetch } from "../custom-fetch";
 import type { ErrorType, BodyType } from "../custom-fetch";
-
-type AwaitedInput<T> = PromiseLike<T> | T;
-
-type Awaited<O> = O extends AwaitedInput<infer T> ? T : never;
 
 type SecondParameter<T extends (...args: never) => unknown> = Parameters<T>[1];
 
@@ -1593,6 +1590,86 @@ export function useGetConversion<
   },
 ): UseQueryResult<TData, TError> & { queryKey: QueryKey } {
   const queryOptions = getGetConversionQueryOptions(id, options);
+
+  const query = useQuery(queryOptions) as UseQueryResult<TData, TError> & {
+    queryKey: QueryKey;
+  };
+
+  return { ...query, queryKey: queryOptions.queryKey };
+}
+
+export const getGetConversionStatsUrl = (id: number) => {
+  return `/api/conversions/${id}/stats`;
+};
+
+export const getConversionStats = async (
+  id: number,
+  options?: RequestInit,
+): Promise<ConversionStats> => {
+  return customFetch<ConversionStats>(getGetConversionStatsUrl(id), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export const getGetConversionStatsQueryKey = (id: number) => {
+  return [`/api/conversions/${id}/stats`] as const;
+};
+
+export const getGetConversionStatsQueryOptions = <
+  TData = Awaited<ReturnType<typeof getConversionStats>>,
+  TError = ErrorType<void>,
+>(
+  id: number,
+  options?: {
+    query?: UseQueryOptions<
+      Awaited<ReturnType<typeof getConversionStats>>,
+      TError,
+      TData
+    >;
+    request?: SecondParameter<typeof customFetch>;
+  },
+) => {
+  const { query: queryOptions, request: requestOptions } = options ?? {};
+
+  const queryKey = queryOptions?.queryKey ?? getGetConversionStatsQueryKey(id);
+
+  const queryFn: QueryFunction<
+    Awaited<ReturnType<typeof getConversionStats>>
+  > = ({ signal }) => getConversionStats(id, { signal, ...requestOptions });
+
+  return {
+    queryKey,
+    queryFn,
+    enabled: !!id,
+    ...queryOptions,
+  } as UseQueryOptions<
+    Awaited<ReturnType<typeof getConversionStats>>,
+    TError,
+    TData
+  > & { queryKey: QueryKey };
+};
+
+export type GetConversionStatsQueryResult = NonNullable<
+  Awaited<ReturnType<typeof getConversionStats>>
+>;
+export type GetConversionStatsQueryError = ErrorType<void>;
+
+export function useGetConversionStats<
+  TData = Awaited<ReturnType<typeof getConversionStats>>,
+  TError = ErrorType<void>,
+>(
+  id: number,
+  options?: {
+    query?: UseQueryOptions<
+      Awaited<ReturnType<typeof getConversionStats>>,
+      TError,
+      TData
+    >;
+    request?: SecondParameter<typeof customFetch>;
+  },
+): UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+  const queryOptions = getGetConversionStatsQueryOptions(id, options);
 
   const query = useQuery(queryOptions) as UseQueryResult<TData, TError> & {
     queryKey: QueryKey;

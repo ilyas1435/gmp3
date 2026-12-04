@@ -111,7 +111,9 @@ test("Go button and history actions use the requested compact alignment", () => 
   assert.match(conversionCardSource, /data-testid=\{`button-delete-conversion-\$\{conversion\.id\}`\}[\s\S]*?h-8 w-11 flex-none/);
   assert.match(conversionCardSource, /data-testid=\{`link-download-conversion-\$\{conversion\.id\}`\}[\s\S]*?h-8 w-36 flex-none/);
   assert.doesNotMatch(conversionCardSource, />\s*Downloaded\s*</);
-  assert.match(conversionCardSource, /conversion\.isPlaylist && !editing[\s\S]*?Playlist[\s\S]*?formatDistanceToNow/);
+  assert.match(conversionCardSource, /conversion\.isPlaylist &&[\s\S]*?<ListMusic/);
+  assert.doesNotMatch(conversionCardSource, /conversion\.sampleRate|channelLabel/);
+  assert.match(conversionCardSource, /<ConversionStatsDialog/);
 });
 
 test("idle disk status does not poll or reload the page", () => {

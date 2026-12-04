@@ -8,7 +8,8 @@ import {
 import { basename, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 const ACTIVE_CONVERSION_STATUSES = new Set(["pending", "downloading", "converting", "zipping"]);
-const TEMP_FILE_SUFFIX = /\.(?:part(?:\.[^.]+)?|tmp|temp|ytdl|aria2)$/i;
+const TEMP_FILE_SUFFIX = /\.(?:part(?:\.[^.]+)*|tmp|temp|ytdl|aria2)$/i;
+const RAW_DOWNLOAD = /^\d+_(?:raw|(?:pl|url|item|multi)\d+_raw)\..+$/i;
 const PROTECTED_NAMES = new Set(["app-state.json", "cookies.txt", "ia-credentials.json"]);
 const PROTECTED_DIRECTORIES = new Set(["node_modules", ".git", "data", "bin", "src"]);
 
@@ -142,11 +143,13 @@ export function createStorageCleanupService(options: CleanupOptions = {}) {
     };
     const candidates: Candidate[] = [];
     const seen = new Set<string>();
+    const protectedPaths = new Set(conversions.flatMap(row =>
+      [row.outputPath, row.zipPath].filter((path): path is string => !!path).map(path => resolve(path))));
 
     const addCandidate = (path: string, allowedRoot: string, isCache: boolean) => {
       const absolutePath = resolve(path);
       if (!isInside(allowedRoot, absolutePath) || !isInside(projectRoot, absolutePath)
-        || seen.has(absolutePath) || isProtectedFileName(absolutePath)) return;
+        || seen.has(absolutePath) || protectedPaths.has(absolutePath) || isProtectedFileName(absolutePath)) return;
       const conversionId = getConversionIdFromFilename(absolutePath);
       if ((conversionId !== undefined && active.ids.has(conversionId)) || active.paths.has(absolutePath)) return;
 
@@ -159,11 +162,11 @@ export function createStorageCleanupService(options: CleanupOptions = {}) {
       }
       if (metadata.isSymbolicLink() || !metadata.isFile()) return;
       const size = metadata.size;
-      if (isCompletedAudioAsset(absolutePath, size)) return;
+      if (isCompletedAudioAsset(absolutePath, size) && !RAW_DOWNLOAD.test(basename(absolutePath))) return;
 
       let category: Candidate["category"] | undefined;
       if (isCache) category = "cache";
-      else if (TEMP_FILE_SUFFIX.test(basename(absolutePath))) category = "temporary";
+      else if (TEMP_FILE_SUFFIX.test(basename(absolutePath)) || RAW_DOWNLOAD.test(basename(absolutePath))) category = "temporary";
       else if (size === 0) category = "empty";
       if (!category) return;
 

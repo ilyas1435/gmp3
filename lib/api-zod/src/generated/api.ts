@@ -1006,6 +1006,16 @@ export const GetConversionResponse = zod.object({
   error: zod.string().nullish(),
 });
 
+export const GetConversionStatsParams = zod.object({
+  id: zod.coerce.number(),
+});
+
+export const GetConversionStatsResponse = zod.object({
+  sourceSizeBytes: zod.number().nullable(),
+  outputSizeBytes: zod.number().nullable(),
+  elapsedSeconds: zod.number().nullable(),
+});
+
 /**
  * @summary Download converted MP3 or ZIP
  */

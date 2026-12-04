@@ -23,6 +23,7 @@ export * from "./conversionGroup";
 export * from "./conversionGroupInput";
 export * from "./conversionGroupRemoval";
 export * from "./conversionGroupUpdate";
+export * from "./conversionStats";
 export * from "./conversionStatus";
 export * from "./createConversionRequest";
 export * from "./createConversionRequestBitrateType";

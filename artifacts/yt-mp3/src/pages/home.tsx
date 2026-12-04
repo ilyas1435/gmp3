@@ -28,7 +28,6 @@ import { useConversionGroups, useCreateGroup, useUpdateGroup, useDissolveGroup, 
 import { getVisibleHistoryIds, removeHiddenGroupSelections, toggleGroupSelection, updateExpandedGroupIds } from "@/lib/history-group-visibility";
 import { AudioProfilePicker } from "@/components/AudioProfilePicker";
 import { getAudioProfileColor } from "@/lib/audio-profile-colors";
-import { getArchiveAccountUrl } from "@/lib/archive-account-link";
 import { shouldNotifyArchiveTerminalStatus } from "@/lib/archive-terminal-notice";
 import { getDiskSpaceDisplay } from "@/lib/disk-space-display";
 import { parseConversionUrls } from "@/lib/conversion-urls";
@@ -141,8 +140,6 @@ export default function Home() {
     && Number.isSafeInteger(parsedChannelLimit)
     && parsedChannelLimit > 0;
   const [isLoadingChannel, setIsLoadingChannel] = useState(false);
-  const [lastIaUrl, setLastIaUrl] = useState<string>(() => localStorage.getItem(LAST_IA_URL_KEY) ?? "");
-  const [iaAccountUrl] = useState<string>(getArchiveAccountUrl);
 
   // Apply DB settings once loaded (one-time hydration)
   useEffect(() => {
@@ -328,7 +325,6 @@ export default function Home() {
 
     if (jobStatus.status === "done") {
       const url = jobStatus.iaPageUrl;
-      setLastIaUrl(url);
       localStorage.setItem(LAST_IA_URL_KEY, url);
       if (shouldNotify && jobStatus.failed > 0) {
         toast({
@@ -1635,30 +1631,6 @@ export default function Home() {
 
         {/* Archive account link is managed in Settings → Archive */}
         <footer className="mt-12 pt-6 border-t border-border/40 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-muted-foreground">
-          <div className="flex items-center gap-3 flex-wrap">
-            <Archive className="w-3.5 h-3.5 flex-shrink-0" />
-            <a
-              href={iaAccountUrl}
-              data-testid="link-archive-account"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="flex items-center gap-1 hover:text-amber-600 transition-colors"
-            >
-              Archive.org Account
-              <ExternalLink className="w-3 h-3" />
-            </a>
-            {lastIaUrl && (
-              <a
-                href={lastIaUrl}
-                data-testid="link-last-archive-upload"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="flex items-center gap-1 hover:text-amber-600 transition-colors"
-              >
-                Last upload ↗
-              </a>
-            )}
-          </div>
           <span className="opacity-50">MP3Coffee · yt-dlp powered</span>
         </footer>
 

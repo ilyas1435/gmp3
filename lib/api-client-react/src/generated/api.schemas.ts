@@ -522,6 +522,15 @@ export interface UpdateStatus {
   ytDlpError: string | null;
 }
 
+export interface ConversionStats {
+  /** @nullable */
+  sourceSizeBytes: number | null;
+  /** @nullable */
+  outputSizeBytes: number | null;
+  /** @nullable */
+  elapsedSeconds: number | null;
+}
+
 export type CreateConversionRequestBitrateType =
   (typeof CreateConversionRequestBitrateType)[keyof typeof CreateConversionRequestBitrateType];
 

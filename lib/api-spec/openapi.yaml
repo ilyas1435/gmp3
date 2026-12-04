@@ -430,6 +430,27 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
+  /conversions/{id}/stats:
+    get:
+      operationId: getConversionStats
+      tags: [conversions]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: Lightweight recorded transfer and conversion statistics
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ConversionStats"
+        "400":
+          description: Invalid conversion ID
+        "404":
+          description: Conversion not found
   /conversions/{id}/download:
     get:
       operationId: downloadConversion
@@ -862,6 +883,16 @@ components:
           type: string
         error:
           type: string
+    ConversionStats:
+      type: object
+      required: [sourceSizeBytes, outputSizeBytes, elapsedSeconds]
+      properties:
+        sourceSizeBytes:
+          type: [number, "null"]
+        outputSizeBytes:
+          type: [number, "null"]
+        elapsedSeconds:
+          type: [number, "null"]
     Conversion:
       type: object
       properties:

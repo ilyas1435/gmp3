@@ -17,8 +17,10 @@ import {
   CreateConversionBody,
   GetConversionParams,
   DownloadConversionParams,
+  GetConversionStatsResponse,
 } from "@workspace/api-zod";
 import { logger } from "../lib/logger";
+import { summarizeConversionStats } from "../lib/conversion-stats";
 import {
   isYouTubeUrl,
   isYouTubeChannelUrl,
@@ -42,6 +44,7 @@ import {
 } from "../lib/youtube-audio-format";
 import {
   isYtDlpRecoverableNetworkError,
+  shouldTryLargerYouTubeSource,
   parseYtDlpDownloadProgress,
   YOUTUBE_INCOMPLETE_READ_FALLBACK_ARGS,
 } from "../lib/youtube-download-recovery";
@@ -63,6 +66,7 @@ const router: IRouter = Router();
 const playlistRetryReconcileTails = new Map<number, Promise<void>>();
 const playlistRetryZipRefreshBlocked = new Set<number>();
 const CONVERSION_LIST_OMITTED_FIELDS = new Set([
+  "processingStats",
   "sourceUrls",
   "sourceEntries",
   "selectedItems",
@@ -75,6 +79,27 @@ function toConversionListItem(conversion: Conversion): Record<string, unknown> {
   return Object.fromEntries(
     Object.entries(conversion).filter(([key]) => !CONVERSION_LIST_OMITTED_FIELDS.has(key)),
   );
+}
+
+// One counter per completed item; no file scans, re-downloads or extra encoding.
+const statsWrites = new Map<number, Promise<void>>();
+async function recordSourceSize(jobId: number, output: string, bytes: number): Promise<void> {
+  const previous = statsWrites.get(jobId) ?? Promise.resolve();
+  const write = previous.catch(() => {}).then(async () => {
+    const [row] = await db.select().from(conversionsTable).where(eq(conversionsTable.id, jobId));
+    if (!row?.processingStats) return;
+    const key = basename(output).replace(/\.part\.mp3$/i, ".mp3");
+    await db.update(conversionsTable).set({
+      processingStats: {
+        ...row.processingStats,
+        sources: { ...row.processingStats.sources, [key]: bytes },
+      },
+    }).where(eq(conversionsTable.id, jobId));
+  });
+  statsWrites.set(jobId, write);
+  try { await write; }
+  catch (error) { logger.warn({ jobId, error }, "Could not save conversion statistics"); }
+  finally { if (statsWrites.get(jobId) === write) statsWrites.delete(jobId); }
 }
 
 const UPLOADS_DIR = join(process.cwd(), "uploads");
@@ -1078,6 +1103,8 @@ async function downloadYouTubeBestEffort(
     const firstMessage = firstError instanceof Error ? firstError.message : String(firstError);
     if (firstMessage === "Cancelled") throw firstError;
     if (isPermanentAvailabilityError(firstMessage)) throw firstError;
+    // Do not download a larger source for cookies, disk, extraction or setup errors.
+    if (!shouldTryLargerYouTubeSource(firstMessage)) throw firstError;
 
     let lastError: unknown = firstError;
     const strategies: Array<{
@@ -1117,7 +1144,7 @@ async function downloadYouTubeBestEffort(
         }
         lastError = error;
         const message = error instanceof Error ? error.message : String(error);
-        if (isPermanentAvailabilityError(message)) break;
+        if (isPermanentAvailabilityError(message) || !shouldTryLargerYouTubeSource(message)) break;
       }
     }
 
@@ -1181,6 +1208,7 @@ async function convertToMp3(
     ff.on("error", reject);
     });
     if (partialOutput !== outputMp3) renameSync(partialOutput, outputMp3);
+    await recordSourceSize(jobId, outputMp3, statSync(rawFile).size);
   } catch (error) {
     safeUnlink(partialOutput);
     throw error;
@@ -1542,17 +1570,20 @@ async function pipePipedStreamToMp3(
     if (!ff.stdin) {
       throw new Error("ffmpeg stdin is unavailable");
     }
-    Readable.fromWeb(fetchRes.body as any).pipe(ff.stdin);
-
-    await new Promise<void>((resolve, reject) => {
+    let receivedBytes = 0;
+    const source = Readable.fromWeb(fetchRes.body as any);
+    source.on("data", (chunk: Buffer) => { receivedBytes += chunk.length; });
+    const transfer = pipeline(source, ff.stdin);
+    await Promise.all([transfer, new Promise<void>((resolve, reject) => {
       ff.on("close", (code) => {
         if (activeJobs.get(jobId)?.cancelled) { reject(new Error("Cancelled")); return; }
         if (code === 0) resolve();
         else reject(new Error(`ffmpeg exited with code ${code}`));
       });
       ff.on("error", reject);
-    });
+    })]);
     renameSync(partialOutput, outputMp3);
+    await recordSourceSize(jobId, outputMp3, receivedBytes);
   } catch (error) {
     safeUnlink(partialOutput);
     throw error;
@@ -2070,6 +2101,11 @@ async function runConversionNow(jobId: number, downloadServer = "auto", audioLan
 
   try {
     throwIfCancelled(jobId);
+    if (!job.processingStats) {
+      job.processingStats = { startedAt: Date.now(), sources: {} };
+      await db.update(conversionsTable).set({ processingStats: job.processingStats })
+        .where(eq(conversionsTable.id, jobId));
+    }
     if (job.youtubeUrl.startsWith("bundle://")) {
       await runBundleConversion(jobId, job.bundleSourceIds ?? []);
       logger.info({ jobId }, "Recovered ZIP bundle job");
@@ -2935,13 +2971,22 @@ router.delete("/conversions/:id", async (req, res) => {
   res.json({ ok: true });
 });
 
+router.get("/conversions/:id/stats", async (req, res) => {
+  const parsed = GetConversionParams.safeParse(req.params);
+  if (!parsed.success) { res.status(400).json({ error: "Invalid id" }); return; }
+  const [job] = await db.select().from(conversionsTable).where(eq(conversionsTable.id, parsed.data.id));
+  if (!job) { res.status(404).json({ error: "Not found" }); return; }
+  res.json(GetConversionStatsResponse.parse(summarizeConversionStats(job)));
+});
+
 router.get("/conversions/:id", async (req, res) => {
   const parsed = GetConversionParams.safeParse(req.params);
   if (!parsed.success) { res.status(400).json({ error: "Invalid id" }); return; }
 
   const [job] = await db.select().from(conversionsTable).where(eq(conversionsTable.id, parsed.data.id));
   if (!job) { res.status(404).json({ error: "Not found" }); return; }
-  res.json(job);
+  const { processingStats: _stats, ...publicJob } = job;
+  res.json(publicJob);
 });
 
 router.get("/conversions/:id/download", async (req, res) => {

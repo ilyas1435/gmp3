@@ -225,14 +225,8 @@ export function pickLowestBitrateAudio(streams: PipedAudioStream[]): PipedAudioS
   if (candidates.length === 0) {
     throw new Error("Piped: audio streams do not include usable bitrate metadata");
   }
-  const m4a = candidates.filter((stream) =>
-    /\bm4a\b/i.test(stream.format) || /audio\/mp4/i.test(stream.mimeType),
-  );
-  const webm = candidates.filter((stream) =>
-    /\bwebm\b/i.test(stream.format) || /audio\/webm/i.test(stream.mimeType),
-  );
-  const preferred = m4a.length > 0 ? m4a : webm.length > 0 ? webm : candidates;
-  return preferred.reduce((lowest, stream) =>
+  // Codec/container must not outweigh a smaller usable audio stream.
+  return candidates.reduce((lowest, stream) =>
     stream.bitrate < lowest.bitrate ? stream : lowest,
   );
 }
