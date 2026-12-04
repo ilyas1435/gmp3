@@ -41,6 +41,24 @@ export function buildYouTubeAudioFormat(language: string | null | undefined, pre
   ].join("/");
 }
 
+/** Separate processes prevent yt-dlp from silently skipping a low-size transfer. */
+export function buildYouTubeSmallAudioAttempts(language: string | null | undefined): Array<{ label: string; format: string }> {
+  const choices = buildYouTubeAudioFormat(language).split("/");
+  return [
+    ...["139", "233"].map((id) => ({
+      label: `audio ${id}`,
+      format: choices.filter((choice) => choice === id || choice.startsWith(`${id}[`)).join("/"),
+    })),
+    {
+      label: "smallest remaining audio",
+      format: choices
+        .filter((choice) => choice.startsWith("worstaudio"))
+        .map((choice) => `${choice}[format_id!^=139][format_id!^=233]`)
+        .join("/"),
+    },
+  ];
+}
+
 /**
  * Last-resort source selector: download a separate video and audio stream, or
  * yt-dlp's best combined stream, then let FFmpeg extract the audio.

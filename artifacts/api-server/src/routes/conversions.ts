@@ -40,11 +40,14 @@ import { youtubePlaylistQueue } from "../lib/youtube-playlist-queue";
 import { fetchPublicChannelVideos, channelCacheKey, isPublicListingEntry } from "../lib/youtube-channel";
 import {
   buildYouTubeAudioFormat,
+  buildYouTubeSmallAudioAttempts,
   buildYouTubeVideoAudioFormat,
 } from "../lib/youtube-audio-format";
 import {
   isYtDlpRecoverableNetworkError,
   shouldTryLargerYouTubeSource,
+  runYouTubeAudioAttempts,
+  shouldRetryYouTubeCandidateWithoutCookies,
   parseYtDlpDownloadProgress,
   YOUTUBE_INCOMPLETE_READ_FALLBACK_ARGS,
 } from "../lib/youtube-download-recovery";
@@ -930,10 +933,8 @@ async function downloadSingleAttempt(
 
   return new Promise((resolve, reject) => {
     const downloaderArgs = useAria2c ? getAria2cArgs(isYoutube) : [];
-    // Check only selected candidates and advance to the next small format when
-    // a CDN stream cannot be fetched. Other extractors retain their old policy.
-    const checkArgs = isYoutube ? ["--check-formats"] : [];
-    const dl = registerProc(jobId, runYtDlp(dlArgs, [...extraArgs, ...downloaderArgs, ...checkArgs]));
+    // Actually download each candidate; do not let a failed probe silently skip 139.
+    const dl = registerProc(jobId, runYtDlp(dlArgs, [...extraArgs, ...downloaderArgs]));
     let rawFile = "";
     let sourceFormat: SourceFormatSample | undefined;
     const allLines: string[] = [];
@@ -1002,7 +1003,8 @@ async function downloadSingle(
   audioFormat = buildYouTubeAudioFormat("original"),
   formatSelection: YtDlpFormatSelection = {},
 ): Promise<string> {
-  let useAria2c = isAria2cAvailable();
+  // Match yt-dlp's native YouTube transfer behavior; keep aria2 for other sites.
+  let useAria2c = !isYouTubeUrl(url) && isAria2cAvailable();
   let lastError: unknown;
   try {
     return await downloadSingleAttempt(
@@ -1110,8 +1112,32 @@ async function downloadYouTubeBestEffort(
   audioLanguage: string | undefined,
 ): Promise<string> {
   try {
-    return await downloadWithIncompleteReadFallback(
-      jobId, url, outputTemplate, onProgress, [], audioFormat,
+    return await runYouTubeAudioAttempts(
+      buildYouTubeSmallAudioAttempts(audioLanguage),
+      async (attempt) => {
+        throwIfCancelled(jobId);
+        discardYtDlpPartialFiles(outputTemplate);
+        logger.info({ jobId, candidate: attempt.label, selector: attempt.format, downloader: "native", jsRuntime: "node" }, "Trying YouTube audio candidate");
+        let file: string;
+        try {
+          file = await downloadWithIncompleteReadFallback(
+            jobId, url, outputTemplate, onProgress, [], audioFormat, { format: attempt.format },
+          );
+        } catch (error) {
+          const reason = error instanceof Error ? error.message : String(error);
+          if (!_cookiesEnabled || !existsSync(COOKIES_FILE) || !shouldRetryYouTubeCandidateWithoutCookies(reason)) throw error;
+          throwIfCancelled(jobId);
+          logger.warn({ jobId, candidate: attempt.label, reason }, "Session cookies may hide this audio format; retrying the same candidate as a guest before increasing size");
+          file = await downloadWithIncompleteReadFallback(
+            jobId, url, outputTemplate, onProgress, ["--no-cookies"], audioFormat, { format: attempt.format },
+          );
+        }
+        logger.info({ jobId, candidate: attempt.label, format: sourceFormatByPath.get(file)?.formatId, bytes: statSync(file).size }, "YouTube audio candidate completed");
+        return file;
+      },
+      (attempt, reason) => {
+        logger.warn({ jobId, candidate: attempt.label, reason }, "YouTube audio candidate failed; considering next eligible format");
+      },
     );
   } catch (firstError) {
     if (activeJobs.get(jobId)?.cancelled) throw firstError;

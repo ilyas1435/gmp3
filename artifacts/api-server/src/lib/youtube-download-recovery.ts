@@ -24,3 +24,27 @@ export function shouldTryLargerYouTubeSource(message: string): boolean {
   return isYtDlpRecoverableNetworkError(message)
     || /HTTP Error (?:403|404|410)|requested format.*not available/i.test(message);
 }
+
+export function shouldRetryYouTubeCandidateWithoutCookies(message: string): boolean {
+  return shouldTryLargerYouTubeSource(message)
+    && /requested format.*not available|HTTP Error 403/i.test(message);
+}
+
+export async function runYouTubeAudioAttempts(
+  attempts: Array<{ label: string; format: string }>,
+  download: (attempt: { label: string; format: string }) => Promise<string>,
+  onFailure: (attempt: { label: string; format: string }, message: string) => void,
+): Promise<string> {
+  let lastError: unknown = new Error("No YouTube audio candidates were configured.");
+  for (const attempt of attempts) {
+    try {
+      return await download(attempt);
+    } catch (error) {
+      lastError = error;
+      const message = error instanceof Error ? error.message : String(error);
+      onFailure(attempt, message);
+      if (!shouldTryLargerYouTubeSource(message)) throw error;
+    }
+  }
+  throw lastError;
+}

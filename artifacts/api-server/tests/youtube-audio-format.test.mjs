@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import test from "node:test";
 import {
   buildYouTubeAudioFormat,
+  buildYouTubeSmallAudioAttempts,
   buildYouTubeVideoAudioFormat,
 } from "../src/lib/youtube-audio-format.ts";
 
@@ -31,6 +32,31 @@ const audio = (format_id, language, language_preference) => ({
   format_id, ext: "m4a", acodec: "mp4a.40.2", vcodec: "none",
   url: `https://example.test/${format_id}`,
   language, language_preference, abr: 24, filesize: 2400,
+});
+
+test("separate attempts exhaust 139 across eligible tiers before 233 or dynamic 140", () => {
+  const attempts = buildYouTubeSmallAudioAttempts("original");
+  assert.deepEqual(attempts.map((attempt) => attempt.label), ["audio 139", "audio 233", "smallest remaining audio"]);
+  assert.deepEqual(selectWithBundledYtDlp(attempts[0].format, [
+    audio("139", "ar", -1), audio("140", "ar", 10),
+  ]), ["139"]);
+  assert.deepEqual(selectWithBundledYtDlp(attempts[1].format, [
+    audio("233", "ar", -1), audio("140", "ar", 10),
+  ]), ["233"]);
+  assert.deepEqual(selectWithBundledYtDlp(attempts[2].format, [
+    audio("139", "ar", 10), audio("233", "ar", 10), audio("140", "ar", 10),
+  ]), ["140"]);
+});
+
+test("separate fixed candidates retain requested-language and original-only fallback filters", () => {
+  for (const attempt of buildYouTubeSmallAudioAttempts("ar")) {
+    assert.deepEqual(selectWithBundledYtDlp(attempt.format, [
+      audio("139", "fr", -1), audio("233", "fr", -1), audio("140", "fr", -1),
+    ]), []);
+  }
+  assert.deepEqual(selectWithBundledYtDlp(buildYouTubeSmallAudioAttempts("ar")[0].format, [
+    audio("139", "ar-EG", -1), audio("140", "en", 10),
+  ]), ["139"]);
 });
 
 test("size-first sorting picks tiny audio rather than a larger high-quality stream", () => {
