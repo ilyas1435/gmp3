@@ -25,7 +25,12 @@ test("statistics sum successful sources and preserve missing historical measurem
 });
 
 test("larger YouTube sources are restricted to recoverable source failures", () => {
-  for (const message of ["RemoteDisconnected", "HTTP Error 403: Forbidden", "Requested format is not available"]) {
+  for (const message of [
+    "RemoteDisconnected",
+    "HTTP Error 403: Forbidden",
+    "Requested format is not available",
+    "YouTube did not expose a downloadable audio format; the requested format is not available",
+  ]) {
     assert.equal(shouldTryLargerYouTubeSource(message), true, message);
   }
   for (const message of ["Sign in to confirm", "No space left on device", "Permission denied", "Unknown extraction error", "HTTP Error 403: cookies required"]) {

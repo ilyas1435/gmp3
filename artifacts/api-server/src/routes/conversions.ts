@@ -1047,8 +1047,8 @@ async function downloadSingle(
     const fallbackFormat = isYoutube ? buildYouTubeAudioFormat("original") : "worst";
     if (isYoutube && /requested format is not available/i.test(message)) {
       const audioReason = selectedFormat === fallbackFormat
-        ? "YouTube did not expose a downloadable audio format for this video; it may be unavailable or blocked."
-        : "The selected YouTube audio language and the original audio are not available.";
+        ? "YouTube did not expose a downloadable audio format for this video; the requested format is not available and it may be unavailable or blocked."
+        : "The selected YouTube audio language and the original audio are not available as audio-only formats; the requested format is not available.";
       throw new Error(`${audioReason} No other language was downloaded.`);
     }
     throw lastError;

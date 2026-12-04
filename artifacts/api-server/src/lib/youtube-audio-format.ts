@@ -2,7 +2,7 @@ const LANGUAGE_TAG = /^[a-z]{2,3}(?:-[a-z0-9]{2,8})*$/i;
 
 function audioChoices(filter: string): string[] {
   const constraint = filter ? `[${filter}]` : "";
-  return [`bestaudio${constraint}`, `best${constraint}`];
+  return [`bestaudio${constraint}`];
 }
 
 function videoAudioChoices(filter: string): string[] {

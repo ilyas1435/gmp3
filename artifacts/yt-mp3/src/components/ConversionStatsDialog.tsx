@@ -33,9 +33,9 @@ export function ConversionStatsDialog({ id, title }: { id: number; title: string
           <BarChart3 className="h-3.5 w-3.5" />
         </button>
       </DialogTrigger>
-      <DialogContent disableAnimation className="w-[calc(100%_-_2rem)] max-w-xs rounded-xl p-4">
+      <DialogContent disableAnimation className="min-w-0 w-[calc(100%_-_2rem)] max-w-xs overflow-hidden rounded-xl p-4">
         <DialogTitle className="pr-5 text-sm">Size & time</DialogTitle>
-        <DialogDescription className="truncate text-xs" title={title}>{title}</DialogDescription>
+        <DialogDescription className="min-w-0 max-w-full truncate text-xs" title={title}>{title}</DialogDescription>
         {stats.isLoading ? <Loader2 aria-label="Loading statistics" className="h-4 w-4 animate-spin" />
           : stats.isError ? <div role="alert" className="text-xs">
             Could not load statistics. <button className="underline" onClick={() => void stats.refetch()}>Try again</button>
@@ -50,9 +50,9 @@ export function ConversionStatsDialog({ id, title }: { id: number; title: string
             </dl>
           )}
         {data?.firstAudioSample && (
-          <div className="border-t pt-2 text-xs" data-testid="text-first-audio-sample">
+          <div className="min-w-0 max-w-full overflow-hidden border-t pt-2 text-xs" data-testid="text-first-audio-sample">
             <div className="font-semibold">First audio sample</div>
-            <div className="truncate text-muted-foreground" title={data.firstAudioSample.fileName}>{data.firstAudioSample.fileName}</div>
+            <div className="block min-w-0 max-w-full overflow-hidden text-ellipsis whitespace-nowrap text-muted-foreground" title={data.firstAudioSample.fileName}>{data.firstAudioSample.fileName}</div>
             <div className="mt-1 flex flex-wrap gap-x-2 text-muted-foreground">
               <span>{bytes(data.firstAudioSample.sourceSizeBytes)}</span>
               {data.firstAudioSample.formatId && <span>Format {data.firstAudioSample.formatId}</span>}

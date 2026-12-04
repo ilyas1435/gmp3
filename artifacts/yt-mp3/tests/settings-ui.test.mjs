@@ -132,6 +132,8 @@ test("idle disk status does not poll or reload the page", () => {
 test("file statistics dialog is animation-free and has no explanatory footer", () => {
   assert.match(conversionStatsSource, /<DialogContent disableAnimation/);
   assert.match(conversionStatsSource, /First audio sample/);
+  assert.match(conversionStatsSource, /text-ellipsis whitespace-nowrap/);
+  assert.match(conversionStatsSource, /max-w-xs overflow-hidden/);
   assert.doesNotMatch(conversionStatsSource, /Successful source files only/);
   assert.match(dialogSource, /disableAnimation \? ""/);
 });

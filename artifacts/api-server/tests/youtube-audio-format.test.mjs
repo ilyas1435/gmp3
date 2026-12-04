@@ -89,20 +89,17 @@ test("missing requested language falls back to explicitly marked original audio 
   assert.deepEqual(selectWithBundledYtDlp(buildYouTubeAudioFormat("ar"), formats), ["original"]);
 });
 
-test("combined YouTube formats obey requested-language then original-only fallback", () => {
-  assert.deepEqual(
-    selectWithBundledYtDlp(buildYouTubeAudioFormat("ar"), [
-      combined("french-combined", "fr", -1),
-      combined("original-combined", "en", 10),
-    ]),
-    ["original-combined"],
-  );
+test("audio-only selection never accepts a combined audio/video format", () => {
   assert.deepEqual(
     selectWithBundledYtDlp(buildYouTubeAudioFormat("ar"), [
       combined("original-combined", "en", 10),
       combined("arabic-combined", "ar-EG", -1),
     ]),
-    ["arabic-combined"],
+    [],
+  );
+  assert.deepEqual(
+    selectWithBundledYtDlp(buildYouTubeAudioFormat("ar"), [audio("arabic-audio", "ar", -1), combined("combined", "ar", -1)]),
+    ["arabic-audio"],
   );
 });
 
@@ -146,15 +143,22 @@ test("a requested dub still refuses an unmarked source when its language is miss
 
 test("every selected-language selector ends in original-only filters with no global fallback", () => {
   const selector = buildYouTubeAudioFormat("ar");
-  assert.equal(selector, "bestaudio[language^=ar]/best[language^=ar]/bestaudio[language_preference=10]/best[language_preference=10]");
-  assert.doesNotMatch(selector, /\/(?:bestaudio|best)(?:\/|$)/);
+  assert.equal(selector, "bestaudio[language^=ar]/bestaudio[language_preference=10]");
+  assert.doesNotMatch(selector, /(?:^|\/)best(?:\[|$)/);
   assert.doesNotMatch(selector, /language_preference[><]0/);
 });
 
 test("Original mode alone has a final fallback for unlabeled YouTube audio formats", () => {
   assert.equal(
     buildYouTubeAudioFormat("original"),
-    "bestaudio[language_preference=10]/best[language_preference=10]/bestaudio[language_preference=5]/best[language_preference=5]/bestaudio/best",
+    "bestaudio[language_preference=10]/bestaudio[language_preference=5]/bestaudio",
+  );
+});
+
+test("combined formats are eligible only in the explicit video/audio fallback", () => {
+  assert.deepEqual(
+    selectWithBundledYtDlp(buildYouTubeVideoAudioFormat("original"), [combined("format18", "en", 10)]),
+    ["format18"],
   );
 });
 
