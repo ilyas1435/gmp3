@@ -40,7 +40,6 @@ import { youtubePlaylistQueue } from "../lib/youtube-playlist-queue";
 import { fetchPublicChannelVideos, channelCacheKey, isPublicListingEntry } from "../lib/youtube-channel";
 import {
   buildYouTubeAudioFormat,
-  youtubeCookieClientArgs,
 } from "../lib/youtube-audio-format";
 import {
   isYtDlpRecoverableNetworkError,
@@ -399,7 +398,6 @@ function runYtDlp(args: string[], extraArgs: string[] = []): ReturnType<typeof s
   // Keep yt-dlp's own UA for YouTube so player-client and media-CDN headers stay aligned.
   // Continue rotating browser UAs for other extractors.
   const isYoutubeRequest = args.some((arg) => isYouTubeUrl(arg));
-  const clientArgs = youtubeCookieClientArgs(isYoutubeRequest, cookieArgs.length > 0, [...extraArgs, ...args]);
   const uaArgs = extraArgs.some(a => a === "--user-agent") || isYoutubeRequest
     ? []
     : ["--user-agent", getRandomUserAgent()];
@@ -415,7 +413,7 @@ function runYtDlp(args: string[], extraArgs: string[] = []): ReturnType<typeof s
     ...(extraArgs.some((arg) => arg === "--no-check-formats" || arg === "--check-formats") ? [] : ["--no-check-formats"]),
     ...(extraArgs.includes("--no-warnings") ? [] : ["--no-warnings"]),
   ];
-  const finalArgs = [...cookieArgs, ...uaArgs, ...geoArgs, ...perfArgs, ...jsRuntimeArgs, ...clientArgs, ...extraArgs, ...args];
+  const finalArgs = [...cookieArgs, ...uaArgs, ...geoArgs, ...perfArgs, ...jsRuntimeArgs, ...extraArgs, ...args];
   if (existsSync(YTDLP_BIN)) {
     return spawn(getPythonPath(), [YTDLP_BIN, ...finalArgs]);
   }

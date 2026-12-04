@@ -4,7 +4,6 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import {
   buildYouTubeAudioFormat,
-  youtubeCookieClientArgs,
   buildYouTubeVideoAudioFormat,
 } from "../src/lib/youtube-audio-format.ts";
 
@@ -35,11 +34,10 @@ const audio = (format_id, language, language_preference) => ({
   language, language_preference, abr: 24, filesize: 2400,
 });
 
-test("cookie-enabled YouTube requests add Android VR alongside default clients only", () => {
-  assert.deepEqual(youtubeCookieClientArgs(true, true), ["--extractor-args", "youtube:player_client=default,android_vr"]);
-  assert.deepEqual(youtubeCookieClientArgs(true, false), []);
-  assert.deepEqual(youtubeCookieClientArgs(false, true), []);
-  assert.deepEqual(youtubeCookieClientArgs(true, true, ["--extractor-args", "youtube:player_client=tv"]), []);
+test("YouTube client selection stays with yt-dlp defaults even with cookies", () => {
+  const source = readFileSync(new URL("../src/routes/conversions.ts", import.meta.url), "utf8");
+  assert.doesNotMatch(source, /youtubeCookieClientArgs|player_client=/);
+  assert.match(source, /jsRuntimeArgs[\s\S]*?--js-runtimes[\s\S]*?node/);
 });
 
 test("YouTube uses one native smallest-audio attempt without guest or larger-source retries", () => {
