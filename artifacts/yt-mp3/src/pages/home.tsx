@@ -597,6 +597,16 @@ export default function Home() {
   const activeJobs = conversions?.filter(c =>
     ["pending", "downloading", "converting", "zipping"].includes(c.status)
   ) ?? [];
+  const retryItemsByParent = useMemo(() => {
+    const items = new Map<number, Conversion[]>();
+    for (const item of conversions ?? []) {
+      if (item.retryOfConversionId == null) continue;
+      const siblings = items.get(item.retryOfConversionId) ?? [];
+      siblings.push(item);
+      items.set(item.retryOfConversionId, siblings);
+    }
+    return items;
+  }, [conversions]);
   const history = conversions?.filter(c =>
     ["done", "error", "cancelled"].includes(c.status)
   ) ?? [];
@@ -808,7 +818,7 @@ export default function Home() {
     <ConversionCard
       key={job.id}
       conversion={job}
-      itemRetries={conversions?.filter((child) => child.retryOfConversionId === job.id)}
+      itemRetries={retryItemsByParent.get(job.id)}
       onRetryItem={(index) => handleRetryItem(job.id, index)}
       retryingItemIndex={itemRetry.isPending && itemRetry.variables?.id === job.id ? itemRetry.variables.index : undefined}
       isDownloaded={downloadedIds.has(job.id)}
@@ -1501,7 +1511,7 @@ export default function Home() {
                     <ConversionCard
                       key={job.id}
                       conversion={job}
-                      itemRetries={conversions?.filter((child) => child.retryOfConversionId === job.id)}
+                      itemRetries={retryItemsByParent.get(job.id)}
                       onRetryItem={(index) => handleRetryItem(job.id, index)}
                       retryingItemIndex={itemRetry.isPending && itemRetry.variables?.id === job.id ? itemRetry.variables.index : undefined}
                       isDownloaded={downloadedIds.has(job.id)}

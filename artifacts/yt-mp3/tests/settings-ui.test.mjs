@@ -22,6 +22,20 @@ const archiveResultsSource = await readFile(new URL("../src/components/ArchiveUp
 const cookiesManagerSource = await readFile(new URL("../src/components/CookiesManager.tsx", import.meta.url), "utf8");
 const homeSource = await readFile(new URL("../src/pages/home.tsx", import.meta.url), "utf8");
 
+test("conversion titles truncate on the left and remain right-aligned", () => {
+  assert.match(conversionCardSource, /<h3 dir="rtl" className=\{`[^`]*min-w-0 flex-1 text-right[^`]*truncate`\}/);
+});
+
+test("active progress updates are restrained and runtime writes cannot reload the page", async () => {
+  const viteSource = await readFile(new URL("../vite.config.ts", import.meta.url), "utf8");
+  assert.match(viteSource, /hmr:\s*false/);
+  assert.match(viteSource, /watch:\s*null/);
+  assert.match(conversionsHookSource, /return hasActive \? 15_000 : false/);
+  assert.match(conversionsHookSource, /refetchIntervalInBackground:\s*false/);
+  assert.match(homeSource, /const retryItemsByParent = useMemo/);
+  assert.doesNotMatch(homeSource, /conversions\?\.filter\(\(child\) => child\.retryOfConversionId === job\.id\)/);
+});
+
 test("settings tabs expose connection, advanced, Archive.org, cookies and updates destinations", () => {
   assert.deepEqual(SETTINGS_TABS.map(({ value, label, mobileLabel }) => [value, label, mobileLabel]), [
     ["connection", "Connection", "Connect"],
@@ -125,7 +139,7 @@ test("idle disk status does not poll or reload the page", () => {
   );
   assert.match(diskHook, /refetchInterval: false/);
   assert.doesNotMatch(homeSource, /location\.reload|window\.location/);
-  assert.match(conversionsHookSource, /return hasActive \? 8_000 : false/);
+  assert.match(conversionsHookSource, /return hasActive \? 15_000 : false/);
   assert.match(conversionsHookSource, /if \(completedConversion\)[\s\S]*?invalidateQueries\(\{ queryKey: \["disk-space"\] \}\)/);
 });
 

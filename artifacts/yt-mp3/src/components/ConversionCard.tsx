@@ -186,7 +186,7 @@ export function ConversionCard({
                 </div>
               ) : (
                 <div className="flex items-center gap-1.5 min-w-0">
-                  <h3 className={`${titleClass} text-sm sm:text-base truncate`} title={displayTitle}>
+                  <h3 dir="rtl" className={`${titleClass} min-w-0 flex-1 text-right text-sm sm:text-base truncate`} title={displayTitle}>
                     {displayTitle}
                   </h3>
                   {canRename && !isRenaming && (

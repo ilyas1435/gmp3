@@ -41,9 +41,10 @@ export function useConversions() {
       const hasActive = data?.some(c =>
         ["pending", "downloading", "converting", "zipping"].includes(c.status)
       );
-      return hasActive ? 8_000 : false;
+      return hasActive ? 15_000 : false;
     },
-    staleTime: 3_000,
+    staleTime: 10_000,
+    refetchIntervalInBackground: false,
     // Keep showing previous data while a background refetch is in-flight so the
     // list never disappears or flickers (which looks like a page refresh to users).
     placeholderData: keepPreviousData,
@@ -415,7 +416,7 @@ export function useArchiveUpload() {
     enabled: !!activeJobId,
     refetchInterval: (query) => {
       const data = query.state.data;
-      if (!data || data.status === "uploading") return 5_000;
+      if (!data || data.status === "uploading") return 10_000;
       return false;
     },
   });
