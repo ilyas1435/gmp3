@@ -33,7 +33,7 @@ export function ConversionStatsDialog({ id, title }: { id: number; title: string
           <BarChart3 className="h-3.5 w-3.5" />
         </button>
       </DialogTrigger>
-      <DialogContent className="w-[calc(100%_-_2rem)] max-w-xs rounded-xl p-4">
+      <DialogContent disableAnimation className="w-[calc(100%_-_2rem)] max-w-xs rounded-xl p-4">
         <DialogTitle className="pr-5 text-sm">Size & time</DialogTitle>
         <DialogDescription className="truncate text-xs" title={title}>{title}</DialogDescription>
         {stats.isLoading ? <Loader2 aria-label="Loading statistics" className="h-4 w-4 animate-spin" />
@@ -49,7 +49,6 @@ export function ConversionStatsDialog({ id, title }: { id: number; title: string
               </div>}
             </dl>
           )}
-        <p className="text-[10px] leading-4 text-muted-foreground">Successful source files only; failed transfers are excluded. Older jobs may have no recorded measurements.</p>
       </DialogContent>
     </Dialog>
   );

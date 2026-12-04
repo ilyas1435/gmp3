@@ -14,6 +14,8 @@ const profilePickerSource = await readFile(new URL("../src/components/AudioProfi
 const profileActionsSource = await readFile(new URL("../src/components/AudioProfileActions.tsx", import.meta.url), "utf8");
 const archiveAccountSource = await readFile(new URL("../src/components/ArchiveAccountLinkSettings.tsx", import.meta.url), "utf8");
 const conversionCardSource = await readFile(new URL("../src/components/ConversionCard.tsx", import.meta.url), "utf8");
+const conversionStatsSource = await readFile(new URL("../src/components/ConversionStatsDialog.tsx", import.meta.url), "utf8");
+const dialogSource = await readFile(new URL("../src/components/ui/dialog.tsx", import.meta.url), "utf8");
 const conversionsHookSource = await readFile(new URL("../src/hooks/use-conversions.ts", import.meta.url), "utf8");
 const archiveDialogSource = await readFile(new URL("../src/components/ArchivePlaylistUploadDialog.tsx", import.meta.url), "utf8");
 const archiveResultsSource = await readFile(new URL("../src/components/ArchiveUploadResults.tsx", import.meta.url), "utf8");
@@ -125,6 +127,12 @@ test("idle disk status does not poll or reload the page", () => {
   assert.doesNotMatch(homeSource, /location\.reload|window\.location/);
   assert.match(conversionsHookSource, /return hasActive \? 8_000 : false/);
   assert.match(conversionsHookSource, /if \(completedConversion\)[\s\S]*?invalidateQueries\(\{ queryKey: \["disk-space"\] \}\)/);
+});
+
+test("file statistics dialog is animation-free and has no explanatory footer", () => {
+  assert.match(conversionStatsSource, /<DialogContent disableAnimation/);
+  assert.doesNotMatch(conversionStatsSource, /Successful source files only/);
+  assert.match(dialogSource, /disableAnimation \? ""/);
 });
 
 test("storage summary keeps only the quota and short usage ratio visible", () => {
