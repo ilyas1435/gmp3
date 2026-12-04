@@ -1124,6 +1124,7 @@ async function downloadYouTubeBestEffort(
   primaryArgs: string[],
   audioFormat: string,
   audioLanguage: string | undefined,
+  allowAudioClientFallback = true,
 ): Promise<string> {
   try {
     return await downloadWithIncompleteReadFallback(
@@ -1141,17 +1142,24 @@ async function downloadYouTubeBestEffort(
     const strategies: Array<{
       label: string;
       formatSelection: YtDlpFormatSelection;
+      primaryArgs?: string[];
     }> = [
       {
         label: "higher-quality audio",
         formatSelection: { format: audioFormat, prioritizeSmall: false },
       },
+      ...(allowAudioClientFallback ? [{
+        label: "audio-only via compatible player clients",
+        formatSelection: { format: audioFormat, prioritizeSmall: true },
+        primaryArgs: YOUTUBE_INCOMPLETE_READ_FALLBACK_ARGS,
+      }] : []),
       {
         label: "video plus audio",
         formatSelection: {
           format: buildYouTubeVideoAudioFormat(audioLanguage),
           prioritizeSmall: false,
         },
+        primaryArgs: PLAYER_CLIENT_ARGS.best,
       },
     ];
 
@@ -1165,7 +1173,7 @@ async function downloadYouTubeBestEffort(
           url,
           outputTemplate,
           onProgress,
-          PLAYER_CLIENT_ARGS.best,
+          strategy.primaryArgs ?? PLAYER_CLIENT_ARGS.best,
           audioFormat,
           strategy.formatSelection,
         );
@@ -1496,12 +1504,12 @@ async function downloadSingleSmart(
   if (isYoutube && downloadServer in PLAYER_CLIENT_ARGS) {
     const primaryArgs = PLAYER_CLIENT_ARGS[downloadServer];
     return downloadYouTubeBestEffort(
-      jobId, url, outputTemplate, onProgress, primaryArgs, audioFormat, opts.audioLanguage,
+      jobId, url, outputTemplate, onProgress, primaryArgs, audioFormat, opts.audioLanguage, downloadServer === "best",
     );
   }
   if (downloadServer === "direct") {
     return downloadYouTubeBestEffort(
-      jobId, url, outputTemplate, onProgress, [], audioFormat, opts.audioLanguage,
+      jobId, url, outputTemplate, onProgress, [], audioFormat, opts.audioLanguage, false,
     );
   }
 
