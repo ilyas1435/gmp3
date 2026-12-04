@@ -1,5 +1,12 @@
 const LANGUAGE_TAG = /^[a-z]{2,3}(?:-[a-z0-9]{2,8})*$/i;
 
+export function youtubeCookieClientArgs(isYoutube: boolean, usesCookies: boolean, extraArgs: string[] = []): string[] {
+  const explicitClients = extraArgs.some((arg) => arg.includes("youtube:") && arg.includes("player_client="));
+  return isYoutube && usesCookies && !explicitClients
+    ? ["--extractor-args", "youtube:player_client=default,android_vr"]
+    : [];
+}
+
 function audioChoices(filter: string, preference: "worstaudio" | "bestaudio"): string[] {
   const constraint = filter ? `[${filter}]` : "";
   if (preference === "bestaudio") return [`bestaudio${constraint}`];

@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import {
   buildYouTubeAudioFormat,
+  youtubeCookieClientArgs,
   buildYouTubeVideoAudioFormat,
 } from "../src/lib/youtube-audio-format.ts";
 
@@ -32,6 +33,13 @@ const audio = (format_id, language, language_preference) => ({
   format_id, ext: "m4a", acodec: "mp4a.40.2", vcodec: "none",
   url: `https://example.test/${format_id}`,
   language, language_preference, abr: 24, filesize: 2400,
+});
+
+test("cookie-enabled YouTube requests add Android VR alongside default clients only", () => {
+  assert.deepEqual(youtubeCookieClientArgs(true, true), ["--extractor-args", "youtube:player_client=default,android_vr"]);
+  assert.deepEqual(youtubeCookieClientArgs(true, false), []);
+  assert.deepEqual(youtubeCookieClientArgs(false, true), []);
+  assert.deepEqual(youtubeCookieClientArgs(true, true, ["--extractor-args", "youtube:player_client=tv"]), []);
 });
 
 test("YouTube uses one native smallest-audio attempt without guest or larger-source retries", () => {
