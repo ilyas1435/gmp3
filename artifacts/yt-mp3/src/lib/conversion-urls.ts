@@ -9,3 +9,14 @@ export function parseConversionUrls(input: string): string[] {
     .map((value) => value.trim().replace(/,+$/, ""))
     .filter(Boolean);
 }
+
+export function isYouTubeCollectionUrl(value: string): boolean {
+  try {
+    const parsed = new URL(value);
+    if (!/^(?:www\.|m\.|music\.)?youtube\.com$/i.test(parsed.hostname)) return false;
+    return /^\/playlist\/?$/i.test(parsed.pathname)
+      || /^\/(?:@[^/]+|channel\/[^/]+|c\/[^/]+|user\/[^/]+)(?:\/(?:videos|featured|shorts|streams|podcasts))?\/?$/i.test(parsed.pathname);
+  } catch {
+    return false;
+  }
+}

@@ -37,7 +37,7 @@ import {
 } from "../lib/piped";
 import { getRandomUserAgent } from "../lib/useragents";
 import { youtubePlaylistQueue } from "../lib/youtube-playlist-queue";
-import { fetchPublicChannelVideos, channelCacheKey, isPublicListingEntry } from "../lib/youtube-channel";
+import { fetchPublicChannelVideos, channelCacheKey, isPublicListingEntry, isYouTubeCollectionUrl } from "../lib/youtube-channel";
 import {
   buildYouTubeAudioFormat,
 } from "../lib/youtube-audio-format";
@@ -2520,6 +2520,12 @@ router.post("/conversions", async (req, res) => {
   )];
   if (normalizedUrls.length === 0 || normalizedUrls.length > 999) {
     res.status(400).json({ error: "Provide between 1 and 999 valid URLs" });
+    return;
+  }
+  if (normalizedUrls.length > 1 && normalizedUrls.some(isYouTubeCollectionUrl)) {
+    res.status(400).json({
+      error: "Submit YouTube playlists and channel links separately so they can be expanded into their video URLs before downloading.",
+    });
     return;
   }
   for (const candidate of normalizedUrls) {

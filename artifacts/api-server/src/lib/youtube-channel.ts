@@ -2,6 +2,18 @@
 // cookies: membership access must not make a restricted track count as public.
 type Json = Record<string, unknown>;
 export type ChannelSort = "latest" | "popular";
+
+export function isYouTubeCollectionUrl(value: string): boolean {
+  try {
+    const parsed = new URL(value);
+    if (!/^(?:www\.|m\.|music\.)?youtube\.com$/i.test(parsed.hostname)) return false;
+    return /^\/playlist\/?$/i.test(parsed.pathname)
+      || /^\/(?:@[^/]+|channel\/[^/]+|c\/[^/]+|user\/[^/]+)(?:\/(?:videos|featured|shorts|streams|podcasts))?\/?$/i.test(parsed.pathname);
+  } catch {
+    return false;
+  }
+}
+
 export interface ChannelVideo {
   id: string;
   title: string;

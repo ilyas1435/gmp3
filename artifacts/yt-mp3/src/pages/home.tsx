@@ -30,7 +30,7 @@ import { AudioProfilePicker } from "@/components/AudioProfilePicker";
 import { getAudioProfileColor } from "@/lib/audio-profile-colors";
 import { shouldNotifyArchiveTerminalStatus } from "@/lib/archive-terminal-notice";
 import { getDiskSpaceDisplay } from "@/lib/disk-space-display";
-import { parseConversionUrls } from "@/lib/conversion-urls";
+import { isYouTubeCollectionUrl, parseConversionUrls } from "@/lib/conversion-urls";
 import {
   Loader2, Music, Settings2, Link2, ChevronDown, History, ListVideo,
   HardDrive, Trash2, Download, X, CheckSquare, Square, CheckCheck, Archive,
@@ -391,6 +391,14 @@ export default function Home() {
       return;
     }
     if (urls.length > 1) {
+      if (urls.some(isYouTubeCollectionUrl)) {
+        toast({
+          title: "Submit playlists or channels separately",
+          description: "They need to be expanded into their video links first. Submit each collection on its own to download it correctly.",
+          variant: "destructive",
+        });
+        return;
+      }
       startConversion(urls[0], undefined, urls);
       return;
     }

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { readFile } from "node:fs/promises";
-import { parseConversionUrls } from "../src/lib/conversion-urls.ts";
+import { isYouTubeCollectionUrl, parseConversionUrls } from "../src/lib/conversion-urls.ts";
 
 const homeSource = await readFile(new URL("../src/pages/home.tsx", import.meta.url), "utf8");
 
@@ -35,4 +35,19 @@ test("submission and visible link count share the comma-safe parser", () => {
   assert.match(homeSource, /new Set\(parseConversionUrls\(url\)\)/);
   assert.match(homeSource, /submittedUrlCount = parseConversionUrls\(url\)/);
   assert.equal(homeSource.includes('url.split(",")'), false);
+});
+
+test("mixed URL batches reject YouTube playlists and channel tabs before starting a job", () => {
+  assert.match(homeSource, /urls\.some\(isYouTubeCollectionUrl\)/);
+  assert.match(homeSource, /Submit each collection on its own/);
+  for (const url of [
+    "https://youtube.com/playlist?list=PL1234567890",
+    "https://www.youtube.com/@thmanyahPodcasts",
+    "https://www.youtube.com/@afikra/podcasts",
+  ]) assert.equal(isYouTubeCollectionUrl(url), true, url);
+  for (const url of [
+    "https://youtu.be/abcdefghijk",
+    "https://www.youtube.com/watch?v=abcdefghijk",
+    "https://example.com/playlist",
+  ]) assert.equal(isYouTubeCollectionUrl(url), false, url);
 });
