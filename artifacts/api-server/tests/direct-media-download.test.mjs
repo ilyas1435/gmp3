@@ -18,11 +18,19 @@ test("blocked yt-dlp URLs are retried as direct media downloads", () => {
 });
 
 test("direct downloads send browser headers, resume, and report progress", () => {
-  assert.match(source, /"-L", "--fail", "--retry", "5"/);
-  assert.match(source, /"-A", userAgent/);
-  assert.match(source, /"-e", referer/);
+  assert.match(source, /"-L", "--fail", "--retry", "3"/);
+  assert.match(source, /"-A", opts\.userAgent/);
+  assert.match(source, /"-e", opts\.referer/);
   assert.match(source, /"-C", "-"/);
   assert.match(source, /setInterval\(\(\) => \{/);
+});
+
+test("403-blocked downloads retry with different header profiles", () => {
+  assert.match(source, /const attempts: CurlAttemptOptions\[\] = \[/);
+  assert.match(source, /userAgent: null, referer: null/);
+  assert.match(source, /http11: true/);
+  assert.match(source, /retrying with different headers/);
+  assert.match(source, /The file host blocked this download \(HTTP 403\)/);
 });
 
 test("a source without an audio track gets a clear error message", () => {

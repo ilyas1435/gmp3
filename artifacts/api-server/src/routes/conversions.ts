@@ -493,10 +493,17 @@ function probeRemoteMedia(
   });
 }
 
+interface CurlAttemptOptions {
+  userAgent: string | null;
+  referer: string | null;
+  http11?: boolean;
+}
+
 /**
- * Download a direct media URL with curl. Handles 403-prone hosts by sending a
- * browser User-Agent and Referer, resumes `.part` files, and reports progress
- * from the growing file size so the UI never appears stuck.
+ * Download a direct media URL with curl. Handles 403-prone hosts by retrying
+ * with different header profiles (browser-like, plain, HTTP/1.1), resumes
+ * `.part` files, and reports progress from the growing file size so the UI
+ * never appears stuck.
  */
 async function downloadDirectMedia(
   jobId: number,
@@ -504,33 +511,45 @@ async function downloadDirectMedia(
   outputPath: string,
   onProgress?: (pct: number, statusMsg?: string) => void,
 ): Promise<string> {
-  const userAgent = getRandomUserAgent();
-  let referer = "";
-  try { referer = `${new URL(url).origin}/`; } catch { /* no referer */ }
+  let origin = "";
+  try { origin = new URL(url).origin; } catch { /* no origin */ }
+  const referer = origin ? `${origin}/` : null;
 
-  const probe = await probeRemoteMedia(url, userAgent, referer);
+  const probe = await probeRemoteMedia(url, getRandomUserAgent(), referer ?? "");
   throwIfCancelled(jobId);
 
   const partialPath = `${outputPath}.part`;
   const canResume = existsSync(partialPath) && statSync(partialPath).size > 0;
 
-  const runCurl = (resume: boolean) => new Promise<{ code: number | null; signal: string | null; stderr: string }>((resolve, reject) => {
-    const args = [
-      "-L", "--fail", "--retry", "5", "--retry-delay", "1", "--connect-timeout", "20",
-      "-A", userAgent,
-      ...(referer ? ["-e", referer] : []),
-      ...(resume ? ["-C", "-"] : []),
-      "-o", partialPath,
-      url,
-    ];
-    const proc = registerProc(jobId, spawn("curl", args, { stdio: ["ignore", "ignore", "pipe"] }));
-    let stderrTail = "";
-    proc.stderr?.on("data", (chunk: Buffer) => {
-      stderrTail = (stderrTail + chunk.toString()).slice(-2000);
+  const runCurl = (opts: CurlAttemptOptions, resume: boolean) =>
+    new Promise<{ code: number | null; signal: string | null; stderr: string }>((resolve, reject) => {
+      const args = [
+        "-L", "--fail", "--retry", "3", "--retry-delay", "1", "--retry-max-time", "60",
+        "--connect-timeout", "20",
+        ...(opts.userAgent ? ["-A", opts.userAgent] : []),
+        ...(opts.referer ? ["-e", opts.referer] : []),
+        ...(opts.http11 ? ["--http1.1"] : []),
+        ...(resume ? ["-C", "-"] : []),
+        "-o", partialPath,
+        url,
+      ];
+      const proc = registerProc(jobId, spawn("curl", args, { stdio: ["ignore", "ignore", "pipe"] }));
+      let stderrTail = "";
+      proc.stderr?.on("data", (chunk: Buffer) => {
+        stderrTail = (stderrTail + chunk.toString()).slice(-2000);
+      });
+      proc.on("close", (code, signal) => resolve({ code, signal, stderr: stderrTail }));
+      proc.on("error", reject);
     });
-    proc.on("close", (code, signal) => resolve({ code, signal, stderr: stderrTail }));
-    proc.on("error", reject);
-  });
+
+  // Some CDNs 403 browser-like headers coming from datacenter IPs, while plain
+  // curl requests (or HTTP/1.1) still succeed — and vice versa. Try a few
+  // header profiles before reporting the host as blocked.
+  const attempts: CurlAttemptOptions[] = [
+    { userAgent: getRandomUserAgent(), referer },
+    { userAgent: null, referer: null },
+    { userAgent: getRandomUserAgent(), referer, http11: true },
+  ];
 
   const startedAt = performance.now();
   if (onProgress) {
@@ -551,21 +570,40 @@ async function downloadDirectMedia(
     : undefined;
 
   try {
-    let result = await runCurl(canResume);
-    if (activeJobs.get(jobId)?.cancelled) throw new Error("Cancelled");
+    let result: { code: number | null; signal: string | null; stderr: string } | null = null;
+    for (let i = 0; i < attempts.length; i += 1) {
+      const resume = i === 0 && canResume;
+      result = await runCurl(attempts[i], resume);
+      if (activeJobs.get(jobId)?.cancelled) throw new Error("Cancelled");
+      if (result.code === 0) break;
 
-    // A server that ignores Range requests rejects a resume; restart cleanly.
-    if (result.code !== 0 && canResume && /doesn't seem to support byte ranges|range/i.test(result.stderr)) {
-      logger.warn({ jobId, url }, "Server does not support resume; restarting direct download");
+      // A server that ignores Range requests rejects a resume; restart cleanly.
+      if (resume && /doesn't seem to support byte ranges|range/i.test(result.stderr)) {
+        logger.warn({ jobId, url }, "Server does not support resume; restarting direct download");
+        safeUnlink(partialPath);
+        result = await runCurl(attempts[i], false);
+        if (activeJobs.get(jobId)?.cancelled) throw new Error("Cancelled");
+        if (result.code === 0) break;
+      }
+
+      const retryable = /403|429|5\d\d/.test(result.stderr);
+      if (!retryable || i === attempts.length - 1) break;
+      logger.warn({ jobId, url, attempt: i + 1 }, "Direct download blocked; retrying with different headers");
+      // Header profile changed, so a partial file from the previous attempt is useless.
       safeUnlink(partialPath);
-      result = await runCurl(false);
+      await new Promise((resolve) => setTimeout(resolve, 400 * (i + 1)));
       if (activeJobs.get(jobId)?.cancelled) throw new Error("Cancelled");
     }
 
-    if (result.code !== 0) {
-      const detail = result.stderr.trim().split("\n").pop();
+    if (!result || result.code !== 0) {
+      const detail = (result?.stderr ?? "").trim().split("\n").pop();
+      if (result && /403/.test(result.stderr)) {
+        throw new Error(
+          `The file host blocked this download (HTTP 403). It may be rate-limiting this network; try again in a minute.${detail ? ` (${detail})` : ""}`,
+        );
+      }
       throw new Error(
-        `Direct download failed (curl ${result.code ?? result.signal})${detail ? `: ${detail}` : ""}`,
+        `Direct download failed (curl ${result?.code ?? result?.signal})${detail ? `: ${detail}` : ""}`,
       );
     }
   } finally {
