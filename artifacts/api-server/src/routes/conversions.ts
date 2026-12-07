@@ -152,7 +152,7 @@ export const COOKIES_FILE = join(process.cwd(), "cookies.txt");
 // and limit single-threaded FFmpeg encodes to leave at least one vCPU free for yt-dlp,
 // Node.js and OS I/O without throttling.
 const CPU_WORKERS = Math.max(1, Math.min(availableParallelism(), 4));
-const PLAYLIST_CONCURRENCY = 5;
+const PLAYLIST_CONCURRENCY = 7;
 const CHANNEL_CONCURRENCY = Math.min(PLAYLIST_CONCURRENCY, 2);
 // Two threads let FFmpeg decode/resample on one core while libmp3lame encodes
 // on the other; only 3 single-threaded FFmpeg processes run at once (one stays free).

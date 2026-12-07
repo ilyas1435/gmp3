@@ -8,13 +8,13 @@ export const DEFAULT_DOWNLOAD_SETTINGS = {
 
 export const DEFAULT_PLAYLIST_SETTINGS = {
   playlistDownloadMode: "all",
-  playlistConcurrency: 4,
+  playlistConcurrency: 7,
 } as const;
 
 export const DEFAULT_ARCHIVE_UPLOAD_MODE = "normal" as const;
 
 export const MAX_NETWORK_SETTING = 16;
-export const MAX_PLAYLIST_CONCURRENCY = 4;
+export const MAX_PLAYLIST_CONCURRENCY = 7;
 
 export type PlaylistDownloadMode = "all" | "select";
 export type ArchiveUploadMode = "normal" | "playlist";
