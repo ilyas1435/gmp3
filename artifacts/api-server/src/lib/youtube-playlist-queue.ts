@@ -22,8 +22,8 @@ export class YouTubePlaylistQueue {
   }
 
   setConcurrency(value: number): void {
-    if (!Number.isInteger(value) || value < 1 || value > 4) {
-      throw new RangeError("Playlist concurrency must be a whole number between 1 and 4.");
+    if (!Number.isInteger(value) || value < 1 || value > 7) {
+      throw new RangeError("Playlist concurrency must be a whole number between 1 and 7.");
     }
     this.concurrency = value;
     this.drain();

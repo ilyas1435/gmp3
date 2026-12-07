@@ -59,7 +59,7 @@ export function AdvancedSettingsPanel() {
   const hasChanges = !!savedValues && !sameValues(values, savedValues);
   const validConcurrency = Number.isInteger(values.playlistConcurrency)
     && values.playlistConcurrency >= 1
-    && values.playlistConcurrency <= 4;
+    && values.playlistConcurrency <= 7;
 
   const updateValue = <K extends keyof AdvancedSettingsValues>(
     key: K,
@@ -151,7 +151,7 @@ export function AdvancedSettingsPanel() {
                 disabled={!settingsQuery.data || saveMutation.isPending}
                 className={selectClass}
               >
-                {[1, 2, 3, 4].map((count) => (
+                {[1, 2, 3, 4, 5, 6, 7].map((count) => (
                   <option key={count} value={count}>{count} at a time</option>
                 ))}
               </select>
