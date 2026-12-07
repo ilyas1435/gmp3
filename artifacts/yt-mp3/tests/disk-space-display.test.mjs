@@ -19,14 +19,25 @@ test("represents an empty and a full disk without dividing by zero", () => {
     100,
   );
   assert.equal(
-    getDiskSpaceDisplay({ totalBytes: 0, usedBytes: 0, freeBytes: 0, uploadsDirBytes: 0 }),
+    getDiskSpaceDisplay({ totalBytes: 0, usedBytes: 0, freeBytes: 0 }),
     null,
   );
 });
 
 test("omits the percentage for missing or invalid disk metrics", () => {
   assert.equal(getDiskSpaceDisplay(undefined), null);
-  assert.equal(getDiskSpaceDisplay({ freeBytes: 0, uploadsDirBytes: 0 }), null);
+  assert.equal(getDiskSpaceDisplay({ freeBytes: 0 }), null);
+  assert.deepEqual(
+    getDiskSpaceDisplay({ freeBytes: 0, uploadsDirBytes: 0 }),
+    {
+      freeBytes: null,
+      totalBytes: null,
+      usedBytes: null,
+      uploadsDirBytes: 0,
+      usagePercent: null,
+      storageScope: null,
+    },
+  );
   assert.equal(
     getDiskSpaceDisplay({ totalBytes: 1000, usedBytes: -1, freeBytes: 1000 })?.usagePercent,
     null,

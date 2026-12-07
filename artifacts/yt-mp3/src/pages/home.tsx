@@ -1320,10 +1320,10 @@ export default function Home() {
             data-testid="disk-space-summary"
             aria-label={[
               diskSpaceDisplay.storageScope === "cloud-shell-home" ? "Cloud Shell home storage" : "Filesystem storage",
+              diskSpaceDisplay.uploadsDirBytes !== null ? `${formatBytes(diskSpaceDisplay.uploadsDirBytes)} in converted files` : "",
+              diskSpaceDisplay.freeBytes !== null ? `${formatBytes(diskSpaceDisplay.freeBytes)} free` : "",
               diskSpaceDisplay.usedBytes !== null ? `${formatBytes(diskSpaceDisplay.usedBytes)} used` : "",
               diskSpaceDisplay.totalBytes !== null ? `${formatBytes(diskSpaceDisplay.totalBytes)} total` : "",
-              diskSpaceDisplay.freeBytes !== null ? `${formatBytes(diskSpaceDisplay.freeBytes)} free` : "",
-              diskSpaceDisplay.uploadsDirBytes !== null ? `${formatBytes(diskSpaceDisplay.uploadsDirBytes)} in converted files` : "",
             ].filter(Boolean).join(", ")}
           >
             <div className="flex items-center justify-between gap-2">
@@ -1334,18 +1334,15 @@ export default function Home() {
                     ? "Persistent"
                     : diskSpaceDisplay.storageScope === "cloud-shell-home" ? "Cloud Shell" : "Disk"}
                 </span>
-                {diskSpaceDisplay.usedBytes !== null && diskSpaceDisplay.totalBytes !== null && (
-                  <span className="truncate tabular-nums">
-                    {formatBytes(diskSpaceDisplay.usedBytes)} / {formatBytes(diskSpaceDisplay.totalBytes)}
+                {diskSpaceDisplay.uploadsDirBytes !== null && (
+                  <span className="truncate tabular-nums" data-testid="disk-app-usage">
+                    {formatBytes(diskSpaceDisplay.uploadsDirBytes)} in files
                   </span>
                 )}
-                {diskSpaceDisplay.totalBytes === null && diskSpaceDisplay.freeBytes !== null && (
-                  <span className="truncate tabular-nums">{formatBytes(diskSpaceDisplay.freeBytes)} free</span>
-                )}
               </div>
-              {diskSpaceDisplay.usagePercent !== null && (
-                <span className="shrink-0 font-semibold tabular-nums text-foreground" data-testid="disk-usage-percent">
-                  {diskSpaceDisplay.usagePercent}%
+              {diskSpaceDisplay.freeBytes !== null && (
+                <span className="shrink-0 tabular-nums text-foreground/80" data-testid="disk-free-space">
+                  {formatBytes(diskSpaceDisplay.freeBytes)} free
                 </span>
               )}
             </div>
@@ -1372,34 +1369,42 @@ export default function Home() {
                 />
               </div>
             )}
+            {diskSpaceDisplay.usagePercent !== null
+              && diskSpaceDisplay.usedBytes !== null
+              && diskSpaceDisplay.totalBytes !== null && (
+                <p className="text-[11px] leading-tight text-muted-foreground/80" data-testid="disk-scope-caption">
+                  {diskSpaceDisplay.storageScope === "cloud-shell-home" ? "Home folder" : "Disk"}{" "}
+                  {formatBytes(diskSpaceDisplay.usedBytes)} of {formatBytes(diskSpaceDisplay.totalBytes)} used ·{" "}
+                  <span className="font-semibold tabular-nums text-foreground" data-testid="disk-usage-percent">
+                    {diskSpaceDisplay.usagePercent}%
+                  </span>
+                </p>
+              )}
             {googleShellMode && temporaryDiskSpaceDisplay && (
               <div
                 className="mt-0.5 flex flex-col gap-1 border-t border-border/40 pt-1.5"
                 data-testid="temporary-disk-space-summary"
                 aria-label={[
                   "Ephemeral /tmp storage",
+                  temporaryDiskSpaceDisplay.uploadsDirBytes !== null ? `${formatBytes(temporaryDiskSpaceDisplay.uploadsDirBytes)} in gmp3 temp files` : "",
+                  temporaryDiskSpaceDisplay.freeBytes !== null ? `${formatBytes(temporaryDiskSpaceDisplay.freeBytes)} free` : "",
                   temporaryDiskSpaceDisplay.usedBytes !== null ? `${formatBytes(temporaryDiskSpaceDisplay.usedBytes)} used` : "",
                   temporaryDiskSpaceDisplay.totalBytes !== null ? `${formatBytes(temporaryDiskSpaceDisplay.totalBytes)} total` : "",
-                  temporaryDiskSpaceDisplay.freeBytes !== null ? `${formatBytes(temporaryDiskSpaceDisplay.freeBytes)} free` : "",
-                  temporaryDiskSpaceDisplay.uploadsDirBytes !== null ? `${formatBytes(temporaryDiskSpaceDisplay.uploadsDirBytes)} in temporary files` : "",
                 ].filter(Boolean).join(", ")}
               >
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex min-w-0 items-center gap-1.5">
                     <HardDrive className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                     <span className="truncate font-medium text-foreground">Ephemeral</span>
-                    {temporaryDiskSpaceDisplay.usedBytes !== null && temporaryDiskSpaceDisplay.totalBytes !== null && (
-                      <span className="truncate tabular-nums">
-                        {formatBytes(temporaryDiskSpaceDisplay.usedBytes)} / {formatBytes(temporaryDiskSpaceDisplay.totalBytes)}
+                    {temporaryDiskSpaceDisplay.uploadsDirBytes !== null && (
+                      <span className="truncate tabular-nums" data-testid="temporary-app-usage">
+                        {formatBytes(temporaryDiskSpaceDisplay.uploadsDirBytes)} in temp files
                       </span>
                     )}
-                    {temporaryDiskSpaceDisplay.totalBytes === null && temporaryDiskSpaceDisplay.freeBytes !== null && (
-                      <span className="truncate tabular-nums">{formatBytes(temporaryDiskSpaceDisplay.freeBytes)} free</span>
-                    )}
                   </div>
-                  {temporaryDiskSpaceDisplay.usagePercent !== null && (
-                    <span className="shrink-0 font-semibold tabular-nums text-foreground" data-testid="temporary-disk-usage-percent">
-                      {temporaryDiskSpaceDisplay.usagePercent}%
+                  {temporaryDiskSpaceDisplay.freeBytes !== null && (
+                    <span className="shrink-0 tabular-nums text-foreground/80" data-testid="temporary-free-space">
+                      {formatBytes(temporaryDiskSpaceDisplay.freeBytes)} free
                     </span>
                   )}
                 </div>
@@ -1426,6 +1431,17 @@ export default function Home() {
                     />
                   </div>
                 )}
+                {temporaryDiskSpaceDisplay.usagePercent !== null
+                  && temporaryDiskSpaceDisplay.usedBytes !== null
+                  && temporaryDiskSpaceDisplay.totalBytes !== null && (
+                    <p className="text-[11px] leading-tight text-muted-foreground/80" data-testid="temporary-scope-caption">
+                      Container disk {formatBytes(temporaryDiskSpaceDisplay.usedBytes)} of{" "}
+                      {formatBytes(temporaryDiskSpaceDisplay.totalBytes)} used ·{" "}
+                      <span className="font-semibold tabular-nums text-foreground" data-testid="temporary-disk-usage-percent">
+                        {temporaryDiskSpaceDisplay.usagePercent}%
+                      </span>
+                    </p>
+                  )}
               </div>
             )}
           </div>

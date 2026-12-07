@@ -215,6 +215,15 @@ test("Google Shell Mode adds a saved settings toggle, an ephemeral meter and a m
   assert.match(conversionsHookSource, /move-to-persistent/);
 });
 
+test("disk meters lead with gmp3 usage and label the shared container disk separately", () => {
+  assert.match(homeSource, /data-testid="disk-app-usage"/);
+  assert.match(homeSource, /data-testid="temporary-app-usage"/);
+  assert.match(homeSource, /data-testid="temporary-scope-caption"/);
+  assert.match(homeSource, /in temp files/);
+  assert.match(homeSource, /Container disk \{formatBytes\(temporaryDiskSpaceDisplay\.usedBytes\)\}/);
+  assert.doesNotMatch(homeSource, /formatBytes\(temporaryDiskSpaceDisplay\.usedBytes\)\} \/ \{formatBytes\(temporaryDiskSpaceDisplay\.totalBytes\)/);
+});
+
 test("cookies settings link to yt-dlp's official export steps and warn about session safety", () => {
   assert.match(cookiesManagerSource, /yt-dlp\/yt-dlp\/wiki\/extractors#exporting-youtube-cookies/);
   assert.match(cookiesManagerSource, /yt-dlp\/yt-dlp\/wiki\/FAQ#how-do-i-pass-cookies-to-yt-dlp/);

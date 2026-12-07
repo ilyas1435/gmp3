@@ -6,6 +6,8 @@ import { runConversion, setCookiesEnabled, setNetworkSettings, setPlaylistConcur
 import { finalizeInterruptedArchiveUploadJobs } from "./routes/archive";
 import { join } from "node:path";
 import { removeGroupArchiveFiles, sanitizeGroupZipName } from "./lib/group-archive-files";
+import { uploadsDirectories } from "./lib/storage-mode";
+import { sweepTempArtifacts } from "./lib/temp-artifact-sweep";
 
 const rawPort = process.env["PORT"];
 
@@ -34,6 +36,27 @@ async function applySettings() {
     }
   } catch (err) {
     logger.warn({ err }, "Failed to load settings on startup");
+  }
+}
+
+async function sweepStaleTempArtifacts() {
+  try {
+    const activeRows = await db
+      .select()
+      .from(conversionsTable)
+      .where(inArray(conversionsTable.status, ["pending", "downloading", "converting", "zipping"]));
+    const result = sweepTempArtifacts(
+      uploadsDirectories(),
+      new Set(activeRows.map((row) => row.id)),
+    );
+    if (result.removed.length > 0) {
+      logger.info(
+        { files: result.removed.length, bytes: result.bytes },
+        "Removed abandoned temporary files",
+      );
+    }
+  } catch (err) {
+    logger.warn({ err }, "Failed to sweep abandoned temporary files");
   }
 }
 
@@ -89,6 +112,7 @@ const server = app.listen(port, (err) => {
   logger.info({ port }, "Server listening");
   void (async () => {
     await applySettings();
+    await sweepStaleTempArtifacts();
     await resumePendingJobs();
     await finalizeInterruptedArchiveUploadJobs().catch((err: unknown) => {
       logger.error({ err }, "Failed to finalize interrupted Archive.org uploads");

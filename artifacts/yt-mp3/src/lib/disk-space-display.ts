@@ -35,10 +35,10 @@ export function getDiskSpaceDisplay(
 
   const freeBytes = freeIsValid ? space.freeBytes! : null;
   const usedBytes = usedIsValid ? space.usedBytes! : null;
-  const uploadsDirBytes =
-    isFiniteNonNegative(space.uploadsDirBytes) && space.uploadsDirBytes > 0
-      ? space.uploadsDirBytes
-      : null;
+  // Keep zero: "0 B in temp files" is meaningful and proves nothing is stuck.
+  const uploadsDirBytes = isFiniteNonNegative(space.uploadsDirBytes)
+    ? space.uploadsDirBytes
+    : null;
   const usagePercent = usedIsValid
     ? Math.min(100, Math.round((space.usedBytes! / space.totalBytes!) * 100))
     : null;
