@@ -956,7 +956,7 @@ async function downloadSingleAttempt(
   jobId: number,
   url: string,
   outputTemplate: string,
-  onProgress?: (pct: number) => void,
+  onProgress?: (pct: number, statusMsg?: string) => void,
   extraArgs: string[] = [],
   audioFormat = buildYouTubeAudioFormat("original"),
   useAria2c = true,
@@ -964,16 +964,27 @@ async function downloadSingleAttempt(
 ): Promise<string> {
   // YouTube format fields (worstaudio, language_preference, etc.) must never be
   // sent to other extractors. Sites such as Internet Archive expose arbitrary
-  // format IDs, so use the lowest generic audio format there.
+  // format IDs and often lack codec metadata, so we sort by size (smallest first)
+  // to avoid accidentally downloading large video files when only audio is needed.
   const isYoutube = isYouTubeUrl(url);
   const tuning = getSiteDownloadTuning(isYoutube, networkSettings);
-  const format = isYoutube ? formatSelection.format ?? audioFormat : "worstaudio/worst";
+
+  // For YouTube: use the specific format chain (139/140/worstaudio/etc.)
+  // For non-YouTube: no format filter; rely on --format-sort-force +size to pick the smallest file.
+  // This works even when extractors don't expose acodec/vcodec (e.g., archive.org).
+  const format = isYoutube ? formatSelection.format ?? audioFormat : "";
+  const formatSortArgs = isYoutube && formatSelection.prioritizeSmall !== false
+    ? ["--format-sort-force", "-S", "size,abr,asr,tbr"]
+    : !isYoutube
+      ? ["--format-sort-force", "-S", "+size,+abr"]
+      : [];
+
   const dlArgs = [
     "--no-playlist", "--no-warnings",
-    "-f", format,
-    ...(isYoutube && formatSelection.prioritizeSmall !== false
-        ? ["--format-sort-force", "-S", "size,abr,asr,tbr"]
-      : []),
+    ...(isYoutube ? ["-f", format] : []),
+    ...formatSortArgs,
+    // Print selected format info before download starts for better progress UX
+    "--print", "before_dl:FORMAT_SELECTED:%(format_id)s|%(ext)s|%(acodec)s|%(abr)s|%(filesize_approx)s",
     // Download the selected source as-is; FFmpeg encodes the final MP3 once.
     // This avoids a redundant extraction pass and saves both time and disk space.
     "-N", String(tuning.fragmentConcurrency),
@@ -1012,11 +1023,26 @@ async function downloadSingleAttempt(
       const t = line.trim();
       if (!t) return;
       sourceFormat = parseSourceFormatLine(t) ?? sourceFormat;
+
+      // Parse format selection info to show what's being downloaded (helps with large files on archive.org)
+      const formatMatch = t.match(/^\[before_dl\]\s*FORMAT_SELECTED:(.+)$/);
+      if (formatMatch && onProgress) {
+        const [fmtId, ext, acodec, abr, filesize] = formatMatch[1].split("|");
+        const sizeStr = filesize && filesize !== "NA" ? ` (~${Math.round(Number(filesize) / 1024 / 1024 * 10) / 10} MB)` : "";
+        // Report as a tiny progress bump so UI updates with format info
+        onProgress(-1, `Selected: ${fmtId} (${ext}, ${acodec}${abr ? `, ${abr}k` : ""})${sizeStr}`);
+      }
+
       if (allLines.length >= 40) allLines.shift();
       allLines.push(t);
       if (onProgress) {
         const progress = parseYtDlpDownloadProgress(t);
         if (progress !== null) onProgress(progress);
+      }
+      // Also parse aria2c progress lines (they look like: [#123456 1.2MiB/10MiB(12%) CN:1 DL:1.2MiB])
+      const aria2cMatch = t.match(/^\[#\w+\s+[\d.]+\w+\/[\d.]+\w+\((\d+)%\)/);
+      if (aria2cMatch && onProgress) {
+        onProgress(Number(aria2cMatch[1]));
       }
       const destMatch = t.match(/\[ExtractAudio\] Destination: (.+)/);
       if (destMatch) rawFile = destMatch[1].trim();
@@ -1078,7 +1104,7 @@ async function downloadSingle(
   jobId: number,
   url: string,
   outputTemplate: string,
-  onProgress?: (pct: number) => void,
+  onProgress?: (pct: number, statusMsg?: string) => void,
   extraArgs: string[] = [],
   audioFormat = buildYouTubeAudioFormat("original"),
   formatSelection: YtDlpFormatSelection = {},

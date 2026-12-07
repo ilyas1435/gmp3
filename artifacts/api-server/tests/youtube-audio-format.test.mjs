@@ -45,7 +45,8 @@ test("YouTube uses one native smallest-audio attempt without guest or larger-sou
   const path = source.slice(source.indexOf("async function downloadYouTubeBestEffort("), source.indexOf("async function convertToMp3("));
   assert.equal((path.match(/await downloadSingle\(/g) || []).length, 1);
   assert.doesNotMatch(path, /--no-cookies|bestaudio|buildYouTubeVideoAudioFormat|runYouTubeAudioAttempts|downloadWithIncompleteReadFallback/);
-  assert.doesNotMatch(buildYouTubeAudioFormat("original"), /139|233|ext=m4a|bestaudio/);
+  // Now prioritizes 139 (48k AAC) then 140 (130k AAC) for smaller/faster decode
+  assert.match(buildYouTubeAudioFormat("original"), /^139\/140\//);
 });
 
 test("size-first sorting picks tiny audio rather than a larger high-quality stream", () => {
@@ -171,7 +172,7 @@ test("every selected-language selector ends in original-only filters with no glo
 test("Original mode alone has a final fallback for unlabeled YouTube audio formats", () => {
   assert.equal(
     buildYouTubeAudioFormat("original"),
-    "140/worstaudio[language_preference=10]/worstaudio[language_preference=5]/worstaudio",
+    "139/140/worstaudio[language_preference=10]/worstaudio[language_preference=5]/worstaudio",
   );
 });
 
@@ -208,7 +209,12 @@ test("invalid language values are rejected rather than interpolated into yt-dlp 
   assert.throws(() => buildYouTubeAudioFormat("ar]/best"), /Unsupported YouTube audio language/);
 });
 
-test("higher-quality audio recovery explicitly uses bestaudio without combined formats", () => {
+test("higher-quality audio recovery explicitly uses bestaudio with m4a priority for original", () => {
+  // For bestaudio with "original", we prioritize format 140 (m4a/AAC 130k) over other codecs because
+  // AAC decodes faster in FFmpeg than Opus, and the final MP3 re-encode makes
+  // source quality differences negligible at our target bitrates.
+  // For specific language requests, we don't prepend m4a formats since the user
+  // explicitly requested a specific language track.
   assert.equal(buildYouTubeAudioFormat("ar", "bestaudio"), "bestaudio[language^=ar]/bestaudio[language_preference=10]");
-  assert.equal(buildYouTubeAudioFormat("original", "bestaudio"), "bestaudio[language_preference=10]/bestaudio[language_preference=5]/bestaudio");
+  assert.equal(buildYouTubeAudioFormat("original", "bestaudio"), "140/bestaudio[language_preference=10]/bestaudio[language_preference=5]/bestaudio");
 });

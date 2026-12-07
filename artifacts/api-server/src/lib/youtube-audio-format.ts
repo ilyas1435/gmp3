@@ -16,17 +16,23 @@ function videoAudioChoices(filter: string): string[] {
  * track second. For an explicit Original selection, accept YouTube's marked
  * default track and then yt-dlp's ordinary audio choice when YouTube omits
  * track labels. A specific dub request never gets an unfiltered fallback.
+ *
+ * For the low-bitrate profile (worstaudio), prioritize format 139 (m4a/AAC 48k)
+ * because it's the smallest AAC stream, decodes fast, and re-encodes cleanly to
+ * the app's 24k mono MP3. If 139 is unavailable, fall back to 140 (130k AAC),
+ * then to the standard worst-audio chain.
  */
 export function buildYouTubeAudioFormat(language: string | null | undefined, preference: "worstaudio" | "bestaudio" = "worstaudio"): string {
   const requested = language?.trim().toLowerCase() || "original";
   const originalOnly = audioChoices("language_preference=10", preference);
-  // Prioritize m4a/aac (format 140) over webm/opus because AAC decoding in FFmpeg
-  // is faster and lighter on CPU than Opus; format 140 is the most common YouTube
-  // m4a/AAC audio-only stream and is available on nearly all videos.
-  const m4aPriority = preference === "worstaudio" ? "140" : "";
+
+  // For low-bitrate profile: 139 (48k AAC) first, then 140 (130k AAC), then standard chain.
+  // For high-bitrate profile: 140 first (better source quality), then standard chain.
+  const m4aPriority = preference === "worstaudio" ? ["139", "140"] : ["140"];
+
   if (requested === "original") {
     return [
-      ...(m4aPriority ? [m4aPriority] : []),
+      ...m4aPriority,
       ...originalOnly,
       ...audioChoices("language_preference=5", preference),
       ...audioChoices("", preference),
