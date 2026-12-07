@@ -447,6 +447,17 @@ function resolveDirectOutputPath(outputTemplate: string, url: string): string {
     .replace(/%\([^)]*\)s/g, "");
 }
 
+/** Derive a readable title from a direct media URL's filename. */
+function titleFromDirectMediaUrl(url: string): string {
+  try {
+    const name = basename(decodeURIComponent(new URL(url).pathname));
+    const withoutExt = name.replace(/\.[^.]+$/, "");
+    return withoutExt.replace(/[_\-.]+/g, " ").replace(/\s+/g, " ").trim();
+  } catch {
+    return "";
+  }
+}
+
 function isMediaContentType(contentType: string | null): boolean {
   if (!contentType) return false;
   const value = contentType.toLowerCase();
@@ -499,6 +510,19 @@ interface CurlAttemptOptions {
   http11?: boolean;
 }
 
+/** Read the final `Content-Length` from a curl `-D` header dump. */
+function readContentLengthFromHeaderDump(path: string): number | null {
+  try {
+    const text = readFileSync(path, "utf8");
+    const matches = [...text.matchAll(/^content-length:\s*(\d+)/gim)];
+    if (!matches.length) return null;
+    const size = Number(matches[matches.length - 1][1]);
+    return Number.isFinite(size) && size > 0 ? size : null;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Download a direct media URL with curl. Handles 403-prone hosts by retrying
  * with different header profiles (browser-like, plain, HTTP/1.1), resumes
@@ -519,7 +543,12 @@ async function downloadDirectMedia(
   throwIfCancelled(jobId);
 
   const partialPath = `${outputPath}.part`;
+  const headersPath = `${partialPath}.headers`;
   const canResume = existsSync(partialPath) && statSync(partialPath).size > 0;
+  let resumedBytes = canResume ? statSync(partialPath).size : 0;
+  // A blocked HEAD probe leaves the size unknown; the GET response headers are
+  // then the only source, so keep a mutable total the poller can refine.
+  let totalBytes = probe.sizeBytes;
 
   const runCurl = (opts: CurlAttemptOptions, resume: boolean) =>
     new Promise<{ code: number | null; signal: string | null; stderr: string }>((resolve, reject) => {
@@ -530,6 +559,7 @@ async function downloadDirectMedia(
         ...(opts.referer ? ["-e", opts.referer] : []),
         ...(opts.http11 ? ["--http1.1"] : []),
         ...(resume ? ["-C", "-"] : []),
+        "-D", headersPath,
         "-o", partialPath,
         url,
       ];
@@ -553,21 +583,29 @@ async function downloadDirectMedia(
 
   const startedAt = performance.now();
   if (onProgress) {
-    const sizeLabel = probe.sizeBytes ? ` (${(probe.sizeBytes / 1024 / 1024).toFixed(1)} MB)` : "";
+    const sizeLabel = totalBytes ? ` (${(totalBytes / 1024 / 1024).toFixed(1)} MB)` : "";
     onProgress(0, `Downloading directly${sizeLabel}...`);
   }
 
-  const poll = probe.sizeBytes
-    ? setInterval(() => {
-      if (!onProgress) return;
-      try {
-        const received = statSync(partialPath).size;
-        onProgress(Math.min((received / probe.sizeBytes!) * 100, 99.5));
-      } catch {
-        // The .part file may not exist yet.
+  const poll = setInterval(() => {
+    if (!onProgress) return;
+    try {
+      if (!totalBytes) {
+        const fromHeaders = readContentLengthFromHeaderDump(headersPath);
+        if (fromHeaders) totalBytes = fromHeaders + resumedBytes;
       }
-    }, 500)
-    : undefined;
+      const received = statSync(partialPath).size;
+      if (received <= 0) return;
+      if (totalBytes) {
+        onProgress(Math.min((received / totalBytes) * 100, 99.5));
+      } else {
+        // No Content-Length anywhere: show bytes so the UI still moves.
+        onProgress(0, `Downloading... ${formatBytes(received)}`);
+      }
+    } catch {
+      // The .part file may not exist yet.
+    }
+  }, 500);
 
   try {
     let result: { code: number | null; signal: string | null; stderr: string } | null = null;
@@ -581,6 +619,8 @@ async function downloadDirectMedia(
       if (resume && /doesn't seem to support byte ranges|range/i.test(result.stderr)) {
         logger.warn({ jobId, url }, "Server does not support resume; restarting direct download");
         safeUnlink(partialPath);
+        resumedBytes = 0;
+        totalBytes = probe.sizeBytes;
         result = await runCurl(attempts[i], false);
         if (activeJobs.get(jobId)?.cancelled) throw new Error("Cancelled");
         if (result.code === 0) break;
@@ -591,6 +631,8 @@ async function downloadDirectMedia(
       logger.warn({ jobId, url, attempt: i + 1 }, "Direct download blocked; retrying with different headers");
       // Header profile changed, so a partial file from the previous attempt is useless.
       safeUnlink(partialPath);
+      resumedBytes = 0;
+      totalBytes = probe.sizeBytes;
       await new Promise((resolve) => setTimeout(resolve, 400 * (i + 1)));
       if (activeJobs.get(jobId)?.cancelled) throw new Error("Cancelled");
     }
@@ -607,7 +649,8 @@ async function downloadDirectMedia(
       );
     }
   } finally {
-    if (poll) clearInterval(poll);
+    clearInterval(poll);
+    safeUnlink(headersPath);
   }
 
   const seconds = ((performance.now() - startedAt) / 1000).toFixed(3);
@@ -1125,6 +1168,11 @@ async function fetchTitle(url: string): Promise<string> {
   if (isSoundCloudUrl(url)) {
     const metadata = await fetchSoundCloudJson(url);
     return normalizeSoundCloudTitle(metadata);
+  }
+  // A direct media link has no page title; yt-dlp would just 403 probing it.
+  if (isDirectMediaUrl(url)) {
+    const name = titleFromDirectMediaUrl(url);
+    if (name) return name;
   }
   return new Promise((resolve) => {
     const proc = runYtDlp(["--no-playlist", "--no-warnings", "--no-check-formats", "--print", "%(title)s", url]);
@@ -1677,6 +1725,8 @@ async function detectPublicUploads(channelId: string, limit: number): Promise<Pl
 }
 
 async function detectPlaylistEntriesSmart(url: string): Promise<PlaylistMeta | null> {
+  // A direct media file can never be a playlist; skip yt-dlp's page probe.
+  if (isDirectMediaUrl(url)) return null;
   const ytPlaylistId = extractYouTubePlaylistId(url);
   if (ytPlaylistId) {
     let pipedResult: PipedPlaylistResult | null = null;
@@ -2744,9 +2794,10 @@ async function runConversionNow(jobId: number, downloadServer = "auto", audioLan
 
       const rawTemplate = join(jobUploadsDir(job), `${jobId}_raw.%(ext)s`);
 
-      const rawFile = await downloadSingleSmart(jobId, job.youtubeUrl, rawTemplate, downloadServer, (pct) => {
+      const rawFile = await downloadSingleSmart(jobId, job.youtubeUrl, rawTemplate, downloadServer, (pct, statusMsg) => {
+        const label = statusMsg && pct <= 0 ? statusMsg : `Downloading... ${Math.round(pct)}%`;
         db.update(conversionsTable)
-          .set({ statusLabel: `Downloading... ${Math.round(pct)}%`, progress: Math.round(pct * 0.6) })
+          .set({ statusLabel: label, progress: Math.round(Math.max(0, pct) * 0.6) })
           .where(eq(conversionsTable.id, jobId)).catch(() => {});
       }, { audioLanguage });
 

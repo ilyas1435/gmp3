@@ -33,6 +33,18 @@ test("403-blocked downloads retry with different header profiles", () => {
   assert.match(source, /The file host blocked this download \(HTTP 403\)/);
 });
 
+test("direct downloads report progress even when the size probe is blocked", () => {
+  assert.match(source, /function readContentLengthFromHeaderDump\(/);
+  assert.match(source, /"-D", headersPath/);
+  assert.match(source, /const poll = setInterval\(\(\) => \{/);
+  assert.match(source, /Downloading\.\.\. \$\{formatBytes\(received\)\}/);
+});
+
+test("direct media links skip the yt-dlp title and playlist probes", () => {
+  assert.match(source, /function titleFromDirectMediaUrl\(/);
+  assert.match(source, /if \(isDirectMediaUrl\(url\)\) return null;/);
+});
+
 test("a source without an audio track gets a clear error message", () => {
   assert.match(source, /does not contain any stream/);
   assert.match(source, /This file has no audio track/);
