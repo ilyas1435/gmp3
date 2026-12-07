@@ -408,6 +408,185 @@ const YOUTUBE_YTDLP_MODES = new Set([
   "best", "android", "ios", "tv", "mweb", "android_testsuite", "direct",
 ]);
 
+// ─── Direct media links (bypass yt-dlp's generic webpage probe) ─────────────
+// yt-dlp's generic extractor fetches the URL as a webpage first. Many CDNs and
+// file hosts answer that probe with HTTP 403 while still serving the media, so
+// direct links are downloaded with curl instead.
+
+const DIRECT_MEDIA_EXTS = new Set([
+  // Audio
+  ".mp3", ".m4a", ".aac", ".opus", ".ogg", ".oga", ".flac", ".wav", ".wma",
+  ".aiff", ".aif", ".ape", ".wv", ".dsf", ".dts",
+  // Video (audio is extracted afterwards)
+  ".mp4", ".m4v", ".webm", ".mkv", ".mov", ".avi", ".flv", ".f4v", ".wmv",
+  ".mpg", ".mpeg", ".ts", ".vob", ".3gp", ".ogv", ".divx", ".xvid", ".rm",
+  ".rmvb", ".asf", ".dv",
+]);
+
+/** True when the URL itself points at a media file, so no page extraction is needed. */
+function isDirectMediaUrl(url: string): boolean {
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return false;
+    return DIRECT_MEDIA_EXTS.has(extname(decodeURIComponent(parsed.pathname)).toLowerCase());
+  } catch {
+    return false;
+  }
+}
+
+/** Turn a yt-dlp output template into a concrete path for a direct download. */
+function resolveDirectOutputPath(outputTemplate: string, url: string): string {
+  let ext = ".bin";
+  try {
+    ext = extname(decodeURIComponent(new URL(url).pathname)) || ".bin";
+  } catch {
+    // Keep .bin for URLs without a usable path.
+  }
+  return outputTemplate
+    .replace(/\.%\(ext\)s/gi, ext)
+    .replace(/%\([^)]*\)s/g, "");
+}
+
+function isMediaContentType(contentType: string | null): boolean {
+  if (!contentType) return false;
+  const value = contentType.toLowerCase();
+  return value.startsWith("audio/")
+    || value.startsWith("video/")
+    || value.startsWith("application/octet-stream")
+    || value.startsWith("application/mp4")
+    || value.startsWith("application/ogg");
+}
+
+/**
+ * HEAD-probe a URL with browser-like headers to learn its size and type.
+ * Returns nulls when the server does not answer usefully.
+ */
+function probeRemoteMedia(
+  url: string,
+  userAgent: string,
+  referer: string,
+): Promise<{ sizeBytes: number | null; contentType: string | null }> {
+  return new Promise((resolve) => {
+    const args = [
+      "-sIL", "--max-time", "20",
+      "-A", userAgent,
+      ...(referer ? ["-e", referer] : []),
+      url,
+    ];
+    const proc = spawn("curl", args, { stdio: ["ignore", "pipe", "ignore"] });
+    let out = "";
+    proc.stdout?.on("data", (chunk: Buffer) => { out += chunk.toString(); });
+    const finish = () => {
+      const lengthMatches = [...out.matchAll(/^content-length:\s*(\d+)/gim)];
+      const size = lengthMatches.length ? Number(lengthMatches[lengthMatches.length - 1][1]) : NaN;
+      const typeMatches = [...out.matchAll(/^content-type:\s*([^\r\n]+)/gim)];
+      const contentType = typeMatches.length
+        ? typeMatches[typeMatches.length - 1][1].split(";")[0].trim().toLowerCase()
+        : null;
+      resolve({
+        sizeBytes: Number.isFinite(size) && size > 0 ? size : null,
+        contentType,
+      });
+    };
+    proc.on("close", finish);
+    proc.on("error", () => resolve({ sizeBytes: null, contentType: null }));
+  });
+}
+
+/**
+ * Download a direct media URL with curl. Handles 403-prone hosts by sending a
+ * browser User-Agent and Referer, resumes `.part` files, and reports progress
+ * from the growing file size so the UI never appears stuck.
+ */
+async function downloadDirectMedia(
+  jobId: number,
+  url: string,
+  outputPath: string,
+  onProgress?: (pct: number, statusMsg?: string) => void,
+): Promise<string> {
+  const userAgent = getRandomUserAgent();
+  let referer = "";
+  try { referer = `${new URL(url).origin}/`; } catch { /* no referer */ }
+
+  const probe = await probeRemoteMedia(url, userAgent, referer);
+  throwIfCancelled(jobId);
+
+  const partialPath = `${outputPath}.part`;
+  const canResume = existsSync(partialPath) && statSync(partialPath).size > 0;
+
+  const runCurl = (resume: boolean) => new Promise<{ code: number | null; signal: string | null; stderr: string }>((resolve, reject) => {
+    const args = [
+      "-L", "--fail", "--retry", "5", "--retry-delay", "1", "--connect-timeout", "20",
+      "-A", userAgent,
+      ...(referer ? ["-e", referer] : []),
+      ...(resume ? ["-C", "-"] : []),
+      "-o", partialPath,
+      url,
+    ];
+    const proc = registerProc(jobId, spawn("curl", args, { stdio: ["ignore", "ignore", "pipe"] }));
+    let stderrTail = "";
+    proc.stderr?.on("data", (chunk: Buffer) => {
+      stderrTail = (stderrTail + chunk.toString()).slice(-2000);
+    });
+    proc.on("close", (code, signal) => resolve({ code, signal, stderr: stderrTail }));
+    proc.on("error", reject);
+  });
+
+  const startedAt = performance.now();
+  if (onProgress) {
+    const sizeLabel = probe.sizeBytes ? ` (${(probe.sizeBytes / 1024 / 1024).toFixed(1)} MB)` : "";
+    onProgress(0, `Downloading directly${sizeLabel}...`);
+  }
+
+  const poll = probe.sizeBytes
+    ? setInterval(() => {
+      if (!onProgress) return;
+      try {
+        const received = statSync(partialPath).size;
+        onProgress(Math.min((received / probe.sizeBytes!) * 100, 99.5));
+      } catch {
+        // The .part file may not exist yet.
+      }
+    }, 500)
+    : undefined;
+
+  try {
+    let result = await runCurl(canResume);
+    if (activeJobs.get(jobId)?.cancelled) throw new Error("Cancelled");
+
+    // A server that ignores Range requests rejects a resume; restart cleanly.
+    if (result.code !== 0 && canResume && /doesn't seem to support byte ranges|range/i.test(result.stderr)) {
+      logger.warn({ jobId, url }, "Server does not support resume; restarting direct download");
+      safeUnlink(partialPath);
+      result = await runCurl(false);
+      if (activeJobs.get(jobId)?.cancelled) throw new Error("Cancelled");
+    }
+
+    if (result.code !== 0) {
+      const detail = result.stderr.trim().split("\n").pop();
+      throw new Error(
+        `Direct download failed (curl ${result.code ?? result.signal})${detail ? `: ${detail}` : ""}`,
+      );
+    }
+  } finally {
+    if (poll) clearInterval(poll);
+  }
+
+  const seconds = ((performance.now() - startedAt) / 1000).toFixed(3);
+  const bytes = isNonEmptyFile(partialPath) ? statSync(partialPath).size : 0;
+  // eslint-disable-next-line no-console
+  console.log(`[timing] direct download job=${jobId} seconds=${seconds} bytes=${bytes} url=${url}`);
+
+  if (!isNonEmptyFile(partialPath)) {
+    safeUnlink(partialPath);
+    throw new Error("Direct download produced an empty file");
+  }
+
+  moveFileCrossDevice(partialPath, outputPath);
+  onProgress?.(100);
+  return outputPath;
+}
+
 function runYtDlp(args: string[], extraArgs: string[] = []): ReturnType<typeof spawn> {
   const cookieArgs = (_cookiesEnabled && existsSync(COOKIES_FILE) && !extraArgs.includes("--no-cookies")) ? ["--cookies", COOKIES_FILE] : [];
   // Keep yt-dlp's own UA for YouTube so player-client and media-CDN headers stay aligned.
@@ -1259,9 +1438,11 @@ async function convertToMp3(
   try {
     await new Promise<void>((resolve, reject) => {
     let duration = 0;
+    let stderrTail = "";
 
     ff.stderr?.on("data", (chunk: Buffer) => {
       const text = chunk.toString();
+      stderrTail = (stderrTail + text).slice(-4000);
       const durMatch = text.match(/Duration:\s*(\d+):(\d+):(\d+\.\d+)/);
       if (durMatch) {
         duration = parseInt(durMatch[1]) * 3600 + parseInt(durMatch[2]) * 60 + parseFloat(durMatch[3]);
@@ -1275,8 +1456,14 @@ async function convertToMp3(
 
     ff.on("close", (code) => {
       if (activeJobs.get(jobId)?.cancelled) { reject(new Error("Cancelled")); return; }
-      if (code === 0) resolve();
-      else reject(new Error(`ffmpeg exited with code ${code}`));
+      if (code === 0) { resolve(); return; }
+      // A video without an audio track produces no output streams; explain it
+      // instead of surfacing ffmpeg's cryptic muxer error.
+      if (/does not contain any stream|matches no streams|no audio/i.test(stderrTail)) {
+        reject(new Error("This file has no audio track, so there is nothing to convert to MP3."));
+        return;
+      }
+      reject(new Error(`ffmpeg exited with code ${code}`));
     });
     ff.on("error", reject);
     });
@@ -1526,7 +1713,7 @@ async function downloadSingleSmart(
   url: string,
   outputTemplate: string,
   downloadServer: string,
-  onProgress?: (pct: number) => void,
+  onProgress?: (pct: number, statusMsg?: string) => void,
   opts: { skipStreaming?: boolean; audioLanguage?: string } = {},
 ): Promise<string> {
   const audioFormat = buildYouTubeAudioFormat(opts.audioLanguage ?? "original");
@@ -1584,8 +1771,53 @@ async function downloadSingleSmart(
     );
   }
 
+  // Direct media links (mp4/mp3/m4a/...) never need yt-dlp's webpage probe, which
+  // some hosts reject with HTTP 403 even though the media itself is reachable.
+  // Probe once up front so a blocked page-probe never costs a yt-dlp round-trip.
+  if (!id) {
+    let direct = isDirectMediaUrl(url);
+    if (!direct) {
+      const userAgent = getRandomUserAgent();
+      let referer = "";
+      try { referer = `${new URL(url).origin}/`; } catch { /* no referer */ }
+      const probe = await probeRemoteMedia(url, userAgent, referer);
+      direct = isMediaContentType(probe.contentType);
+    }
+    if (direct) {
+      try {
+        throwIfCancelled(jobId);
+        return await downloadDirectMedia(
+          jobId, url, resolveDirectOutputPath(outputTemplate, url), onProgress,
+        );
+      } catch (error) {
+        if (activeJobs.get(jobId)?.cancelled || (error as Error)?.message === "Cancelled") throw error;
+        logger.warn({ jobId, url, err: (error as Error).message }, "Direct media download failed; retrying with yt-dlp");
+      }
+    }
+  }
+
   // Final fallback: plain yt-dlp (non-YouTube or all clients failed)
-  return downloadSingle(jobId, url, outputTemplate, onProgress, [], audioFormat);
+  try {
+    return await downloadSingle(jobId, url, outputTemplate, onProgress, [], audioFormat);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    if (activeJobs.get(jobId)?.cancelled || message === "Cancelled") throw error;
+    // yt-dlp's generic extractor probes the URL as a webpage; hosts that block
+    // that probe (403) often still serve the media. Retry it as a direct file.
+    if (/403|forbidden|unsupported url/i.test(message)) {
+      const userAgent = getRandomUserAgent();
+      let referer = "";
+      try { referer = `${new URL(url).origin}/`; } catch { /* no referer */ }
+      const probe = await probeRemoteMedia(url, userAgent, referer);
+      if (isMediaContentType(probe.contentType)) {
+        logger.info({ jobId, url, contentType: probe.contentType }, "Retrying blocked URL as a direct media download");
+        return downloadDirectMedia(
+          jobId, url, resolveDirectOutputPath(outputTemplate, url), onProgress,
+        );
+      }
+    }
+    throw error;
+  }
 }
 
 // ─── Pipe Piped audio stream directly to ffmpeg (no temp file) ──────────────
