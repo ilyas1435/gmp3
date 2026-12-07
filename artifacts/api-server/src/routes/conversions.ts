@@ -148,13 +148,17 @@ export const COOKIES_FILE = join(process.cwd(), "cookies.txt");
 
 // Use the available CPU workers for independent playlist and channel tracks,
 // while capping fan-out so a batch does not create excessive YouTube traffic.
+// Cloud Shell has 4 vCPUs: give downloads more headroom so they don't stall behind FFmpeg,
+// and limit single-threaded FFmpeg encodes to leave at least one vCPU free for yt-dlp,
+// Node.js and OS I/O without throttling.
 const CPU_WORKERS = Math.max(1, Math.min(availableParallelism(), 4));
-const PLAYLIST_CONCURRENCY = CPU_WORKERS;
+const PLAYLIST_CONCURRENCY = 5;
 const CHANNEL_CONCURRENCY = Math.min(PLAYLIST_CONCURRENCY, 2);
 // Two threads let FFmpeg decode/resample on one core while libmp3lame encodes
-// on the other; one active ffmpeg job per worker still bounds CPU fan-out.
-const FFMPEG_THREADS = 2;
-const MAX_ACTIVE_FFMPEG_PROCESSES = CPU_WORKERS;
+// on the other; only 3 single-threaded FFmpeg processes run at once (one stays free).
+const FFMPEG_THREADS = 1;
+const MAX_ACTIVE_FFMPEG_PROCESSES = 3;
+const YOUTUBE_INTER_TRACK_DELAY_MS = 300;
 let aria2cAvailable: boolean | undefined;
 let networkSettings: NetworkSettings = { ...DEFAULT_DOWNLOAD_SETTINGS };
 
@@ -168,9 +172,6 @@ export function setPlaylistConcurrency(value: number): void {
 
 // Per-track download + convert timeout — generous to handle slow servers
 const TRACK_TIMEOUT_MS = 5 * 60 * 1000; // 5 minutes
-// Pace manually supplied multi-URL jobs; channel selections use the bounded
-// playlist concurrency above instead of serial per-video delays.
-const YOUTUBE_INTER_TRACK_DELAY_MS = 900;
 
 // ─── Active job tracking (for cancel) ───────────────────────────────────────
 
@@ -1950,7 +1951,7 @@ async function runMultiUrlConversion(
   let completed = completedAtStart;
   let failed = 0;
 
-  await runConcurrent(urls, isChannelJob ? CHANNEL_CONCURRENCY : 1, async (sourceUrl, i) => {
+  await runConcurrent(urls, isChannelJob ? CHANNEL_CONCURRENCY : PLAYLIST_CONCURRENCY, async (sourceUrl, i) => {
     throwIfCancelled(jobId);
     if (mp3Files[i]) {
       logger.info({ jobId, item: i + 1 }, "Resuming: multi-URL item already complete, skipping");
