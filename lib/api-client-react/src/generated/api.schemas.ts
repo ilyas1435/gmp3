@@ -204,6 +204,8 @@ export interface Settings {
    */
   playlistConcurrency: number;
   archiveUploadMode: SettingsArchiveUploadMode;
+  /** Route new downloads to the ephemeral /tmp filesystem instead of persistent storage. */
+  googleShellMode: boolean;
 }
 
 export type SettingsUpdateBitrate =
@@ -331,6 +333,8 @@ export interface SettingsUpdate {
    */
   playlistConcurrency?: number;
   archiveUploadMode?: SettingsUpdateArchiveUploadMode;
+  /** Route new downloads to the ephemeral /tmp filesystem instead of persistent storage. */
+  googleShellMode?: boolean;
 }
 
 export interface ArchivePlaylistMetadata {
@@ -446,6 +450,14 @@ export const ConversionStatus = {
   cancelled: "cancelled",
 } as const;
 
+export type ConversionStorageMode =
+  (typeof ConversionStorageMode)[keyof typeof ConversionStorageMode];
+
+export const ConversionStorageMode = {
+  persistent: "persistent",
+  temporary: "temporary",
+} as const;
+
 export type ConversionBitrateType =
   (typeof ConversionBitrateType)[keyof typeof ConversionBitrateType];
 
@@ -484,6 +496,8 @@ export interface Conversion {
   playlistQueueHint: boolean;
   isPlaylist: boolean;
   itemCount?: number | null;
+  /** Where the completed file currently lives. Temporary files can be moved to persistent storage. */
+  storageMode?: ConversionStorageMode;
   fileSizeBytes?: number | null;
   createdAt: string;
   completedAt?: string | null;
@@ -626,11 +640,36 @@ export interface DeleteAllResponse {
   deleted: number;
 }
 
+export type DiskSpaceStorageScope =
+  (typeof DiskSpaceStorageScope)[keyof typeof DiskSpaceStorageScope];
+
+export const DiskSpaceStorageScope = {
+  cloudShellHome: "cloud-shell-home",
+  filesystem: "filesystem",
+} as const;
+
+export type TemporaryDiskSpaceStorageScope =
+  (typeof TemporaryDiskSpaceStorageScope)[keyof typeof TemporaryDiskSpaceStorageScope];
+
+export const TemporaryDiskSpaceStorageScope = {
+  filesystem: "filesystem",
+} as const;
+
+export interface TemporaryDiskSpace {
+  freeBytes: number;
+  totalBytes: number;
+  usedBytes: number;
+  uploadsDirBytes: number;
+  storageScope?: TemporaryDiskSpaceStorageScope;
+}
+
 export interface DiskSpace {
   freeBytes: number;
   totalBytes: number;
   usedBytes: number;
   uploadsDirBytes: number;
+  storageScope?: DiskSpaceStorageScope;
+  temporaryStorage?: TemporaryDiskSpace;
 }
 
 export type ArchiveUploadCancellationStatus =

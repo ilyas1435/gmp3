@@ -135,6 +135,26 @@ test("the YouTube cookies toggle is stored independently and survives a reload",
   assert.equal(reloaded.body.cookiesEnabled, true);
 });
 
+test("Google Shell Mode is stored independently, survives a reload and rejects non-boolean values", async () => {
+  const defaults = await request("GET");
+  assert.equal(defaults.status, 200);
+  assert.equal(defaults.body.googleShellMode, false);
+
+  const saved = await request("PUT", { googleShellMode: true });
+  assert.equal(saved.status, 200);
+  assert.equal(saved.body.googleShellMode, true);
+
+  const reloaded = await request("GET");
+  assert.equal(reloaded.status, 200);
+  assert.equal(reloaded.body.googleShellMode, true);
+
+  const invalid = await request("PUT", { googleShellMode: "yes" });
+  assert.equal(invalid.status, 400);
+
+  const unchanged = await request("GET");
+  assert.equal(unchanged.body.googleShellMode, true);
+});
+
 test("invalid profile colors return a validation error and leave saved profiles unchanged", async () => {
   const invalid = {
     name: "Bad color",

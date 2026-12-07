@@ -50,6 +50,7 @@ export interface Conversion {
   itemCount: number | null;
   outputPath: string | null;
   zipPath: string | null;
+  storageMode: "persistent" | "temporary";
   fileSizeBytes: number | null;
   processingStats?: {
     startedAt: number;
@@ -165,7 +166,7 @@ export const conversionsTable = defineTable<Conversion>("conversions", [
   "sourceEntries", "failedItems", "retryOfConversionId", "retryOfItemIndex",
   "statusLabel", "progress", "bitrate", "bitrateType", "sampleRate", "channels",
   "speed", "downloadServer", "audioLanguage", "selectedItems", "completedItems",
-  "playlistQueueHint", "isPlaylist", "itemCount", "outputPath", "zipPath", "fileSizeBytes",
+  "playlistQueueHint", "isPlaylist", "itemCount", "outputPath", "zipPath", "storageMode", "fileSizeBytes",
   "createdAt", "completedAt", "error", "processingStats",
 ]);
 
@@ -189,6 +190,7 @@ const DEFAULT_SETTINGS: Record<string, unknown> = {
   ...DEFAULT_DOWNLOAD_SETTINGS,
   ...DEFAULT_PLAYLIST_SETTINGS,
   archiveUploadMode: DEFAULT_ARCHIVE_UPLOAD_MODE,
+  googleShellMode: false,
 };
 
 const statePath = resolve(
@@ -255,6 +257,7 @@ function normalizeState(value: unknown): StateFile {
           : item.title,
       })),
       playlistQueueHint: row.playlistQueueHint ?? row.isPlaylist ?? false,
+      storageMode: row.storageMode === "temporary" ? "temporary" : "persistent",
       retryOfConversionId: row.retryOfConversionId ?? null,
       retryOfItemIndex: row.retryOfItemIndex ?? null,
       createdAt: restoreDate(row.createdAt, "conversion createdAt")!,
@@ -544,6 +547,7 @@ class InsertQuery implements PromiseLike<any[]> {
             itemCount: null,
             outputPath: null,
             zipPath: null,
+            storageMode: "persistent",
             fileSizeBytes: null,
             createdAt: now,
             completedAt: null,

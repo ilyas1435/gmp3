@@ -24,6 +24,8 @@ interface ConversionCardProps {
   itemRetries?: Conversion[];
   onRemoveFromGroup?: () => void;
   isRemovingFromGroup?: boolean;
+  onMoveToPersistent?: () => void;
+  isMovingToPersistent?: boolean;
 }
 
 export function ConversionCard({
@@ -32,6 +34,7 @@ export function ConversionCard({
   onRetryItem, retryingItemIndex, itemRetries = [],
   selectable = false, selected = false, onToggleSelect, onDelete, isDeleting = false,
   onRename, isRenaming = false, onRemoveFromGroup, isRemovingFromGroup = false,
+  onMoveToPersistent, isMovingToPersistent = false,
 }: ConversionCardProps) {
   const isActive = ["pending", "downloading", "converting", "zipping"].includes(conversion.status);
   const isDone = conversion.status === "done";
@@ -326,6 +329,19 @@ export function ConversionCard({
               className="inline-flex h-8 w-8 flex-none items-center justify-center rounded-lg border border-border/60 p-0 text-muted-foreground hover:text-foreground hover:bg-muted/60 disabled:opacity-50 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
             >
               {isRemovingFromGroup ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Unlink className="w-3.5 h-3.5" />}
+            </button>
+          )}
+
+          {isDone && conversion.storageMode === "temporary" && onMoveToPersistent && (
+            <button
+              onClick={onMoveToPersistent}
+              data-testid={`button-move-to-persistent-${conversion.id}`}
+              disabled={isMovingToPersistent}
+              title="Move this file from /tmp to persistent storage"
+              className="inline-flex h-8 flex-none items-center justify-center gap-1 px-2 text-[11px] font-semibold rounded-lg border border-emerald-600/40 text-emerald-700 hover:bg-emerald-50 disabled:opacity-50 disabled:cursor-not-allowed transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary dark:text-emerald-400 dark:hover:bg-emerald-500/10"
+            >
+              {isMovingToPersistent ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <HardDrive className="w-3.5 h-3.5" />}
+              Persistent
             </button>
           )}
 

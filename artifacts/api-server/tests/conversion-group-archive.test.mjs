@@ -18,23 +18,46 @@ const bundled = await build({
   external: ["express"],
 });
 
-async function fixture(t, { freeBytes, createZip, verifyZip } = {}) {
+async function fixture(t, {
+  freeBytes,
+  createZip,
+  verifyZip,
+  googleShellMode = false,
+  temporarySecondSource = false,
+} = {}) {
   const directory = await mkdtemp(join(tmpdir(), "gmp3-group-archive-"));
   const uploadsDirectory = join(directory, "uploads");
+  const temporaryUploadsDirectory = join(directory, "tmp-uploads");
   const statePath = join(directory, "state.json");
   const previousCwd = process.cwd();
   const previousStatePath = process.env.APP_STATE_FILE;
-  await mkdir(uploadsDirectory, { recursive: true });
+  await Promise.all([
+    mkdir(uploadsDirectory, { recursive: true }),
+    mkdir(temporaryUploadsDirectory, { recursive: true }),
+  ]);
   const createdAt = new Date("2026-01-01T00:00:00.000Z").toISOString();
   const firstPath = join(uploadsDirectory, "1_first.mp3");
-  const secondPath = join(uploadsDirectory, "2_second.mp3");
+  const secondPath = join(
+    temporarySecondSource ? temporaryUploadsDirectory : uploadsDirectory,
+    "2_second.mp3",
+  );
   await Promise.all([
     writeFile(firstPath, Buffer.from("first audio fixture")),
     writeFile(secondPath, Buffer.from("second audio fixture")),
   ]);
   const conversions = [
-    { id: 1, title: "First song", outputPath: firstPath },
-    { id: 2, title: "Second song", outputPath: secondPath },
+    {
+      id: 1,
+      title: "First song",
+      outputPath: firstPath,
+      storageMode: "persistent",
+    },
+    {
+      id: 2,
+      title: "Second song",
+      outputPath: secondPath,
+      storageMode: temporarySecondSource ? "temporary" : "persistent",
+    },
   ].map((row) => ({
     ...row,
     youtubeUrl: `https://example.invalid/${row.id}`,
@@ -77,7 +100,9 @@ async function fixture(t, { freeBytes, createZip, verifyZip } = {}) {
     version: 1,
     nextConversionId: 3,
     conversions,
-    settings: [],
+    settings: googleShellMode
+      ? [{ key: "googleShellMode", value: true, updatedAt: createdAt }]
+      : [],
     archiveUploadJobs: [],
     conversionGroups: [group],
   }));
@@ -92,6 +117,7 @@ async function fixture(t, { freeBytes, createZip, verifyZip } = {}) {
   app.use(express.json());
   const router = module.exports.createConversionGroupsRouter(undefined, {
     uploadsDirectory,
+    temporaryUploadsDirectory,
     ...(freeBytes === undefined ? {} : { getAvailableBytes: () => freeBytes }),
     ...(createZip ? { createZip } : {}),
     ...(verifyZip ? { verifyZip } : {}),
@@ -110,7 +136,14 @@ async function fixture(t, { freeBytes, createZip, verifyZip } = {}) {
     await rm(directory, { recursive: true, force: true });
   });
 
-  return { baseUrl, uploadsDirectory, statePath, firstPath, secondPath };
+  return {
+    baseUrl,
+    uploadsDirectory,
+    temporaryUploadsDirectory,
+    statePath,
+    firstPath,
+    secondPath,
+  };
 }
 
 async function readUntil(statePath, predicate) {
@@ -143,6 +176,29 @@ test("a verified group ZIP replaces source records and removes their files", asy
   assert.deepEqual(state.conversionGroups[0].conversionIds, [archive.id]);
   assert.equal(state.conversionGroups[0].name, "Summer Set");
   assert.ok(archive.zipPath.endsWith("_Summer_Set.zip"));
+  execFileSync("unzip", ["-tq", archive.zipPath], { stdio: "ignore" });
+  assert.deepEqual(
+    execFileSync("unzip", ["-Z1", archive.zipPath], { encoding: "utf8" }).trim().split("\n").sort(),
+    ["First_song.mp3", "Second_song.mp3"],
+  );
+  await assert.rejects(readFile(env.firstPath));
+  await assert.rejects(readFile(env.secondPath));
+});
+
+test("Google Shell Mode archives persistent and temporary sources into /tmp", async (t) => {
+  const env = await fixture(t, { googleShellMode: true, temporarySecondSource: true });
+  const response = await fetch(`${env.baseUrl}/summer-set/archive`, { method: "POST" });
+  assert.equal(response.status, 202);
+  const started = await response.json();
+  assert.equal(started.conversion.storageMode, "temporary");
+
+  const state = await readUntil(env.statePath, (value) =>
+    value.conversions.some((conversion) =>
+      conversion.id === started.conversion.id && ["done", "error"].includes(conversion.status)));
+  const archive = state.conversions.find((conversion) => conversion.id === started.conversion.id);
+  assert.equal(archive.status, "done");
+  assert.equal(archive.storageMode, "temporary");
+  assert.equal(archive.zipPath, join(env.temporaryUploadsDirectory, `${archive.id}_Summer_Set.zip`));
   execFileSync("unzip", ["-tq", archive.zipPath], { stdio: "ignore" });
   assert.deepEqual(
     execFileSync("unzip", ["-Z1", archive.zipPath], { encoding: "utf8" }).trim().split("\n").sort(),

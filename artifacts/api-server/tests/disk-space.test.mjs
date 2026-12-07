@@ -3,6 +3,7 @@ import test from "node:test";
 import {
   CLOUD_SHELL_HOME_CAPACITY_BYTES,
   getDiskSpaceMetrics,
+  getFilesystemDiskSpaceMetrics,
 } from "../src/lib/disk-space.ts";
 
 test("Cloud Shell usage is measured against its persistent 5 GB home storage", () => {
@@ -41,6 +42,19 @@ test("non-Cloud-Shell environments report the filesystem containing uploads", ()
       usedBytes: 25 * 1024 ** 3,
       freeBytes: 75 * 1024 ** 3,
       uploadsDirBytes: 512,
+      storageScope: "filesystem",
+    },
+  );
+});
+
+test("ephemeral /tmp storage reports its own filesystem instead of the home quota", () => {
+  assert.deepEqual(
+    getFilesystemDiskSpaceMetrics(8 * 1024 ** 3, 3 * 1024 ** 3, 5 * 1024 ** 3, 1024),
+    {
+      totalBytes: 8 * 1024 ** 3,
+      usedBytes: 3 * 1024 ** 3,
+      freeBytes: 5 * 1024 ** 3,
+      uploadsDirBytes: 1024,
       storageScope: "filesystem",
     },
   );

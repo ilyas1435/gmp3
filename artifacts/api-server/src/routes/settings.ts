@@ -35,6 +35,7 @@ const ALLOWED_KEYS = new Set([
   "playlistDownloadMode",
   "playlistConcurrency",
   "archiveUploadMode",
+  "googleShellMode",
 ]);
 
 async function getAll(): Promise<Record<string, unknown>> {
@@ -43,6 +44,7 @@ async function getAll(): Promise<Record<string, unknown>> {
     ...DEFAULT_DOWNLOAD_SETTINGS,
     ...DEFAULT_PLAYLIST_SETTINGS,
     archiveUploadMode: DEFAULT_ARCHIVE_UPLOAD_MODE,
+    googleShellMode: false,
   };
   for (const row of rows) {
     result[row.key] = row.value;
@@ -115,6 +117,13 @@ router.put("/settings", async (req, res) => {
   );
   if (invalidArchiveUploadMode) {
     res.status(400).json({ error: "archiveUploadMode must be 'normal' or 'playlist'" });
+    return;
+  }
+  const invalidGoogleShellMode = updates.find(
+    ([key, value]) => key === "googleShellMode" && typeof value !== "boolean",
+  );
+  if (invalidGoogleShellMode) {
+    res.status(400).json({ error: "googleShellMode must be true or false" });
     return;
   }
 

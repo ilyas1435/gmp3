@@ -34,15 +34,17 @@ function insideDirectory(root: string, path: string): boolean {
     && !isAbsolute(relativePath);
 }
 
-function uploadsRoot(directory: string): string {
-  const absolute = resolve(directory);
-  mkdirSync(absolute, { recursive: true, mode: 0o700 });
-  return realpathSync(absolute);
+function uploadsRoots(directories: string | string[]): string[] {
+  return (Array.isArray(directories) ? directories : [directories]).map((directory) => {
+    const absolute = resolve(directory);
+    mkdirSync(absolute, { recursive: true, mode: 0o700 });
+    return realpathSync(absolute);
+  });
 }
 
-function validateAssetPath(root: string, candidate: string): string {
+function validateAssetPath(roots: string[], candidate: string): string {
   const absolutePath = resolve(candidate);
-  if (!insideDirectory(root, absolutePath)) {
+  if (!roots.some((root) => insideDirectory(root, absolutePath))) {
     throw new Error("A group file is outside the application's uploads folder.");
   }
 
@@ -54,7 +56,7 @@ function validateAssetPath(root: string, candidate: string): string {
   } catch {
     throw new Error("A completed group file is missing from disk.");
   }
-  if (stats.isSymbolicLink() || !insideDirectory(root, realPath)) {
+  if (stats.isSymbolicLink() || !roots.some((root) => insideDirectory(root, realPath))) {
     throw new Error("A group file path is not safe to archive.");
   }
   if (!stats.isFile() && !stats.isDirectory()) {
@@ -77,10 +79,10 @@ export function sanitizeGroupZipName(groupName: string): string {
 
 export function collectGroupArchivePlan(
   members: Conversion[],
-  uploadsDirectory: string,
+  uploadsDirectory: string | string[],
 ): GroupArchivePlan {
   if (members.length === 0) throw new Error("This group has no completed files to compress.");
-  const root = uploadsRoot(uploadsDirectory);
+  const roots = uploadsRoots(uploadsDirectory);
   const files: GroupArchiveFile[] = [];
   const assets = new Set<string>();
   const usedNames = new Map<string, number>();
@@ -89,7 +91,7 @@ export function collectGroupArchivePlan(
   for (const member of members) {
     const primaryPath = member.isPlaylist ? member.zipPath : member.outputPath;
     if (!primaryPath) throw new Error(`“${member.title ?? `File ${member.id}`}” has no completed file on disk.`);
-    const archivePath = validateAssetPath(root, primaryPath);
+    const archivePath = validateAssetPath(roots, primaryPath);
     const fileStats = statSync(archivePath);
     if (!fileStats.isFile() || fileStats.size <= 0) {
       throw new Error(`“${member.title ?? `File ${member.id}`}” is empty or cannot be read.`);
@@ -107,16 +109,18 @@ export function collectGroupArchivePlan(
 
     for (const candidate of [member.outputPath, member.zipPath]) {
       if (!candidate) continue;
-      assets.add(validateAssetPath(root, candidate));
+      assets.add(validateAssetPath(roots, candidate));
     }
-    try {
-      for (const entry of readdirSync(root)) {
-        if (entry.startsWith(`${member.id}_`) || entry.startsWith(`${member.id}-`)) {
-          assets.add(validateAssetPath(root, join(root, entry)));
+    for (const root of roots) {
+      try {
+        for (const entry of readdirSync(root)) {
+          if (entry.startsWith(`${member.id}_`) || entry.startsWith(`${member.id}-`)) {
+            assets.add(validateAssetPath(roots, join(root, entry)));
+          }
         }
+      } catch {
+        throw new Error("Could not inspect files belonging to a group item.");
       }
-    } catch {
-      throw new Error("Could not inspect files belonging to a group item.");
     }
   }
 

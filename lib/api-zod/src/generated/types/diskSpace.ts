@@ -5,10 +5,14 @@
  * YouTube to MP3 Converter API
  * OpenAPI spec version: 0.1.0
  */
+import type { DiskSpaceStorageScope } from "./diskSpaceStorageScope";
+import type { TemporaryDiskSpace } from "./temporaryDiskSpace";
 
 export interface DiskSpace {
   freeBytes: number;
   totalBytes: number;
   usedBytes: number;
   uploadsDirBytes: number;
+  storageScope?: DiskSpaceStorageScope;
+  temporaryStorage?: TemporaryDiskSpace;
 }

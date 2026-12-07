@@ -12,6 +12,7 @@ import {
   usePlaylistInfo,
   useBulkDownload,
   useRenameConversion,
+  useMoveToPersistent,
   useArchiveUpload,
   useIACredentials,
   useSettings,
@@ -283,9 +284,25 @@ export default function Home() {
   const [groupColor, setGroupColor] = useState<string>(GROUP_COLORS[0]);
   const { data: diskSpace } = useDiskSpace();
   const diskSpaceDisplay = getDiskSpaceDisplay(diskSpace);
+  const temporaryDiskSpaceDisplay = getDiskSpaceDisplay(diskSpace?.temporaryStorage);
+  const googleShellMode = dbSettings?.googleShellMode === true;
   const { data: iaCredentials } = useIACredentials();
   const { toast } = useToast();
   const itemRetry = useRetryConversionItem();
+  const moveToPersistent = useMoveToPersistent();
+  const handleMoveToPersistent = (id: number) => {
+    moveToPersistent.mutate(id, {
+      onSuccess: () => toast({
+        title: "Moved to persistent storage",
+        description: "The file is now stored on the persistent home disk.",
+      }),
+      onError: (error) => toast({
+        title: "Could not move file",
+        description: error.message,
+        variant: "destructive",
+      }),
+    });
+  };
   const handleRetryItem = (id: number, index: number) => {
     itemRetry.mutate({ id, index }, {
       onSuccess: () => toast({ title: "Audio retry started", description: "Running separately. Your original batch is unchanged." }),
@@ -845,6 +862,10 @@ export default function Home() {
       onRemoveFromGroup={groupId && !isGroupArchiveRunning(groupId) ? () => removeFromGroup(groupId, job.id) : undefined}
       isRemovingFromGroup={!!groupId && updateGroup.isPending && updateGroup.variables?.id === groupId
         && !!updateGroup.variables?.data.removeConversionIds?.includes(job.id)}
+      onMoveToPersistent={job.status === "done" && job.storageMode === "temporary"
+        ? () => handleMoveToPersistent(job.id)
+        : undefined}
+      isMovingToPersistent={moveToPersistent.isPending && moveToPersistent.variables === job.id}
     />
   );
 
@@ -1309,7 +1330,9 @@ export default function Home() {
               <div className="flex min-w-0 items-center gap-1.5">
                 <HardDrive className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                 <span className="truncate font-medium text-foreground">
-                  {diskSpaceDisplay.storageScope === "cloud-shell-home" ? "Cloud Shell" : "Disk"}
+                  {googleShellMode
+                    ? "Persistent"
+                    : diskSpaceDisplay.storageScope === "cloud-shell-home" ? "Cloud Shell" : "Disk"}
                 </span>
                 {diskSpaceDisplay.usedBytes !== null && diskSpaceDisplay.totalBytes !== null && (
                   <span className="truncate tabular-nums">
@@ -1347,6 +1370,62 @@ export default function Home() {
                   }`}
                   style={{ width: `${diskSpaceDisplay.usagePercent}%` }}
                 />
+              </div>
+            )}
+            {googleShellMode && temporaryDiskSpaceDisplay && (
+              <div
+                className="mt-0.5 flex flex-col gap-1 border-t border-border/40 pt-1.5"
+                data-testid="temporary-disk-space-summary"
+                aria-label={[
+                  "Ephemeral /tmp storage",
+                  temporaryDiskSpaceDisplay.usedBytes !== null ? `${formatBytes(temporaryDiskSpaceDisplay.usedBytes)} used` : "",
+                  temporaryDiskSpaceDisplay.totalBytes !== null ? `${formatBytes(temporaryDiskSpaceDisplay.totalBytes)} total` : "",
+                  temporaryDiskSpaceDisplay.freeBytes !== null ? `${formatBytes(temporaryDiskSpaceDisplay.freeBytes)} free` : "",
+                  temporaryDiskSpaceDisplay.uploadsDirBytes !== null ? `${formatBytes(temporaryDiskSpaceDisplay.uploadsDirBytes)} in temporary files` : "",
+                ].filter(Boolean).join(", ")}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex min-w-0 items-center gap-1.5">
+                    <HardDrive className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    <span className="truncate font-medium text-foreground">Ephemeral</span>
+                    {temporaryDiskSpaceDisplay.usedBytes !== null && temporaryDiskSpaceDisplay.totalBytes !== null && (
+                      <span className="truncate tabular-nums">
+                        {formatBytes(temporaryDiskSpaceDisplay.usedBytes)} / {formatBytes(temporaryDiskSpaceDisplay.totalBytes)}
+                      </span>
+                    )}
+                    {temporaryDiskSpaceDisplay.totalBytes === null && temporaryDiskSpaceDisplay.freeBytes !== null && (
+                      <span className="truncate tabular-nums">{formatBytes(temporaryDiskSpaceDisplay.freeBytes)} free</span>
+                    )}
+                  </div>
+                  {temporaryDiskSpaceDisplay.usagePercent !== null && (
+                    <span className="shrink-0 font-semibold tabular-nums text-foreground" data-testid="temporary-disk-usage-percent">
+                      {temporaryDiskSpaceDisplay.usagePercent}%
+                    </span>
+                  )}
+                </div>
+                {temporaryDiskSpaceDisplay.usagePercent !== null && (
+                  <div
+                    role="progressbar"
+                    aria-label="Ephemeral storage usage"
+                    aria-valuemin={0}
+                    aria-valuemax={100}
+                    aria-valuenow={temporaryDiskSpaceDisplay.usagePercent}
+                    aria-valuetext={`${temporaryDiskSpaceDisplay.usagePercent}% used`}
+                    data-testid="temporary-disk-usage-progress"
+                    className="h-2 w-full overflow-hidden rounded-full bg-muted"
+                  >
+                    <div
+                      className={`h-full rounded-full transition-[width] duration-300 ${
+                        temporaryDiskSpaceDisplay.usagePercent >= 90
+                          ? "bg-destructive"
+                          : temporaryDiskSpaceDisplay.usagePercent >= 75
+                            ? "bg-amber-500"
+                            : "bg-primary"
+                      }`}
+                      style={{ width: `${temporaryDiskSpaceDisplay.usagePercent}%` }}
+                    />
+                  </div>
+                )}
               </div>
             )}
           </div>

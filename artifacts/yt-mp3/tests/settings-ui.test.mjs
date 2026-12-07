@@ -205,6 +205,16 @@ test("playlist and YouTube preferences live in Advanced settings, not the conver
   assert.match(homeSource, /playlistDownloadMode === "all"[\s\S]*?startConversion\(trimmed,[\s\S]*?true\)/);
 });
 
+test("Google Shell Mode adds a saved settings toggle, an ephemeral meter and a move action", () => {
+  assert.match(settingsSource, /data-testid="switch-google-shell-mode"/);
+  assert.match(settingsSource, /googleShellMode: !googleShellMode/);
+  assert.match(homeSource, /data-testid="temporary-disk-space-summary"/);
+  assert.match(homeSource, /googleShellMode = dbSettings\?\.googleShellMode === true/);
+  assert.match(homeSource, /onMoveToPersistent=/);
+  assert.match(conversionCardSource, /button-move-to-persistent/);
+  assert.match(conversionsHookSource, /move-to-persistent/);
+});
+
 test("cookies settings link to yt-dlp's official export steps and warn about session safety", () => {
   assert.match(cookiesManagerSource, /yt-dlp\/yt-dlp\/wiki\/extractors#exporting-youtube-cookies/);
   assert.match(cookiesManagerSource, /yt-dlp\/yt-dlp\/wiki\/FAQ#how-do-i-pass-cookies-to-yt-dlp/);

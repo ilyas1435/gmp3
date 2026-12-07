@@ -209,6 +209,23 @@ export function useDeleteConversion() {
   });
 }
 
+export function useMoveToPersistent() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (id: number) => {
+      const res = await fetch(`/api/conversions/${id}/move-to-persistent`, { method: "POST" });
+      let payload: { error?: string; conversion?: Conversion } | null = null;
+      try { payload = (await res.json()) as { error?: string; conversion?: Conversion }; } catch {}
+      if (!res.ok) throw new Error(payload?.error || "Failed to move file to persistent storage");
+      return payload as { ok: boolean; conversion: Conversion };
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["conversions"] });
+      queryClient.invalidateQueries({ queryKey: ["disk-space"] });
+    },
+  });
+}
+
 export function useRenameConversion() {
   const queryClient = useQueryClient();
   return useMutation({
@@ -451,7 +468,14 @@ export function useDiskSpace() {
         totalBytes: number;
         usedBytes: number;
         uploadsDirBytes: number;
-        storageScope: "cloud-shell-home" | "filesystem";
+        storageScope?: "cloud-shell-home" | "filesystem";
+        temporaryStorage?: {
+          freeBytes: number;
+          totalBytes: number;
+          usedBytes: number;
+          uploadsDirBytes: number;
+          storageScope?: "filesystem";
+        };
       };
     },
     // Refresh on mount and after mutations only. Periodic disk polling looked

@@ -7,6 +7,7 @@
  */
 import type { ConversionBitrateType } from "./conversionBitrateType";
 import type { ConversionStatus } from "./conversionStatus";
+import type { ConversionStorageMode } from "./conversionStorageMode";
 import type { FailedItem } from "./failedItem";
 import type { SourceEntry } from "./sourceEntry";
 
@@ -39,6 +40,8 @@ export interface Conversion {
   playlistQueueHint: boolean;
   isPlaylist: boolean;
   itemCount?: number | null;
+  /** Where the completed file currently lives. Temporary files can be moved to persistent storage. */
+  storageMode?: ConversionStorageMode;
   fileSizeBytes?: number | null;
   createdAt: Date;
   completedAt?: Date | null;

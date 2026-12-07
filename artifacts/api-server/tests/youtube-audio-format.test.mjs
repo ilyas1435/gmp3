@@ -171,7 +171,7 @@ test("every selected-language selector ends in original-only filters with no glo
 test("Original mode alone has a final fallback for unlabeled YouTube audio formats", () => {
   assert.equal(
     buildYouTubeAudioFormat("original"),
-    "worstaudio[language_preference=10]/worstaudio[language_preference=5]/worstaudio",
+    "140/worstaudio[language_preference=10]/worstaudio[language_preference=5]/worstaudio",
   );
 });
 

@@ -6,6 +6,7 @@ import {
   Check,
   CircleAlert,
   Cookie,
+  HardDrive,
   Loader2,
   Moon,
   Network,
@@ -95,11 +96,15 @@ export default function Settings() {
   const settingsQuery = useSettings();
   const saveMutation = useSaveSettings();
   const cookieSaveMutation = useSaveSettings();
+  const shellModeSaveMutation = useSaveSettings();
   const initialized = useRef(false);
   const [darkMode, setDarkMode] = useState(getInitialDark);
   const [cookieSaveError, setCookieSaveError] = useState("");
   const [cookieSavedMessage, setCookieSavedMessage] = useState(false);
+  const [shellModeError, setShellModeError] = useState("");
+  const [shellModeSavedMessage, setShellModeSavedMessage] = useState(false);
   const cookiesEnabled = settingsQuery.data?.cookiesEnabled ?? false;
+  const googleShellMode = settingsQuery.data?.googleShellMode ?? false;
   const [values, setValues] = useState<Values>({
     youtubeFragmentConcurrency: "",
     youtubeHttpConnections: "",
@@ -186,6 +191,19 @@ export default function Settings() {
     void settingsQuery.refetch();
   };
 
+  const toggleGoogleShellMode = () => {
+    if (!settingsQuery.data || shellModeSaveMutation.isPending) return;
+    setShellModeError("");
+    setShellModeSavedMessage(false);
+    shellModeSaveMutation.mutate(
+      { data: { googleShellMode: !googleShellMode } },
+      {
+        onSuccess: () => setShellModeSavedMessage(true),
+        onError: (error) => setShellModeError(errorText(error)),
+      },
+    );
+  };
+
   const toggleCookiesEnabled = () => {
     if (!settingsQuery.data || cookieSaveMutation.isPending) return;
     setCookieSaveError("");
@@ -268,6 +286,53 @@ export default function Settings() {
               <h1 className="text-base font-bold leading-tight tracking-tight sm:text-lg">Connection settings</h1>
               <p className="mt-0.5 text-[11px] leading-4 text-muted-foreground">Tune parallel downloads for YouTube and other sites separately.</p>
             </section>
+
+        <section
+          className="rounded-lg border border-border/60 bg-card px-2.5 py-2"
+          aria-label="Google Shell Mode setting"
+          data-testid="section-google-shell-mode"
+        >
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex min-w-0 items-start gap-2">
+              <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-primary/10 text-primary">
+                <HardDrive className="h-4 w-4" aria-hidden="true" />
+              </span>
+              <div className="min-w-0">
+                <h2 className="text-sm font-semibold tracking-tight">Google Shell Mode</h2>
+                <p className="text-[11px] leading-4 text-muted-foreground">
+                  Store new downloads in ephemeral /tmp storage. Completed files can be moved to persistent storage.
+                </p>
+              </div>
+            </div>
+            {settingsQuery.data && (
+              <button
+                type="button"
+                role="switch"
+                aria-checked={googleShellMode}
+                aria-label={`Google Shell Mode. ${googleShellMode ? "Enabled" : "Disabled"}`}
+                data-testid="switch-google-shell-mode"
+                onClick={toggleGoogleShellMode}
+                disabled={shellModeSaveMutation.isPending}
+                className={`inline-flex min-h-8 shrink-0 items-center gap-1.5 rounded-md px-1.5 text-[11px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:opacity-50 ${
+                  googleShellMode ? "text-primary" : "text-muted-foreground"
+                }`}
+              >
+                <span>{shellModeSaveMutation.isPending ? "Saving…" : googleShellMode ? "Enabled" : "Disabled"}</span>
+                <span className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors ${googleShellMode ? "bg-primary" : "bg-muted-foreground/30"}`}>
+                  <span className={`inline-block h-3 w-3 rounded-full bg-white shadow transition-transform ${googleShellMode ? "translate-x-[1.125rem]" : "translate-x-1"}`} />
+                </span>
+              </button>
+            )}
+          </div>
+          {shellModeError && (
+            <p role="alert" data-testid="status-google-shell-mode-error" className="mt-1.5 text-xs text-destructive">{shellModeError}</p>
+          )}
+          {shellModeSavedMessage && !shellModeSaveMutation.isPending && (
+            <p role="status" data-testid="status-google-shell-mode-saved" className="mt-1.5 inline-flex items-center gap-1 text-xs text-primary">
+              <Check className="h-3.5 w-3.5" aria-hidden="true" /> Google Shell Mode saved
+            </p>
+          )}
+        </section>
 
         {loadStatus === "loading" && (
           <div className="space-y-2" aria-label="Loading connection settings" data-testid="status-settings-loading">

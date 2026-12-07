@@ -53,4 +53,6 @@ export interface Settings {
    */
   playlistConcurrency: number;
   archiveUploadMode: SettingsArchiveUploadMode;
+  /** Route new downloads to the ephemeral /tmp filesystem instead of persistent storage. */
+  googleShellMode: boolean;
 }

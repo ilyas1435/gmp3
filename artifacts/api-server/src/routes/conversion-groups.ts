@@ -8,6 +8,11 @@ import { createConversionAssetDeleter, deleteConversionAssets } from "../lib/con
 import { logger } from "../lib/logger";
 import { isStorageCleanupRunning } from "../lib/storage-cleanup-lock";
 import {
+  TEMPORARY_UPLOADS_DIR,
+  currentStorageMode,
+  ensureUploadsDir,
+} from "../lib/storage-mode";
+import {
   collectGroupArchivePlan,
   createGroupArchiveZip,
   getAvailableBytes,
@@ -19,6 +24,7 @@ import {
 
 export interface ConversionGroupArchiveOptions {
   uploadsDirectory?: string;
+  temporaryUploadsDirectory?: string;
   getAvailableBytes?: (directory: string) => number;
   createZip?: typeof createGroupArchiveZip;
   verifyZip?: typeof verifyGroupArchive;
@@ -38,7 +44,11 @@ export function createConversionGroupsRouter(
 ): IRouter {
   const router: IRouter = Router();
   const uploadsDirectory = resolve(archiveOptions.uploadsDirectory ?? join(process.cwd(), "uploads"));
-  const deleteAssets = assetDeleter ?? createConversionAssetDeleter(uploadsDirectory);
+  const temporaryUploadsDirectory = ensureUploadsDir(
+    resolve(archiveOptions.temporaryUploadsDirectory ?? TEMPORARY_UPLOADS_DIR),
+  );
+  const sourceUploadsDirectories = [uploadsDirectory, temporaryUploadsDirectory];
+  const deleteAssets = assetDeleter ?? createConversionAssetDeleter(sourceUploadsDirectories);
   const availableBytes = archiveOptions.getAvailableBytes ?? getAvailableBytes;
   const createZip = archiveOptions.createZip ?? createGroupArchiveZip;
   const verifyZip = archiveOptions.verifyZip ?? verifyGroupArchive;
@@ -132,15 +142,19 @@ export function createConversionGroupsRouter(
     const snapshot = await historyGroups.archiveSnapshot(groupId);
     let plan: GroupArchivePlan;
     try {
-      plan = collectGroupArchivePlan(snapshot.members, uploadsDirectory);
+      plan = collectGroupArchivePlan(snapshot.members, sourceUploadsDirectories);
     } catch (error) {
       res.status(409).json({ error: error instanceof Error ? error.message : "A group file is not ready to archive." });
       return;
     }
 
+    const storageMode = await currentStorageMode();
+    const archiveDirectory = ensureUploadsDir(
+      storageMode === "temporary" ? temporaryUploadsDirectory : uploadsDirectory,
+    );
     let freeBytes: number;
     try {
-      freeBytes = availableBytes(uploadsDirectory);
+      freeBytes = availableBytes(archiveDirectory);
     } catch {
       res.status(503).json({ error: "Could not check free storage space. Original files were not changed." });
       return;
@@ -159,8 +173,8 @@ export function createConversionGroupsRouter(
       return;
     }
     const sourceIds = snapshot.members.map((member) => member.id);
-    const started = await historyGroups.beginArchive(groupId, sourceIds);
-    const zipPath = join(uploadsDirectory, `${started.archive.id}_${sanitizeGroupZipName(started.group.name)}`);
+    const started = await historyGroups.beginArchive(groupId, sourceIds, storageMode);
+    const zipPath = join(archiveDirectory, `${started.archive.id}_${sanitizeGroupZipName(started.group.name)}`);
     res.status(202).json({
       conversion: started.archive,
       archivedCount: plan.files.length,

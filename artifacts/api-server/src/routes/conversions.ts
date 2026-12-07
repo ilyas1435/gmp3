@@ -1,13 +1,21 @@
 import { Router, type IRouter } from "express";
 import { spawn, execFileSync, execSync } from "child_process";
 import { availableParallelism } from "node:os";
-import { existsSync, mkdirSync, statSync, unlinkSync, renameSync, readdirSync, rmSync, readFileSync, writeFileSync } from "fs";
+import { copyFileSync, existsSync, mkdirSync, statSync, unlinkSync, renameSync, readdirSync, rmSync, readFileSync, writeFileSync } from "fs";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve } from "path";
 import { Readable } from "stream";
 import { pipeline } from "stream/promises";
 import archiver from "archiver";
 import { createWriteStream } from "fs";
 import { jsonState as db, conversionsTable, eq, inArray, type Conversion } from "../lib/state-store";
+import {
+  PERSISTENT_UPLOADS_DIR,
+  TEMPORARY_UPLOADS_DIR,
+  currentStorageMode,
+  ensureUploadsDir,
+  uploadsDirFor,
+  type StorageMode,
+} from "../lib/storage-mode";
 import {
   DEFAULT_DOWNLOAD_SETTINGS,
   getSiteDownloadTuning,
@@ -58,7 +66,7 @@ import {
   normalizeSoundCloudTitle,
   parseSoundCloudJsonOutput,
 } from "../lib/soundcloud-metadata";
-import { getDiskSpaceMetrics } from "../lib/disk-space";
+import { getDiskSpaceMetrics, getFilesystemDiskSpaceMetrics } from "../lib/disk-space";
 
 const router: IRouter = Router();
 const playlistRetryReconcileTails = new Map<number, Promise<void>>();
@@ -127,8 +135,12 @@ async function recordSourceSize(jobId: number, output: string, bytes: number, so
   finally { if (statsWrites.get(jobId) === write) statsWrites.delete(jobId); }
 }
 
-const UPLOADS_DIR = join(process.cwd(), "uploads");
-if (!existsSync(UPLOADS_DIR)) mkdirSync(UPLOADS_DIR, { recursive: true });
+// Persistent storage is the default; Google Shell Mode moves new jobs to /tmp.
+const UPLOADS_DIR = PERSISTENT_UPLOADS_DIR;
+
+function jobUploadsDir(job: Pick<Conversion, "storageMode"> | null | undefined): string {
+  return ensureUploadsDir(uploadsDirFor(job?.storageMode));
+}
 
 const BIN_DIR = join(process.cwd(), "bin");
 const YTDLP_BIN = join(BIN_DIR, "yt-dlp");
@@ -139,7 +151,9 @@ export const COOKIES_FILE = join(process.cwd(), "cookies.txt");
 const CPU_WORKERS = Math.max(1, Math.min(availableParallelism(), 4));
 const PLAYLIST_CONCURRENCY = CPU_WORKERS;
 const CHANNEL_CONCURRENCY = Math.min(PLAYLIST_CONCURRENCY, 2);
-const FFMPEG_THREADS = 1;
+// Two threads let FFmpeg decode/resample on one core while libmp3lame encodes
+// on the other; one active ffmpeg job per worker still bounds CPU fan-out.
+const FFMPEG_THREADS = 2;
 const MAX_ACTIVE_FFMPEG_PROCESSES = CPU_WORKERS;
 let aria2cAvailable: boolean | undefined;
 let networkSettings: NetworkSettings = { ...DEFAULT_DOWNLOAD_SETTINGS };
@@ -442,8 +456,16 @@ function sanitizeDownloadFilename(name: string): string {
     .trim() || "audio";
 }
 
-function playlistTrackOutputPath(operationId: number, index: number, title: string): string {
-  return join(UPLOADS_DIR, playlistTrackFilename(operationId, index, sanitizeFilename(title)));
+function playlistTrackOutputPath(
+  operationId: number,
+  index: number,
+  title: string,
+  storageMode: StorageMode | null | undefined = "persistent",
+): string {
+  return join(
+    uploadsDirFor(storageMode),
+    playlistTrackFilename(operationId, index, sanitizeFilename(title)),
+  );
 }
 
 function isPlaylistRetryParent(parent: Conversion | undefined): parent is Conversion {
@@ -458,10 +480,15 @@ async function conversionOutputPath(job: Conversion, title: string): Promise<str
     const [parent] = await db.select().from(conversionsTable)
       .where(eq(conversionsTable.id, job.retryOfConversionId));
     if (isPlaylistRetryParent(parent)) {
-      return playlistTrackOutputPath(job.retryOfConversionId, job.retryOfItemIndex, title);
+      return playlistTrackOutputPath(
+        job.retryOfConversionId,
+        job.retryOfItemIndex,
+        title,
+        parent.storageMode,
+      );
     }
   }
-  return join(UPLOADS_DIR, `${job.id}_${sanitizeFilename(title)}.mp3`);
+  return join(jobUploadsDir(job), `${job.id}_${sanitizeFilename(title)}.mp3`);
 }
 
 function contentDisposition(filename: string): string {
@@ -470,17 +497,33 @@ function contentDisposition(filename: string): string {
   return `attachment; filename="${asciiOnly}"; filename*=UTF-8''${encoded}`;
 }
 
-function cleanJobFiles(jobId: number): void {
-  try {
-    const files = readdirSync(UPLOADS_DIR).filter(f => f.startsWith(`${jobId}_`) || f.startsWith(`${jobId}-`));
-    for (const f of files) {
-      try { unlinkSync(join(UPLOADS_DIR, f)); } catch (_) {}
-    }
-  } catch (_) {}
+function cleanJobFiles(jobId: number, storageMode?: StorageMode | null): void {
+  const directories = storageMode
+    ? [uploadsDirFor(storageMode)]
+    : [PERSISTENT_UPLOADS_DIR, TEMPORARY_UPLOADS_DIR];
+  for (const directory of directories) {
+    try {
+      const files = readdirSync(directory).filter(f => f.startsWith(`${jobId}_`) || f.startsWith(`${jobId}-`));
+      for (const f of files) {
+        try { unlinkSync(join(directory, f)); } catch (_) {}
+      }
+    } catch (_) {}
+  }
 }
 
 function safeUnlink(f: string): void {
   try { if (f && existsSync(f)) unlinkSync(f); } catch (_) {}
+}
+
+function moveFileCrossDevice(sourcePath: string, targetPath: string): void {
+  try {
+    renameSync(sourcePath, targetPath);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "EXDEV") throw error;
+    // `/tmp` is often a different filesystem from the persistent home disk.
+    copyFileSync(sourcePath, targetPath);
+    unlinkSync(sourcePath);
+  }
 }
 
 function isNonEmptyFile(filePath: string): boolean {
@@ -491,25 +534,35 @@ function isNonEmptyFile(filePath: string): boolean {
   }
 }
 
-function findCompletedMultiFile(jobId: number, itemIndex: number): string | undefined {
+function findCompletedMultiFile(
+  jobId: number,
+  itemIndex: number,
+  storageMode?: StorageMode | null,
+): string | undefined {
+  const directory = uploadsDirFor(storageMode);
   try {
     const prefix = `${jobId}_multi${itemIndex}_`;
-    const match = readdirSync(UPLOADS_DIR)
+    const match = readdirSync(directory)
       .filter((file) => file.startsWith(prefix) && file.endsWith(".mp3") && !file.endsWith(".part.mp3"))
       .sort()[0];
     if (!match) return undefined;
-    const path = join(UPLOADS_DIR, match);
+    const path = join(directory, match);
     return isNonEmptyFile(path) ? path : undefined;
   } catch {
     return undefined;
   }
 }
 
-function removeStaleMultiPartialMp3Files(jobId: number, itemIndex: number): void {
+function removeStaleMultiPartialMp3Files(
+  jobId: number,
+  itemIndex: number,
+  storageMode?: StorageMode | null,
+): void {
+  const directory = uploadsDirFor(storageMode);
   try {
     const prefix = `${jobId}_multi${itemIndex}_`;
-    for (const file of readdirSync(UPLOADS_DIR)) {
-      if (file.startsWith(prefix) && file.endsWith(".part.mp3")) safeUnlink(join(UPLOADS_DIR, file));
+    for (const file of readdirSync(directory)) {
+      if (file.startsWith(prefix) && file.endsWith(".part.mp3")) safeUnlink(join(directory, file));
     }
   } catch {}
 }
@@ -629,13 +682,19 @@ async function reconcileSuccessfulPlaylistRetryNow(child: Conversion): Promise<v
   if (!isPlaylistRetryParent(parent)) return;
 
   const index = child.retryOfItemIndex;
-  const stableOutputPath = playlistTrackOutputPath(parent.id, index, child.title ?? `track_${index + 1}`);
+  const playlistDir = ensureUploadsDir(uploadsDirFor(parent.storageMode));
+  const stableOutputPath = playlistTrackOutputPath(
+    parent.id,
+    index,
+    child.title ?? `track_${index + 1}`,
+    parent.storageMode,
+  );
   const outputPathChanged = child.outputPath !== stableOutputPath;
   if (outputPathChanged) {
     if (isNonEmptyFile(stableOutputPath)) {
       safeUnlink(child.outputPath);
     } else {
-      renameSync(child.outputPath, stableOutputPath);
+      moveFileCrossDevice(child.outputPath, stableOutputPath);
     }
     await db.update(conversionsTable)
       .set({ outputPath: stableOutputPath })
@@ -653,13 +712,13 @@ async function reconcileSuccessfulPlaylistRetryNow(child: Conversion): Promise<v
   if (!reconciled && !outputPathChanged && !zipNeedsRefresh) return;
 
   const trackFilePattern = new RegExp(`^${parent.id}_\\d{3,}_.+\\.mp3$`, "i");
-  const trackFiles = readdirSync(UPLOADS_DIR)
+  const trackFiles = readdirSync(playlistDir)
     .filter((name) => trackFilePattern.test(name) && !name.endsWith(".part.mp3"))
     .sort()
-    .map((name) => join(UPLOADS_DIR, name))
+    .map((name) => join(playlistDir, name))
     .filter(isNonEmptyFile);
   const zipPath = parent.zipPath
-    || join(UPLOADS_DIR, `${parent.id}_${sanitizeFilename(parent.title || `Playlist_${parent.id}`)}.zip`);
+    || join(playlistDir, `${parent.id}_${sanitizeFilename(parent.title || `Playlist_${parent.id}`)}.zip`);
   let zipSize: number | null = null;
   let zipError: string | null = null;
 
@@ -738,7 +797,12 @@ function playlistRetryNeedsReconciliation(child: Conversion, parent: Conversion 
   ) return false;
 
   const index = child.retryOfItemIndex;
-  const expectedPath = playlistTrackOutputPath(parent.id, index, child.title ?? `track_${index + 1}`);
+  const expectedPath = playlistTrackOutputPath(
+    parent.id,
+    index,
+    child.title ?? `track_${index + 1}`,
+    parent.storageMode,
+  );
   return parent.failedItems.some((item) => item.index === index)
     || !(parent.completedItems ?? []).includes(index)
     || child.outputPath !== expectedPath
@@ -927,6 +991,15 @@ async function downloadSingleAttempt(
 
 
   return new Promise((resolve, reject) => {
+    const downloadStartedAt = performance.now();
+    const logDownloadTiming = (outcome: string, filePath?: string) => {
+      const seconds = ((performance.now() - downloadStartedAt) / 1000).toFixed(3);
+      const bytes = filePath && existsSync(filePath) ? statSync(filePath).size : 0;
+      // eslint-disable-next-line no-console
+      console.log(
+        `[timing] yt-dlp download (${outcome}) job=${jobId} seconds=${seconds} bytes=${bytes} path=${filePath ?? outputTemplate}`,
+      );
+    };
     const downloaderArgs = useAria2c ? getAria2cArgs(isYoutube) : [];
     // Actually download each candidate; do not let a failed probe silently skip 139.
     const dl = registerProc(jobId, runYtDlp(dlArgs, [...extraArgs, ...downloaderArgs]));
@@ -957,8 +1030,13 @@ async function downloadSingleAttempt(
     dl.stderr?.on("data", (c: Buffer) => c.toString().split("\n").forEach(handleLine));
 
     dl.on("close", (code, signal) => {
-      if (activeJobs.get(jobId)?.cancelled) { reject(new Error("Cancelled")); return; }
+      if (activeJobs.get(jobId)?.cancelled) {
+        logDownloadTiming("cancelled");
+        reject(new Error("Cancelled"));
+        return;
+      }
       if (code === null) {
+        logDownloadTiming("terminated");
         reject(new Error(`yt-dlp terminated${signal ? ` by ${signal}` : " unexpectedly"}`));
         return;
       }
@@ -971,6 +1049,7 @@ async function downloadSingleAttempt(
           ? errLine.replace(/^ERROR:\s*/i, "").replace(/^\[[^\]]+\]\s*/, "").trim()
           : "";
         logger.warn({ jobId, url, code, lastLines: allLines.slice(-6) }, "yt-dlp failed");
+        logDownloadTiming("failed");
         reject(new Error(cleaned ? `yt-dlp: ${cleaned}` : `yt-dlp exited with code ${code}`));
         return;
       }
@@ -978,14 +1057,19 @@ async function downloadSingleAttempt(
       if (!rawFile || !isNonEmptyFile(rawFile)) rawFile = findYtDlpOutput(outputTemplate) ?? "";
 
       if (!rawFile || !isNonEmptyFile(rawFile)) {
+        logDownloadTiming("missing-file");
         reject(new Error(`Downloaded audio file not found. Template: ${outputTemplate}`));
         return;
       }
       if (sourceFormat) sourceFormatByPath.set(rawFile, sourceFormat);
+      logDownloadTiming("ok", rawFile);
       resolve(rawFile);
     });
 
-    dl.on("error", reject);
+    dl.on("error", (error) => {
+      logDownloadTiming("error");
+      reject(error);
+    });
   });
 }
 
@@ -1088,10 +1172,11 @@ function discardYtDlpPartialFiles(outputTemplate: string): void {
   const prefix = formatMarker >= 0 ? templateName.slice(0, formatMarker) : templateName;
   if (!prefix) return;
 
-  for (const name of readdirSync(UPLOADS_DIR)) {
+  const directory = dirname(outputTemplate);
+  for (const name of readdirSync(directory)) {
     if (!name.startsWith(prefix) || !/\.part(?:-Frag)?$/i.test(name)) continue;
     try {
-      rmSync(join(UPLOADS_DIR, name), { recursive: true, force: true });
+      rmSync(join(directory, name), { recursive: true, force: true });
     } catch (error) {
       logger.warn({ file: name, err: (error as Error).message }, "Could not remove an incompatible yt-dlp partial before changing format");
     }
@@ -1141,7 +1226,9 @@ async function convertToMp3(
     "-y", partialOutput,
   ];
 
+  const phaseStartedAt = performance.now();
   const ff = await spawnFfmpegLimited(jobId, ffArgs);
+  const ffmpegStartedAt = performance.now();
   try {
     await new Promise<void>((resolve, reject) => {
     let duration = 0;
@@ -1167,10 +1254,20 @@ async function convertToMp3(
     ff.on("error", reject);
     });
     if (partialOutput !== outputMp3) renameSync(partialOutput, outputMp3);
+    const inputBytes = statSync(rawFile).size;
+    const outputBytes = statSync(outputMp3).size;
+    // eslint-disable-next-line no-console
+    console.log(
+      `[timing] ffmpeg convertToMp3 job=${jobId} seconds=${((performance.now() - ffmpegStartedAt) / 1000).toFixed(3)} queueWaitSeconds=${((ffmpegStartedAt - phaseStartedAt) / 1000).toFixed(3)} inputBytes=${inputBytes} inputPath=${rawFile} outputBytes=${outputBytes} outputPath=${outputMp3}`,
+    );
     const measuredFormat = sourceFormatByPath.get(rawFile);
     sourceFormatByPath.delete(rawFile);
     await recordSourceSize(jobId, outputMp3, statSync(rawFile).size, measuredFormat);
   } catch (error) {
+    // eslint-disable-next-line no-console
+    console.log(
+      `[timing] ffmpeg convertToMp3 failed job=${jobId} seconds=${((performance.now() - ffmpegStartedAt) / 1000).toFixed(3)} inputPath=${rawFile} error=${error instanceof Error ? error.message : String(error)}`,
+    );
     sourceFormatByPath.delete(rawFile);
     safeUnlink(partialOutput);
     throw error;
@@ -1491,6 +1588,7 @@ async function pipePipedStreamToMp3(
     "-y", partialOutput,
   ];
 
+  const pipeStartedAt = performance.now();
   const ctrl = registerAborter(jobId);
   try {
     const fetchRes = await fetch(audioUrl, {
@@ -1529,7 +1627,15 @@ async function pipePipedStreamToMp3(
     })]);
     renameSync(partialOutput, outputMp3);
     await recordSourceSize(jobId, outputMp3, receivedBytes, sourceFormat);
+    // eslint-disable-next-line no-console
+    console.log(
+      `[timing] pipePipedStreamToMp3 job=${jobId} seconds=${((performance.now() - pipeStartedAt) / 1000).toFixed(3)} inputBytes=${receivedBytes} inputUrl=${audioUrl} outputPath=${outputMp3}`,
+    );
   } catch (error) {
+    // eslint-disable-next-line no-console
+    console.log(
+      `[timing] pipePipedStreamToMp3 failed job=${jobId} seconds=${((performance.now() - pipeStartedAt) / 1000).toFixed(3)} inputUrl=${audioUrl} error=${error instanceof Error ? error.message : String(error)}`,
+    );
     safeUnlink(partialOutput);
     throw error;
   } finally {
@@ -1603,10 +1709,11 @@ function getArchiveAudioFiles(extractDir: string): string[] {
 
 async function runArchiveConversion(jobId: number, url: string, job: Conversion): Promise<void> {
   const archiveExt = getArchiveExt(url);
-  const archivePath = join(UPLOADS_DIR, `${jobId}_archive${archiveExt}`);
-  const markerPath = join(UPLOADS_DIR, `${jobId}_archive_extracted.complete`);
-  const extractDir = join(UPLOADS_DIR, `${jobId}_extracted`);
-  const zipPath = join(UPLOADS_DIR, `${jobId}_archive_mp3.zip`);
+  const jobDir = jobUploadsDir(job);
+  const archivePath = join(jobDir, `${jobId}_archive${archiveExt}`);
+  const markerPath = join(jobDir, `${jobId}_archive_extracted.complete`);
+  const extractDir = join(jobDir, `${jobId}_extracted`);
+  const zipPath = join(jobDir, `${jobId}_archive_mp3.zip`);
 
   if (isValidZip(zipPath)) {
     const totalSize = statSync(zipPath).size;
@@ -1693,7 +1800,7 @@ async function runArchiveConversion(jobId: number, url: string, job: Conversion)
     throwIfCancelled(jobId);
     const rel = audioFile.replace(extractDir + "/", "").replace(/\.[^.]+$/, "");
     const safeName = sanitizeFilename(`${String(i + 1).padStart(3, "0")}_${rel}`);
-    const outputMp3 = join(UPLOADS_DIR, `${jobId}_af${i}_${safeName}.mp3`);
+    const outputMp3 = join(jobDir, `${jobId}_af${i}_${safeName}.mp3`);
     const partialMp3 = outputMp3.replace(/\.mp3$/i, ".part.mp3");
 
     if (completedItems.has(i) && isNonEmptyFile(outputMp3)) {
@@ -1783,7 +1890,8 @@ async function runMultiUrlConversion(
 ): Promise<void> {
   const totalItems = urls.length;
   const isChannelJob = isYouTubeChannelUrl(job.youtubeUrl);
-  const zipPath = join(UPLOADS_DIR, `${jobId}_multiple_urls.zip`);
+  const jobDir = jobUploadsDir(job);
+  const zipPath = join(jobDir, `${jobId}_multiple_urls.zip`);
   if (isValidZip(zipPath)) {
     const totalSize = statSync(zipPath).size;
     await db.update(conversionsTable)
@@ -1812,7 +1920,7 @@ async function runMultiUrlConversion(
   );
   const mp3Files: string[] = new Array(totalItems).fill("");
   for (let i = 0; i < totalItems; i++) {
-    const existing = findCompletedMultiFile(jobId, i);
+    const existing = findCompletedMultiFile(jobId, i, job.storageMode);
     if (existing) {
       mp3Files[i] = existing;
       completedItems.add(i);
@@ -1852,7 +1960,7 @@ async function runMultiUrlConversion(
       await new Promise((resolve) => setTimeout(resolve, YOUTUBE_INTER_TRACK_DELAY_MS));
       throwIfCancelled(jobId);
     }
-    removeStaleMultiPartialMp3Files(jobId, i);
+    removeStaleMultiPartialMp3Files(jobId, i, job.storageMode);
     let rawFile = "";
     let trackTitle = `Video ${i + 1} (${extractYouTubeId(sourceUrl) ?? "unknown"})`;
     try {
@@ -1867,8 +1975,8 @@ async function runMultiUrlConversion(
       })();
       trackTitle = fetchedTitle || `Video ${i + 1} (${fallbackName})`;
       const safeName = sanitizeFilename(`${String(i + 1).padStart(3, "0")}_${trackTitle}`);
-      const rawTemplate = join(UPLOADS_DIR, `${jobId}_multi${i}_raw.%(ext)s`);
-      const outputMp3 = join(UPLOADS_DIR, `${jobId}_multi${i}_${safeName}.mp3`);
+      const rawTemplate = join(jobDir, `${jobId}_multi${i}_raw.%(ext)s`);
+      const outputMp3 = join(jobDir, `${jobId}_multi${i}_${safeName}.mp3`);
       // Keep .mp3 as the final extension so FFmpeg can select the MP3 muxer.
       // The separate .part segment still makes incomplete output easy to clean.
       const partialMp3 = outputMp3.replace(/\.mp3$/i, ".part.mp3");
@@ -1953,7 +2061,8 @@ async function runMultiUrlConversion(
 }
 
 async function runBundleConversion(jobId: number, sourceIds: number[]): Promise<void> {
-  const zipPath = join(UPLOADS_DIR, `${jobId}_bundle.zip`);
+  const [bundleJob] = await db.select().from(conversionsTable).where(eq(conversionsTable.id, jobId));
+  const zipPath = join(jobUploadsDir(bundleJob), `${jobId}_bundle.zip`);
   if (isValidZip(zipPath)) {
     const totalSize = statSync(zipPath).size;
     await db.update(conversionsTable)
@@ -2107,7 +2216,8 @@ async function runConversionNow(jobId: number, downloadServer = "auto", audioLan
       const totalItems = selected.length;
       const resolvedTitle = playlistName || deriveNameFromUrl(job.youtubeUrl) || `Playlist (${totalItems} tracks)`;
       const safePlaylistName = sanitizeFilename(resolvedTitle);
-      const zipPath = join(UPLOADS_DIR, `${jobId}_${safePlaylistName}.zip`);
+      const jobDir = jobUploadsDir(job);
+      const zipPath = join(jobDir, `${jobId}_${safePlaylistName}.zip`);
       if (isValidZip(zipPath)) {
         const totalSize = statSync(zipPath).size;
         await db.update(conversionsTable)
@@ -2154,7 +2264,12 @@ async function runConversionNow(jobId: number, downloadServer = "auto", audioLan
           completedItems.delete(index);
           continue;
         }
-        const output = playlistTrackOutputPath(jobId, index, item.entry.title || `track_${index + 1}`);
+        const output = playlistTrackOutputPath(
+          jobId,
+          index,
+          item.entry.title || `track_${index + 1}`,
+          job.storageMode,
+        );
         if (!isNonEmptyFile(output)) completedItems.delete(index);
       }
 
@@ -2162,7 +2277,7 @@ async function runConversionNow(jobId: number, downloadServer = "auto", audioLan
         throwIfCancelled(jobId);
 
         const trackTitle = item.entry.title || `track_${i + 1}`;
-        const outputMp3 = playlistTrackOutputPath(jobId, i, trackTitle);
+        const outputMp3 = playlistTrackOutputPath(jobId, i, trackTitle, job.storageMode);
         const partialMp3 = outputMp3.replace(/\.mp3$/i, ".part.mp3");
 
         // ── Resume: skip tracks already converted (e.g. after server restart) ──
@@ -2216,7 +2331,7 @@ async function runConversionNow(jobId: number, downloadServer = "auto", audioLan
         }
 
         if (!trackDone) {
-          const rawTemplate = join(UPLOADS_DIR, `${jobId}_item${i}_raw.%(ext)s`);
+          const rawTemplate = join(jobDir, `${jobId}_item${i}_raw.%(ext)s`);
           let rawFile = "";
           try {
             await withTrackTimeout(
@@ -2330,7 +2445,7 @@ async function runConversionNow(jobId: number, downloadServer = "auto", audioLan
       const fetchedTitle = job.title || await fetchTitleSmart(job.youtubeUrl);
       throwIfCancelled(jobId);
 
-      const rawTemplate = join(UPLOADS_DIR, `${jobId}_raw.%(ext)s`);
+      const rawTemplate = join(jobUploadsDir(job), `${jobId}_raw.%(ext)s`);
 
       const rawFile = await downloadSingleSmart(jobId, job.youtubeUrl, rawTemplate, downloadServer, (pct) => {
         db.update(conversionsTable)
@@ -2432,34 +2547,61 @@ export async function runConversion(jobId: number, downloadServer = "auto", audi
 
 // ─── Routes ──────────────────────────────────────────────────────────────────
 
+function readFilesystemSpace(directory: string) {
+  const dfOut = execFileSync("df", ["-Pk", directory], { encoding: "utf8" }).trim();
+  const parts = dfOut.split("\n").at(-1)?.split(/\s+/) ?? [];
+  return {
+    totalBytes: Number.parseInt(parts[1] ?? "0", 10) * 1024,
+    usedBytes: Number.parseInt(parts[2] ?? "0", 10) * 1024,
+    freeBytes: Number.parseInt(parts[3] ?? "0", 10) * 1024,
+  };
+}
+
+function getDuBytes(directory: string | undefined): number | null {
+  if (!directory) return null;
+  try {
+    const output = execFileSync("du", ["-skx", "--", directory], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    });
+    const kilobytes = Number.parseInt(output.trim().split(/\s+/, 1)[0] ?? "", 10);
+    return Number.isFinite(kilobytes) && kilobytes >= 0 ? kilobytes * 1024 : null;
+  } catch {
+    return null;
+  }
+}
+
 router.get("/disk-space", async (_req, res) => {
   try {
-    const dfOut = execFileSync("df", ["-Pk", UPLOADS_DIR], { encoding: "utf8" }).trim();
-    const parts = dfOut.split("\n").at(-1)?.split(/\s+/) ?? [];
     const home = process.env.HOME;
-    const getDuBytes = (directory: string | undefined) => {
-      if (!directory) return null;
-      try {
-        const output = execFileSync("du", ["-skx", "--", directory], {
-          encoding: "utf8",
-          stdio: ["ignore", "pipe", "ignore"],
-        });
-        const kilobytes = Number.parseInt(output.trim().split(/\s+/, 1)[0] ?? "", 10);
-        return Number.isFinite(kilobytes) && kilobytes >= 0 ? kilobytes * 1024 : null;
-      } catch {
-        return null;
-      }
-    };
+    const persistentSpace = readFilesystemSpace(UPLOADS_DIR);
     const homeUsedBytes = process.env.CLOUD_SHELL === "true" ? getDuBytes(home) : null;
     const uploadsDirBytes = getDuBytes(UPLOADS_DIR) ?? 0;
-    res.json(getDiskSpaceMetrics({
-      cloudShell: process.env.CLOUD_SHELL === "true",
-      homeUsedBytes,
-      filesystemTotalBytes: Number.parseInt(parts[1] ?? "0", 10) * 1024,
-      filesystemUsedBytes: Number.parseInt(parts[2] ?? "0", 10) * 1024,
-      filesystemFreeBytes: Number.parseInt(parts[3] ?? "0", 10) * 1024,
-      uploadsDirBytes,
-    }));
+
+    let temporaryStorage;
+    try {
+      const temporarySpace = readFilesystemSpace(TEMPORARY_UPLOADS_DIR);
+      temporaryStorage = getFilesystemDiskSpaceMetrics(
+        temporarySpace.totalBytes,
+        temporarySpace.usedBytes,
+        temporarySpace.freeBytes,
+        getDuBytes(TEMPORARY_UPLOADS_DIR) ?? 0,
+      );
+    } catch {
+      temporaryStorage = getFilesystemDiskSpaceMetrics(0, 0, 0, 0);
+    }
+
+    res.json({
+      ...getDiskSpaceMetrics({
+        cloudShell: process.env.CLOUD_SHELL === "true",
+        homeUsedBytes,
+        filesystemTotalBytes: persistentSpace.totalBytes,
+        filesystemUsedBytes: persistentSpace.usedBytes,
+        filesystemFreeBytes: persistentSpace.freeBytes,
+        uploadsDirBytes,
+      }),
+      temporaryStorage,
+    });
   } catch {
     res.json({
       freeBytes: 0,
@@ -2467,6 +2609,7 @@ router.get("/disk-space", async (_req, res) => {
       usedBytes: 0,
       uploadsDirBytes: 0,
       storageScope: "filesystem",
+      temporaryStorage: getFilesystemDiskSpaceMetrics(0, 0, 0, 0),
     });
   }
 });
@@ -2538,7 +2681,9 @@ router.post("/conversions", async (req, res) => {
     }
   }
 
+  const storageMode = await currentStorageMode();
   const [job] = await db.insert(conversionsTable).values({
+    storageMode,
     youtubeUrl: isYouTubeChannelUrl(youtubeUrl) ? youtubeUrl.trim() : normalizedUrls[0],
     sourceUrls: Array.isArray(sourceUrls) && sourceUrls.length > 0 ? normalizedUrls : null,
     sourceEntries: normalizedUrls.map((url) => ({
@@ -2609,6 +2754,7 @@ router.post("/conversions/:id/items/:index/retry", async (req, res) => {
       bitrate: parent.bitrate, bitrateType: parent.bitrateType,
       sampleRate: parent.sampleRate, channels: parent.channels, speed: parent.speed,
       downloadServer: parent.downloadServer, audioLanguage: parent.audioLanguage,
+      storageMode: parent.storageMode,
       retryOfConversionId: id, retryOfItemIndex: index,
     }).returning();
     res.status(201).json(child);
@@ -2745,6 +2891,7 @@ router.post("/conversions/bulk-download", async (req, res) => {
   const [bundleJob] = await db.insert(conversionsTable).values({
     youtubeUrl: `bundle://${stamp}`,
     title: bundleTitle,
+    storageMode: await currentStorageMode(),
     status: "zipping",
     statusLabel: "Building archive...",
     progress: 0,
@@ -2890,11 +3037,13 @@ router.delete("/conversions", async (req, res) => {
   }
 
   if (requestedIds === null || requestedIds.length === 0) {
-    try {
-      for (const f of readdirSync(UPLOADS_DIR)) {
-        try { unlinkSync(join(UPLOADS_DIR, f)); } catch (_) {}
-      }
-    } catch (_) {}
+    for (const directory of [PERSISTENT_UPLOADS_DIR, TEMPORARY_UPLOADS_DIR]) {
+      try {
+        for (const f of readdirSync(directory)) {
+          try { unlinkSync(join(directory, f)); } catch (_) {}
+        }
+      } catch (_) {}
+    }
     const all = await db.select().from(conversionsTable);
     if (all.length > 0) {
       await db.delete(conversionsTable).where(inArray(conversionsTable.id, all.map(j => j.id)));
@@ -2946,6 +3095,140 @@ router.get("/conversions/:id", async (req, res) => {
   if (!job) { res.status(404).json({ error: "Not found" }); return; }
   const { processingStats: _stats, ...publicJob } = job;
   res.json(publicJob);
+});
+
+function moveFileToPersistent(sourcePath: string): string {
+  ensureUploadsDir(PERSISTENT_UPLOADS_DIR);
+  let target = join(PERSISTENT_UPLOADS_DIR, basename(sourcePath));
+  if (resolve(target) === resolve(sourcePath)) return target;
+  if (existsSync(target)) {
+    const extension = extname(target);
+    const stem = basename(target, extension);
+    let suffix = 1;
+    do {
+      target = join(PERSISTENT_UPLOADS_DIR, `${stem}_${suffix}${extension}`);
+      suffix += 1;
+    } while (existsSync(target));
+  }
+  moveFileCrossDevice(sourcePath, target);
+  return target;
+}
+
+function jobFilePrefixes(jobId: number): string[] {
+  return [`${jobId}_`, `${jobId}-`];
+}
+
+/**
+ * Move every completed artifact for a job out of `/tmp`. Playlist, archive and
+ * multi-URL jobs keep their per-track files next to the ZIP, so moving only the
+ * advertised output/zip path would leak the rest of the job in ephemeral storage.
+ */
+function moveJobFilesToPersistent(sourceDir: string, job: Conversion): Map<string, string> {
+  const movedFiles = new Map<string, string>();
+  if (!existsSync(sourceDir)) return movedFiles;
+  const prefixes = jobFilePrefixes(job.id);
+  for (const name of readdirSync(sourceDir)) {
+    if (!prefixes.some((prefix) => name.startsWith(prefix))) continue;
+    if (/\.part(?:-Frag)?$/i.test(name) || name.endsWith(".part.mp3")) continue;
+    const sourcePath = join(sourceDir, name);
+    try {
+      if (!statSync(sourcePath).isFile()) continue;
+    } catch {
+      continue;
+    }
+    movedFiles.set(basename(sourcePath), moveFileToPersistent(sourcePath));
+  }
+  return movedFiles;
+}
+
+function removeLeftoverJobDirectories(directory: string, jobId: number): void {
+  const prefixes = jobFilePrefixes(jobId);
+  try {
+    for (const name of readdirSync(directory)) {
+      if (!prefixes.some((prefix) => name.startsWith(prefix))) continue;
+      const fullPath = join(directory, name);
+      try {
+        if (statSync(fullPath).isDirectory()) rmSync(fullPath, { recursive: true, force: true });
+      } catch {}
+    }
+  } catch {}
+}
+
+router.post("/conversions/:id/move-to-persistent", async (req, res) => {
+  const id = parseInt(req.params.id ?? "");
+  if (isNaN(id)) { res.status(400).json({ error: "Invalid id" }); return; }
+  let [job] = await db.select().from(conversionsTable).where(eq(conversionsTable.id, id));
+  if (!job) { res.status(404).json({ error: "Conversion not found" }); return; }
+
+  // Retried playlist tracks share their parent playlist's filenames and ZIP,
+  // so moving the child means moving the whole playlist.
+  if (job.retryOfConversionId !== null) {
+    const [parent] = await db.select().from(conversionsTable)
+      .where(eq(conversionsTable.id, job.retryOfConversionId));
+    if (!parent) { res.status(404).json({ error: "Playlist not found" }); return; }
+    job = parent;
+  }
+
+  if (job.storageMode !== "temporary") {
+    res.status(400).json({ error: "This file is already in persistent storage." });
+    return;
+  }
+  if (job.status !== "done") {
+    res.status(409).json({ error: "Only completed files can be moved to persistent storage." });
+    return;
+  }
+
+  const sourceDir = uploadsDirFor(job.storageMode);
+  try {
+    const movedFiles = moveJobFilesToPersistent(sourceDir, job);
+    if (movedFiles.size === 0) {
+      res.status(404).json({ error: "The converted file is missing from temporary storage." });
+      return;
+    }
+
+    const outputPath = job.outputPath && movedFiles.has(basename(job.outputPath))
+      ? movedFiles.get(basename(job.outputPath))!
+      : job.outputPath;
+    const zipPath = job.zipPath && movedFiles.has(basename(job.zipPath))
+      ? movedFiles.get(basename(job.zipPath))!
+      : job.zipPath;
+    let fileSizeBytes = job.fileSizeBytes;
+    const primaryPath = zipPath ?? outputPath;
+    if (primaryPath) {
+      try { fileSizeBytes = statSync(primaryPath).size; } catch {}
+    }
+
+    const [updated] = await db.update(conversionsTable)
+      .set({ storageMode: "persistent", outputPath, zipPath, fileSizeBytes })
+      .where(eq(conversionsTable.id, job.id))
+      .returning();
+
+    const children = await db.select().from(conversionsTable)
+      .where(eq(conversionsTable.retryOfConversionId, job.id));
+    for (const child of children) {
+      const childOutputPath = child.outputPath && movedFiles.has(basename(child.outputPath))
+        ? movedFiles.get(basename(child.outputPath))!
+        : child.outputPath;
+      await db.update(conversionsTable)
+        .set({ storageMode: "persistent", outputPath: childOutputPath })
+        .where(eq(conversionsTable.id, child.id));
+    }
+
+    cleanJobFiles(job.id, "temporary");
+    removeLeftoverJobDirectories(sourceDir, job.id);
+
+    let result = updated ?? job;
+    if (job.id !== id) {
+      const [requested] = await db.select().from(conversionsTable)
+        .where(eq(conversionsTable.id, id));
+      if (requested) result = requested;
+    }
+    const { processingStats: _stats, ...publicJob } = result;
+    res.json({ ok: true, conversion: publicJob });
+  } catch (error) {
+    logger.error({ jobId: job.id, requestedId: id, err: (error as Error).message }, "Could not move conversion to persistent storage");
+    res.status(500).json({ error: "Could not move the file to persistent storage." });
+  }
 });
 
 router.get("/conversions/:id/download", async (req, res) => {

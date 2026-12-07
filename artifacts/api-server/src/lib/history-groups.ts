@@ -200,7 +200,11 @@ export const historyGroups = {
     }
     return { group: structuredClone(group), members: structuredClone(members as Conversion[]) };
   },
-  beginArchive: (id: string, expectedSourceIds: number[]) =>
+  beginArchive: (
+    id: string,
+    expectedSourceIds: number[],
+    storageMode: Conversion["storageMode"] = "persistent",
+  ) =>
     historyGroupState.mutateWithNextConversionId((groups, conversions, nextId) => {
       const group = groups.find((entry) => entry.id === id);
       if (!group) throw new HistoryGroupError("Group not found.", 404);
@@ -248,6 +252,7 @@ export const historyGroups = {
         itemCount: expectedSourceIds.length,
         outputPath: null,
         zipPath: null,
+        storageMode,
         fileSizeBytes: null,
         createdAt: now,
         completedAt: null,

@@ -430,6 +430,48 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
+  /conversions/{id}/move-to-persistent:
+    post:
+      operationId: moveConversionToPersistent
+      tags: [conversions]
+      summary: Move a completed temporary file to persistent storage
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: Conversion moved to persistent storage
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                  conversion:
+                    $ref: "#/components/schemas/Conversion"
+                required: [ok, conversion]
+        "400":
+          description: The file is already persistent or the request is invalid
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: Conversion or file not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "409":
+          description: Only completed files can be moved
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
   /conversions/{id}/stats:
     get:
       operationId: getConversionStats
@@ -562,6 +604,10 @@ components:
           type: string
           enum: [normal, playlist]
           default: normal
+        googleShellMode:
+          type: boolean
+          default: false
+          description: Route new downloads to the ephemeral /tmp filesystem instead of persistent storage.
     SettingsUpdate:
       type: object
       additionalProperties: false
@@ -620,6 +666,9 @@ components:
         archiveUploadMode:
           type: string
           enum: [normal, playlist]
+        googleShellMode:
+          type: boolean
+          description: Route new downloads to the ephemeral /tmp filesystem instead of persistent storage.
     ArchiveUploadRequest:
       type: object
       additionalProperties: false
@@ -983,6 +1032,10 @@ components:
         itemCount:
           type: integer
           nullable: true
+        storageMode:
+          type: string
+          enum: [persistent, temporary]
+          description: Where the completed file currently lives. Temporary files can be moved to persistent storage.
         fileSizeBytes:
           type: integer
           nullable: true
@@ -1113,6 +1166,30 @@ components:
           type: integer
         uploadsDirBytes:
           type: integer
+        storageScope:
+          type: string
+          enum: [cloud-shell-home, filesystem]
+        temporaryStorage:
+          $ref: "#/components/schemas/TemporaryDiskSpace"
+      required:
+        - freeBytes
+        - totalBytes
+        - usedBytes
+        - uploadsDirBytes
+    TemporaryDiskSpace:
+      type: object
+      properties:
+        freeBytes:
+          type: integer
+        totalBytes:
+          type: integer
+        usedBytes:
+          type: integer
+        uploadsDirBytes:
+          type: integer
+        storageScope:
+          type: string
+          enum: [filesystem]
       required:
         - freeBytes
         - totalBytes

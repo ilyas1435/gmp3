@@ -20,8 +20,13 @@ function videoAudioChoices(filter: string): string[] {
 export function buildYouTubeAudioFormat(language: string | null | undefined, preference: "worstaudio" | "bestaudio" = "worstaudio"): string {
   const requested = language?.trim().toLowerCase() || "original";
   const originalOnly = audioChoices("language_preference=10", preference);
+  // Prioritize m4a/aac (format 140) over webm/opus because AAC decoding in FFmpeg
+  // is faster and lighter on CPU than Opus; format 140 is the most common YouTube
+  // m4a/AAC audio-only stream and is available on nearly all videos.
+  const m4aPriority = preference === "worstaudio" ? "140" : "";
   if (requested === "original") {
     return [
+      ...(m4aPriority ? [m4aPriority] : []),
       ...originalOnly,
       ...audioChoices("language_preference=5", preference),
       ...audioChoices("", preference),

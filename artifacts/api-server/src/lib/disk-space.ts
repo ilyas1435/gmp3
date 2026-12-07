@@ -42,3 +42,22 @@ export function getDiskSpaceMetrics(input: DiskSpaceMetricsInput): DiskSpaceMetr
     storageScope: "filesystem",
   };
 }
+
+/**
+ * Metrics for a dedicated directory that is not the Cloud Shell home quota,
+ * such as the ephemeral `/tmp` filesystem used by Google Shell Mode.
+ */
+export function getFilesystemDiskSpaceMetrics(
+  filesystemTotalBytes: number,
+  filesystemUsedBytes: number,
+  filesystemFreeBytes: number,
+  uploadsDirBytes: number,
+): DiskSpaceMetrics {
+  return getDiskSpaceMetrics({
+    cloudShell: false,
+    filesystemTotalBytes,
+    filesystemUsedBytes,
+    filesystemFreeBytes,
+    uploadsDirBytes,
+  });
+}

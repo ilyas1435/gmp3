@@ -278,6 +278,12 @@ export const GetSettingsResponse = zod.object({
   archiveUploadMode: zod
     .enum(["normal", "playlist"])
     .default(getSettingsResponseArchiveUploadModeDefault),
+  googleShellMode: zod
+    .boolean()
+    .default(false)
+    .describe(
+      "Route new downloads to the ephemeral /tmp filesystem instead of persistent storage.",
+    ),
 });
 
 /**
@@ -427,6 +433,12 @@ export const UpdateSettingsBody = zod.object({
     .max(updateSettingsBodyPlaylistConcurrencyMax)
     .optional(),
   archiveUploadMode: zod.enum(["normal", "playlist"]).optional(),
+  googleShellMode: zod
+    .boolean()
+    .optional()
+    .describe(
+      "Route new downloads to the ephemeral /tmp filesystem instead of persistent storage.",
+    ),
 });
 
 export const updateSettingsResponseAudioProfilesItemNameMax = 40;
@@ -579,6 +591,12 @@ export const UpdateSettingsResponse = zod.object({
   archiveUploadMode: zod
     .enum(["normal", "playlist"])
     .default(updateSettingsResponseArchiveUploadModeDefault),
+  googleShellMode: zod
+    .boolean()
+    .default(false)
+    .describe(
+      "Route new downloads to the ephemeral /tmp filesystem instead of persistent storage.",
+    ),
 });
 
 /**
@@ -712,6 +730,12 @@ export const ListConversionsResponseItem = zod.object({
     .describe("Persisted hint used to re-queue playlist jobs after restart."),
   isPlaylist: zod.boolean(),
   itemCount: zod.number().nullish(),
+  storageMode: zod
+    .enum(["persistent", "temporary"])
+    .optional()
+    .describe(
+      "Where the completed file currently lives. Temporary files can be moved to persistent storage.",
+    ),
   fileSizeBytes: zod.number().nullish(),
   createdAt: zod.date(),
   completedAt: zod.date().nullish(),
@@ -881,6 +905,12 @@ export const RetryConversionItemResponse = zod.object({
     .describe("Persisted hint used to re-queue playlist jobs after restart."),
   isPlaylist: zod.boolean(),
   itemCount: zod.number().nullish(),
+  storageMode: zod
+    .enum(["persistent", "temporary"])
+    .optional()
+    .describe(
+      "Where the completed file currently lives. Temporary files can be moved to persistent storage.",
+    ),
   fileSizeBytes: zod.number().nullish(),
   createdAt: zod.date(),
   completedAt: zod.date().nullish(),
@@ -1000,6 +1030,12 @@ export const GetConversionResponse = zod.object({
     .describe("Persisted hint used to re-queue playlist jobs after restart."),
   isPlaylist: zod.boolean(),
   itemCount: zod.number().nullish(),
+  storageMode: zod
+    .enum(["persistent", "temporary"])
+    .optional()
+    .describe(
+      "Where the completed file currently lives. Temporary files can be moved to persistent storage.",
+    ),
   fileSizeBytes: zod.number().nullish(),
   createdAt: zod.date(),
   completedAt: zod.date().nullish(),
@@ -1042,4 +1078,14 @@ export const GetDiskSpaceResponse = zod.object({
   totalBytes: zod.number(),
   usedBytes: zod.number(),
   uploadsDirBytes: zod.number(),
+  storageScope: zod.enum(["cloud-shell-home", "filesystem"]).optional(),
+  temporaryStorage: zod
+    .object({
+      freeBytes: zod.number(),
+      totalBytes: zod.number(),
+      usedBytes: zod.number(),
+      uploadsDirBytes: zod.number(),
+      storageScope: zod.enum(["filesystem"]).optional(),
+    })
+    .optional(),
 });
