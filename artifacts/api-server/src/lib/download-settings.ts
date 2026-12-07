@@ -1,13 +1,14 @@
 export const DEFAULT_DOWNLOAD_SETTINGS = {
-  youtubeFragmentConcurrency: 8,
-  youtubeHttpConnections: 8,
+  // Lower fragment concurrency reduces YouTube throttling on shared Cloud Shell egress.
+  youtubeFragmentConcurrency: 6,
+  youtubeHttpConnections: 6,
   otherFragmentConcurrency: 8,
   otherHttpConnections: 8,
 } as const;
 
 export const DEFAULT_PLAYLIST_SETTINGS = {
   playlistDownloadMode: "all",
-  playlistConcurrency: 2,
+  playlistConcurrency: 4,
 } as const;
 
 export const DEFAULT_ARCHIVE_UPLOAD_MODE = "normal" as const;
