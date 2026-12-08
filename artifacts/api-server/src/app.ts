@@ -32,7 +32,23 @@ app.use(
     },
   }),
 );
-app.use(cors());
+// The web UI is served same-origin (Vite proxies /api in development). Only
+// reply with CORS headers for explicitly configured cross-origin clients.
+const allowedOrigins = new Set(
+  (process.env.GMP3_ALLOWED_ORIGINS ?? "")
+    .split(",")
+    .map((origin) => origin.trim())
+    .filter(Boolean),
+);
+app.use(cors({
+  origin(origin, callback) {
+    if (!origin || allowedOrigins.has(origin)) {
+      callback(null, true);
+      return;
+    }
+    callback(null, false);
+  },
+}));
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 

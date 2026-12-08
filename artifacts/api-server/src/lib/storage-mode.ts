@@ -15,14 +15,6 @@ export function ensureUploadsDir(directory: string): string {
   return directory;
 }
 
-export function getPersistentUploadsDir(): string {
-  return PERSISTENT_UPLOADS_DIR;
-}
-
-export function getTemporaryUploadsDir(): string {
-  return TEMPORARY_UPLOADS_DIR;
-}
-
 /** Every directory that may hold files for a completed conversion. */
 export function uploadsDirectories(): string[] {
   return [PERSISTENT_UPLOADS_DIR, TEMPORARY_UPLOADS_DIR];

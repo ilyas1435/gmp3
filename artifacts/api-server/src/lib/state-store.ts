@@ -370,11 +370,14 @@ async function loadState(): Promise<StateFile> {
 }
 
 async function readState<T>(reader: (state: StateFile) => T): Promise<T> {
-  await writeQueue;
+  // Reads use the last committed snapshot. They intentionally do not wait for
+  // pending writes: a write only replaces `cachedState` after it is persisted,
+  // so readers always see a consistent state without queuing behind progress
+  // flushes (which used to delay every API request during long jobs).
   return reader(await loadState());
 }
 
-async function updateState<T>(updater: (state: StateFile) => T): Promise<T> {
+async function applyStateUpdate<T>(updater: (state: StateFile) => T): Promise<T> {
   const operation = writeQueue.then(async () => {
     const current = await loadState();
     const draft = structuredClone(current) as StateFile;
@@ -387,8 +390,86 @@ async function updateState<T>(updater: (state: StateFile) => T): Promise<T> {
   return operation;
 }
 
-export function getStateFilePath(): string {
-  return statePath;
+async function updateState<T>(updater: (state: StateFile) => T): Promise<T> {
+  // Commit any coalesced progress first so an explicit update is never
+  // overwritten by a stale progress flush that lands afterwards.
+  await flushCoalescedUpdates();
+  return applyStateUpdate(updater);
+}
+
+// High-frequency updates (download/convert progress) are coalesced per job and
+// persisted at most once per interval. Without this, every yt-dlp/ffmpeg
+// progress line rewrote and fsynced the whole JSON file.
+interface CoalescedUpdate {
+  table: TableDescriptor;
+  predicate: Predicate;
+  values: Record<string, unknown>;
+  timer: ReturnType<typeof setTimeout> | null;
+  waiters: Array<{ resolve: (rowCount: number) => void; reject: (error: unknown) => void }>;
+}
+
+const COALESCED_UPDATE_DELAY_MS = 750;
+const TERMINAL_STATUSES = new Set(["done", "error", "cancelled"]);
+const coalescedUpdates = new Map<string, CoalescedUpdate>();
+
+function scheduleCoalescedUpdate(
+  key: string,
+  table: TableDescriptor,
+  predicate: Predicate,
+  values: Record<string, unknown>,
+  delayMs: number,
+): Promise<number> {
+  return new Promise<number>((resolve, reject) => {
+    let entry = coalescedUpdates.get(key);
+    if (!entry) {
+      entry = { table, predicate, values: { ...values }, timer: null, waiters: [] };
+      coalescedUpdates.set(key, entry);
+    } else {
+      // Last write wins: merge only the fields this call changed.
+      Object.assign(entry.values, values);
+      entry.predicate = predicate;
+      entry.table = table;
+    }
+    entry.waiters.push({ resolve, reject });
+    if (!entry.timer) {
+      entry.timer = setTimeout(() => { void flushCoalescedUpdate(key); }, delayMs);
+    }
+  });
+}
+
+async function flushCoalescedUpdate(key: string): Promise<void> {
+  const entry = coalescedUpdates.get(key);
+  if (!entry) return;
+  coalescedUpdates.delete(key);
+  if (entry.timer) clearTimeout(entry.timer);
+
+  // Drop late progress for jobs that already finished; otherwise a trailing
+  // flush could reset a completed row's label/progress.
+  const values = { ...entry.values };
+  const predicate = entry.predicate;
+  const table = entry.table;
+  const hasStatus = Object.prototype.hasOwnProperty.call(values, "status");
+
+  try {
+    const rowCount = await applyStateUpdate((state) => {
+      let count = 0;
+      for (const row of rowsFor(state, table)) {
+        if (!matches(row, predicate)) continue;
+        if (!hasStatus && TERMINAL_STATUSES.has(String(row.status))) continue;
+        Object.assign(row, values);
+        count += 1;
+      }
+      return count;
+    });
+    for (const waiter of entry.waiters) waiter.resolve(rowCount);
+  } catch (error) {
+    for (const waiter of entry.waiters) waiter.reject(error);
+  }
+}
+
+async function flushCoalescedUpdates(): Promise<void> {
+  if (coalescedUpdates.size === 0) return;
+  await Promise.all([...coalescedUpdates.keys()].map((key) => flushCoalescedUpdate(key)));
 }
 
 function rowsFor(state: StateFile, table: TableDescriptor): Record<string, unknown>[] {
@@ -609,6 +690,8 @@ class UpdateQuery implements PromiseLike<any> {
   private valuesToSet: Record<string, unknown> = {};
   private predicate?: Predicate;
   private shouldReturn = false;
+  private coalesceKey?: string;
+  private coalesceDelayMs = COALESCED_UPDATE_DELAY_MS;
 
   constructor(private readonly table: TableDescriptor) {}
 
@@ -627,7 +710,25 @@ class UpdateQuery implements PromiseLike<any> {
     return this;
   }
 
+  /** Coalesce repeats of this update (keyed per job) into one write per interval. */
+  coalesce(key: string, delayMs = COALESCED_UPDATE_DELAY_MS): this {
+    this.coalesceKey = key;
+    this.coalesceDelayMs = delayMs;
+    return this;
+  }
+
   private async execute(): Promise<any> {
+    if (this.coalesceKey) {
+      if (this.shouldReturn) throw new Error("Coalesced updates cannot return rows");
+      const rowCount = await scheduleCoalescedUpdate(
+        this.coalesceKey,
+        this.table,
+        this.predicate ?? (() => true),
+        this.valuesToSet,
+        this.coalesceDelayMs,
+      );
+      return { rowCount };
+    }
     const rows = await updateState((state) => {
       const updated: Record<string, unknown>[] = [];
       for (const row of rowsFor(state, this.table)) {
@@ -737,6 +838,26 @@ export const historyGroupState = {
     () => state.nextConversionId++,
   ))),
 };
+
+/**
+ * Persist several settings rows in a single state write. Persisting each key
+ * individually meant one whole-file rewrite + fsync per key changed.
+ */
+export function upsertSettings(entries: readonly { key: string; value: unknown }[]): Promise<void> {
+  if (entries.length === 0) return Promise.resolve();
+  return updateState((state) => {
+    const now = new Date();
+    for (const { key, value } of entries) {
+      const existing = state.settings.find((row) => row.key === key);
+      if (existing) {
+        existing.value = value;
+        existing.updatedAt = now;
+      } else {
+        state.settings.push({ key, value, updatedAt: now });
+      }
+    }
+  });
+}
 
 export const jsonState = {
   select(projection?: Record<string, ColumnRef>) {

@@ -1,5 +1,3 @@
-import archiver from "archiver";
-import { createWriteStream } from "node:fs";
 import { execFileSync } from "node:child_process";
 import {
   existsSync,
@@ -7,13 +5,13 @@ import {
   mkdirSync,
   readdirSync,
   realpathSync,
-  renameSync,
   rmSync,
   statSync,
   statfsSync,
 } from "node:fs";
 import { extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { Conversion } from "./state-store";
+import { createNamedZipAtomically } from "./zip-archive";
 
 export interface GroupArchiveFile {
   path: string;
@@ -139,40 +137,11 @@ export async function createGroupArchiveZip(
   onProgress?: (bytesWritten: number) => void,
 ): Promise<void> {
   if (files.length === 0) throw new Error("This group has no files to archive.");
-  const partialPath = `${zipPath}.part`;
-  rmSync(partialPath, { force: true });
-
-  await new Promise<void>((resolvePromise, reject) => {
-    const output = createWriteStream(partialPath, { flags: "wx", mode: 0o600 });
-    const archive = archiver("zip", { zlib: { level: 0 } });
-    let settled = false;
-    const progressTimer = setInterval(() => onProgress?.(archive.pointer()), 500);
-    const fail = (error: Error) => {
-      if (settled) return;
-      settled = true;
-      clearInterval(progressTimer);
-      output.destroy();
-      try { rmSync(partialPath, { force: true }); } catch {}
-      reject(error);
-    };
-    output.on("close", () => {
-      if (settled) return;
-      try {
-        renameSync(partialPath, zipPath);
-        settled = true;
-        clearInterval(progressTimer);
-        resolvePromise();
-      } catch (error) {
-        fail(error as Error);
-      }
-    });
-    output.on("error", fail);
-    archive.on("error", fail);
-    archive.on("warning", fail);
-    archive.on("progress", () => onProgress?.(archive.pointer()));
-    archive.pipe(output);
-    for (const file of files) archive.file(file.path, { name: file.name });
-    void archive.finalize().catch(fail);
+  await createNamedZipAtomically(zipPath, files, {
+    onProgress,
+    writeFlags: "wx",
+    mode: 0o600,
+    failOnWarning: true,
   });
 }
 

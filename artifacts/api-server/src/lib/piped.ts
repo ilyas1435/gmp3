@@ -145,10 +145,6 @@ async function resolvePipedChannelUncached(url: string): Promise<PipedChannelInf
   }
 }
 
-export async function resolvePipedChannelId(url: string): Promise<string | null> {
-  return (await resolvePipedChannel(url))?.id ?? null;
-}
-
 export function buildYouTubeChannelTabUrl(
   url: string,
   sort: "latest" | "popular",

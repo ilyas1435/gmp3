@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { memo, useRef, useState } from "react";
 import type { Conversion } from "@workspace/api-client-react";
 import { FileAudio, Download, AlertCircle, CheckCircle2, Loader2, ListMusic, HardDrive, Archive, CheckCheck, X, Ban, Trash2, Pencil, Check, RotateCw, ChevronRight, Unlink } from "lucide-react";
 import { ConversionStatsDialog } from "./ConversionStatsDialog";
@@ -28,7 +28,7 @@ interface ConversionCardProps {
   isMovingToPersistent?: boolean;
 }
 
-export function ConversionCard({
+export const ConversionCard = memo(function ConversionCard({
   conversion, isDownloaded = false, onDownload, onCancel, isCancelling = false,
   onRetry, isRetrying = false,
   onRetryItem, retryingItemIndex, itemRetries = [],
@@ -455,7 +455,7 @@ export function ConversionCard({
       )}
     </div>
   );
-}
+});
 
 function playlistMissingFilename(operationId: number, index: number, title: string): string {
   const sanitizedTitle = title

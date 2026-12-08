@@ -1,5 +1,5 @@
 import { Router, type IRouter } from "express";
-import { jsonState as db, settingsTable } from "../lib/state-store";
+import { jsonState as db, settingsTable, upsertSettings } from "../lib/state-store";
 import {
   DEFAULT_PLAYLIST_SETTINGS,
   DEFAULT_ARCHIVE_UPLOAD_MODE,
@@ -135,18 +135,12 @@ router.put("/settings", async (req, res) => {
   }
 
   try {
-    for (const [key, value] of validUpdates) {
-      await db
-        .insert(settingsTable)
-        .values({ key, value, updatedAt: new Date() })
-        .onConflictDoUpdate({
-          target: settingsTable.key,
-          set: { value, updatedAt: new Date() },
-        });
-      // Apply in-memory side effects immediately
-      if (key === "cookiesEnabled") {
-        setCookiesEnabled(value !== false);
-      }
+    // Persist all changed keys in one state write. The JSON store rewrites and
+    // fsyncs the whole file per update, so per-key upserts multiplied I/O.
+    await upsertSettings(validUpdates.map(([key, value]) => ({ key, value })));
+    const cookiesUpdate = validUpdates.find(([key]) => key === "cookiesEnabled");
+    if (cookiesUpdate) {
+      setCookiesEnabled(cookiesUpdate[1] !== false);
     }
     const settings = await getAll();
     setNetworkSettings(readNetworkSettings(settings));

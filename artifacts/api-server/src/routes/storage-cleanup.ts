@@ -11,6 +11,7 @@ import {
   tryStartStorageCleanup,
 } from "../lib/storage-cleanup-lock";
 import { logger } from "../lib/logger";
+import { invalidateDiskSpaceCache } from "./conversions";
 
 const router: IRouter = Router();
 const cleanup = createStorageCleanupService({
@@ -56,7 +57,9 @@ router.post("/storage-cleanup", async (req, res) => {
       });
       return;
     }
-    res.json(cleanup.clean(conversions, archiveJobs));
+    const result = cleanup.clean(conversions, archiveJobs);
+    invalidateDiskSpaceCache();
+    res.json(result);
   } catch (error) {
     logger.error({ error }, "Safe storage cleanup failed");
     res.status(500).json({ error: "Safe cleanup failed; completed downloads and settings were not targeted." });

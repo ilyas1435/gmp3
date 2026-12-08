@@ -2,7 +2,7 @@ import app from "./app";
 import { logger } from "./lib/logger";
 import { readNetworkSettings, readPlaylistSettings } from "./lib/download-settings";
 import { jsonState as db, conversionsTable, settingsTable, eq, inArray } from "./lib/state-store";
-import { runConversion, setCookiesEnabled, setNetworkSettings, setPlaylistConcurrency } from "./routes/conversions";
+import { pruneOldConversions, runConversion, setCookiesEnabled, setNetworkSettings, setPlaylistConcurrency } from "./routes/conversions";
 import { finalizeInterruptedArchiveUploadJobs } from "./routes/archive";
 import { join } from "node:path";
 import { removeGroupArchiveFiles, sanitizeGroupZipName } from "./lib/group-archive-files";
@@ -114,6 +114,7 @@ const server = app.listen(port, (err) => {
     await applySettings();
     await sweepStaleTempArtifacts();
     await resumePendingJobs();
+    await pruneOldConversions();
     await finalizeInterruptedArchiveUploadJobs().catch((err: unknown) => {
       logger.error({ err }, "Failed to finalize interrupted Archive.org uploads");
     });

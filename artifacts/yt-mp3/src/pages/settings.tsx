@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "wouter";
 import {
   Archive,
@@ -19,13 +19,27 @@ import {
 } from "lucide-react";
 import { useSettings, useSaveSettings } from "@/hooks/use-conversions";
 import { BrandMark } from "@/components/BrandMark";
-import UpdatePanel from "@/components/UpdatePanel";
-import { ArchiveManager } from "@/components/ArchiveManager";
-import { ArchiveAccountLinkSettings } from "@/components/ArchiveAccountLinkSettings";
-import { CookiesManager } from "@/components/CookiesManager";
-import { AdvancedSettingsPanel } from "@/components/AdvancedSettingsPanel";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { getConnectionSaveStatus, getSettingsLoadStatus, SETTINGS_TABS, type SettingsTab } from "@/lib/settings-ui-state";
+
+const UpdatePanel = lazy(() => import("@/components/UpdatePanel"));
+const ArchiveManager = lazy(() =>
+  import("@/components/ArchiveManager").then((module) => ({ default: module.ArchiveManager })));
+const ArchiveAccountLinkSettings = lazy(() =>
+  import("@/components/ArchiveAccountLinkSettings").then((module) => ({ default: module.ArchiveAccountLinkSettings })));
+const CookiesManager = lazy(() =>
+  import("@/components/CookiesManager").then((module) => ({ default: module.CookiesManager })));
+const AdvancedSettingsPanel = lazy(() =>
+  import("@/components/AdvancedSettingsPanel").then((module) => ({ default: module.AdvancedSettingsPanel })));
+
+function PanelLoading() {
+  return (
+    <div role="status" className="flex items-center gap-2 px-2 py-3 text-xs text-muted-foreground">
+      <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+      Loading…
+    </div>
+  );
+}
 
 const SETTINGS_TAB_ICONS = {
   connection: Network,
@@ -470,7 +484,9 @@ export default function Settings() {
             className="hidden data-[state=active]:block mt-3"
             data-testid="panel-settings-advanced-tab"
           >
-            <AdvancedSettingsPanel />
+            <Suspense fallback={<PanelLoading />}>
+              <AdvancedSettingsPanel />
+            </Suspense>
           </TabsContent>
 
           <TabsContent forceMount value="archive" className="hidden data-[state=active]:block mt-2 space-y-2" data-testid="panel-settings-archive">
@@ -478,8 +494,10 @@ export default function Settings() {
               <h2 className="text-base font-bold tracking-tight">Archive.org backup</h2>
               <p className="text-[11px] leading-4 text-muted-foreground">Manage the credentials used when you back up audio files.</p>
             </section>
-            <ArchiveAccountLinkSettings />
-            <ArchiveManager defaultOpen />
+            <Suspense fallback={<PanelLoading />}>
+              <ArchiveAccountLinkSettings />
+              <ArchiveManager defaultOpen />
+            </Suspense>
           </TabsContent>
 
           <TabsContent forceMount value="cookies" className="hidden data-[state=active]:block mt-2 space-y-2" data-testid="panel-settings-cookies">
@@ -530,7 +548,9 @@ export default function Settings() {
                 </p>
               )}
             </section>
-            <CookiesManager initiallyOpen />
+            <Suspense fallback={<PanelLoading />}>
+              <CookiesManager initiallyOpen />
+            </Suspense>
           </TabsContent>
 
           <TabsContent
@@ -539,7 +559,9 @@ export default function Settings() {
             className="hidden data-[state=active]:block mt-2"
             data-testid="panel-settings-updates"
           >
-            <UpdatePanel />
+            <Suspense fallback={<PanelLoading />}>
+              <UpdatePanel />
+            </Suspense>
           </TabsContent>
         </Tabs>
 

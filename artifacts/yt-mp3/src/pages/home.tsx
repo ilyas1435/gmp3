@@ -108,6 +108,8 @@ export default function Home() {
   const saveSettingsMutation = useSaveSettings();
   const { mutate: saveSettings } = saveSettingsMutation;
   const settingsApplied = useRef(false);
+  const settingsSaveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingSettings = useRef<SettingsUpdate | null>(null);
 
   const [darkMode, setDarkMode] = useState(getInitialDark);
 
@@ -160,16 +162,23 @@ export default function Home() {
   // Persist settings to DB on change (after initial hydration)
   useEffect(() => {
     if (!settingsApplied.current) return;
-    saveSettings({
-      data: {
-        bitrate,
-        bitrateType,
-        sampleRate,
-        channels,
-        speed,
-        audioLanguage,
-      } as SettingsUpdate,
-    });
+    // Debounce: sliders and selects fired a PUT (and a full state write on the
+    // server) on every change. Coalesce rapid edits into one save.
+    pendingSettings.current = {
+      bitrate,
+      bitrateType,
+      sampleRate,
+      channels,
+      speed,
+      audioLanguage,
+    } as SettingsUpdate;
+    if (settingsSaveTimer.current) return;
+    settingsSaveTimer.current = setTimeout(() => {
+      settingsSaveTimer.current = null;
+      const data = pendingSettings.current;
+      pendingSettings.current = null;
+      if (data) saveSettings({ data });
+    }, 400);
   }, [
     bitrate,
     bitrateType,
@@ -178,6 +187,17 @@ export default function Home() {
     speed,
     audioLanguage,
   ]);
+
+  // Flush a pending save if the page unmounts inside the debounce window.
+  useEffect(() => () => {
+    if (settingsSaveTimer.current) {
+      clearTimeout(settingsSaveTimer.current);
+      settingsSaveTimer.current = null;
+    }
+    const data = pendingSettings.current;
+    pendingSettings.current = null;
+    if (data) saveSettings({ data });
+  }, []);
 
   const saveAudioProfile = async (name: string) => {
     const normalizedName = name.trim();

@@ -1,13 +1,12 @@
 import { Router, type IRouter } from "express";
-import { spawn, execFileSync, execSync } from "child_process";
-import { availableParallelism } from "node:os";
-import { copyFileSync, existsSync, mkdirSync, statSync, unlinkSync, renameSync, readdirSync, rmSync, readFileSync, writeFileSync } from "fs";
+import { spawn, execFile, execFileSync } from "child_process";
+import { statfs } from "node:fs/promises";
+import { promisify } from "node:util";
+import { copyFileSync, createWriteStream, existsSync, mkdirSync, statSync, unlinkSync, renameSync, readdirSync, rmSync, readFileSync, writeFileSync } from "fs";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve } from "path";
 import { Readable } from "stream";
 import { pipeline } from "stream/promises";
-import archiver from "archiver";
-import { createWriteStream } from "fs";
-import { jsonState as db, conversionsTable, eq, inArray, type Conversion } from "../lib/state-store";
+import { archiveUploadJobsTable, jsonState as db, conversionsTable, eq, inArray, type Conversion } from "../lib/state-store";
 import {
   PERSISTENT_UPLOADS_DIR,
   TEMPORARY_UPLOADS_DIR,
@@ -19,6 +18,7 @@ import {
 import {
   DEFAULT_DOWNLOAD_SETTINGS,
   getSiteDownloadTuning,
+  MAX_PLAYLIST_CONCURRENCY,
   type NetworkSettings,
 } from "../lib/download-settings";
 import {
@@ -67,10 +67,22 @@ import {
   parseSoundCloudJsonOutput,
 } from "../lib/soundcloud-metadata";
 import { getDiskSpaceMetrics, getFilesystemDiskSpaceMetrics } from "../lib/disk-space";
+import { createNamedZipAtomically, createZipAtomically } from "../lib/zip-archive";
 
 const router: IRouter = Router();
+const execFileAsync = promisify(execFile);
 const playlistRetryReconcileTails = new Map<number, Promise<void>>();
 const playlistRetryZipRefreshBlocked = new Set<number>();
+const playlistRetryReconcileScheduled = new Set<number>();
+let historyPruneInFlight: Promise<void> | undefined;
+const ACTIVE_CONVERSION_STATUSES = new Set<Conversion["status"]>([
+  "pending", "downloading", "converting", "zipping",
+]);
+const TERMINAL_CONVERSION_STATUSES = new Set<Conversion["status"]>(["done", "error", "cancelled"]);
+const DEFAULT_CONVERSION_PAGE_SIZE = 1000;
+const MAX_CONVERSION_PAGE_SIZE = 1000;
+const CONVERSION_HISTORY_LIMIT = 1000;
+
 const CONVERSION_LIST_OMITTED_FIELDS = new Set([
   "processingStats",
   "sourceUrls",
@@ -87,15 +99,28 @@ function toConversionListItem(conversion: Conversion): Record<string, unknown> {
   );
 }
 
-// One counter per completed item; no file scans, re-downloads or extra encoding.
-const statsWrites = new Map<number, Promise<void>>();
 type SourceFormatSample = {
   formatId?: string;
   codec?: string;
   bitrateKbps?: number;
   sampleRateHz?: number;
 };
+type ProcessingStats = NonNullable<Conversion["processingStats"]>;
+type SourceSizeRecord = {
+  key: string;
+  bytes: number;
+  sample?: NonNullable<ProcessingStats["firstAudioSample"]>;
+};
 const sourceFormatByPath = new Map<string, SourceFormatSample>();
+// yt-dlp prints the title in the same run that downloads the file. Keep it
+// keyed by output template so callers can name the MP3 without a second probe.
+const downloadTitleByTemplate = new Map<string, string>();
+
+function takeDownloadedTitle(outputTemplate: string): string | undefined {
+  const title = downloadTitleByTemplate.get(outputTemplate);
+  downloadTitleByTemplate.delete(outputTemplate);
+  return title || undefined;
+}
 
 function isFirstAudioOutput(output: string): boolean {
   const name = basename(output);
@@ -109,30 +134,46 @@ function toKbps(value: number): number | undefined {
   return value >= 10_000 ? value / 1000 : value;
 }
 
-async function recordSourceSize(jobId: number, output: string, bytes: number, sourceFormat?: SourceFormatSample): Promise<void> {
-  const previous = statsWrites.get(jobId) ?? Promise.resolve();
-  const write = previous.catch(() => {}).then(async () => {
-    const [row] = await db.select().from(conversionsTable).where(eq(conversionsTable.id, jobId));
-    if (!row?.processingStats) return;
-    const key = basename(output).replace(/\.part\.mp3$/i, ".mp3");
-    const firstAudioSample = row.processingStats.firstAudioSample
-      ?? (isFirstAudioOutput(output) ? {
+function makeSourceSizeRecord(
+  output: string,
+  bytes: number,
+  sourceFormat?: SourceFormatSample,
+): SourceSizeRecord {
+  const key = basename(output).replace(/\.part\.mp3$/i, ".mp3");
+  return {
+    key,
+    bytes,
+    ...(isFirstAudioOutput(output) ? {
+      sample: {
         fileName: key,
         sourceSizeBytes: bytes,
         ...sourceFormat,
-      } : null);
-    await db.update(conversionsTable).set({
-      processingStats: {
-        ...row.processingStats,
-        sources: { ...row.processingStats.sources, [key]: bytes },
-        ...(firstAudioSample ? { firstAudioSample } : {}),
       },
-    }).where(eq(conversionsTable.id, jobId));
-  });
-  statsWrites.set(jobId, write);
-  try { await write; }
-  catch (error) { logger.warn({ jobId, error }, "Could not save conversion statistics"); }
-  finally { if (statsWrites.get(jobId) === write) statsWrites.delete(jobId); }
+    } : {}),
+  };
+}
+
+function mergeSourceSize(
+  stats: ProcessingStats | null | undefined,
+  record: SourceSizeRecord,
+): ProcessingStats {
+  return {
+    startedAt: stats?.startedAt ?? Date.now(),
+    sources: { ...(stats?.sources ?? {}), [record.key]: record.bytes },
+    ...(stats?.firstAudioSample
+      ? { firstAudioSample: stats.firstAudioSample }
+      : record.sample
+        ? { firstAudioSample: record.sample }
+        : {}),
+  };
+}
+
+function snapshotProcessingStats(stats: ProcessingStats): ProcessingStats {
+  return {
+    startedAt: stats.startedAt,
+    sources: { ...stats.sources },
+    ...(stats.firstAudioSample ? { firstAudioSample: { ...stats.firstAudioSample } } : {}),
+  };
 }
 
 // Persistent storage is the default; Google Shell Mode moves new jobs to /tmp.
@@ -146,13 +187,10 @@ const BIN_DIR = join(process.cwd(), "bin");
 const YTDLP_BIN = join(BIN_DIR, "yt-dlp");
 export const COOKIES_FILE = join(process.cwd(), "cookies.txt");
 
-// Use the available CPU workers for independent playlist and channel tracks,
-// while capping fan-out so a batch does not create excessive YouTube traffic.
-// Cloud Shell has 4 vCPUs: give downloads more headroom so they don't stall behind FFmpeg,
-// and limit single-threaded FFmpeg encodes to leave at least one vCPU free for yt-dlp,
-// Node.js and OS I/O without throttling.
-const CPU_WORKERS = Math.max(1, Math.min(availableParallelism(), 4));
-const PLAYLIST_CONCURRENCY = 7;
+// Cap fan-out so a batch does not create excessive YouTube traffic. Cloud
+// Shell has 4 vCPUs: give downloads headroom so they don't stall behind
+// FFmpeg, and limit single-threaded encodes to leave a vCPU free.
+const PLAYLIST_CONCURRENCY = MAX_PLAYLIST_CONCURRENCY;
 const CHANNEL_CONCURRENCY = Math.min(PLAYLIST_CONCURRENCY, 2);
 // Two threads let FFmpeg decode/resample on one core while libmp3lame encodes
 // on the other; only 3 single-threaded FFmpeg processes run at once (one stays free).
@@ -900,6 +938,7 @@ async function downloadArchiveToFile(jobId: number, url: string, archivePath: st
             progress: 3 + pct,
           })
           .where(eq(conversionsTable.id, jobId))
+          .coalesce(`conversion:${jobId}`)
           .catch(() => {});
       }
     });
@@ -918,15 +957,6 @@ async function downloadArchiveToFile(jobId: number, url: string, archivePath: st
   } finally {
     releaseAborter(jobId, ctrl);
   }
-}
-
-async function createZipAtomically(zipPath: string, files: string[]): Promise<void> {
-  await createNamedZipAtomically(
-    zipPath,
-    files
-      .filter((file): file is string => typeof file === "string" && isNonEmptyFile(file))
-      .map((file) => ({ path: file, name: basename(file) })),
-  );
 }
 
 async function reconcileSuccessfulPlaylistRetryNow(child: Conversion): Promise<void> {
@@ -1047,6 +1077,18 @@ async function reconcileSuccessfulPlaylistRetry(childId: number): Promise<void> 
   }
 }
 
+function schedulePlaylistRetryReconciliation(childId: number): void {
+  if (playlistRetryReconcileScheduled.has(childId)) return;
+  playlistRetryReconcileScheduled.add(childId);
+  setImmediate(() => {
+    void reconcileSuccessfulPlaylistRetry(childId)
+      .catch((error) => {
+        logger.warn({ jobId: childId, err: (error as Error).message }, "Could not reconcile completed playlist retry");
+      })
+      .finally(() => playlistRetryReconcileScheduled.delete(childId));
+  });
+}
+
 function playlistRetryNeedsReconciliation(child: Conversion, parent: Conversion | undefined): boolean {
   if (
     child.status !== "done"
@@ -1071,43 +1113,6 @@ function playlistRetryNeedsReconciliation(child: Conversion, parent: Conversion 
       && !playlistRetryZipRefreshBlocked.has(parent.id));
 }
 
-async function createNamedZipAtomically(
-  zipPath: string,
-  files: Array<{ path: string; name: string }>,
-): Promise<void> {
-  const partialPath = `${zipPath}.part`;
-  safeUnlink(partialPath);
-  await new Promise<void>((resolve, reject) => {
-    const output = createWriteStream(partialPath);
-    const archive = archiver("zip", { zlib: { level: 0 } });
-    let settled = false;
-    const fail = (error: Error) => {
-      if (settled) return;
-      settled = true;
-      output.destroy();
-      safeUnlink(partialPath);
-      reject(error);
-    };
-    output.on("close", () => {
-      if (settled) return;
-      try {
-        renameSync(partialPath, zipPath);
-        settled = true;
-        resolve();
-      } catch (error) {
-        fail(error as Error);
-      }
-    });
-    output.on("error", fail);
-    archive.on("error", fail);
-    archive.pipe(output);
-    for (const file of files) {
-      if (isNonEmptyFile(file.path)) archive.file(file.path, { name: file.name });
-    }
-    void archive.finalize().catch(fail);
-  });
-}
-
 async function saveMultiCheckpoint(
   jobId: number,
   completedItems: Set<number>,
@@ -1116,11 +1121,13 @@ async function saveMultiCheckpoint(
   totalItems: number,
   noun = "URLs",
   failedItems?: Map<number, Conversion["failedItems"][number]>,
+  processingStats?: ProcessingStats,
 ): Promise<void> {
   const processed = completed + failed;
   const values = {
     completedItems: [...completedItems].sort((a, b) => a - b),
     ...(failedItems ? { failedItems: [...failedItems.values()].sort((a, b) => a.index - b.index) } : {}),
+    ...(processingStats ? { processingStats } : {}),
     statusLabel: failed > 0
       ? `Processed ${completed}/${totalItems} (${failed} failed)`
       : `Processed ${completed}/${totalItems} ${noun}`,
@@ -1248,7 +1255,9 @@ async function downloadSingleAttempt(
     "--no-playlist", "--no-warnings",
     ...(isYoutube ? ["-f", format] : []),
     ...formatSortArgs,
-    // Print selected format info before download starts for better progress UX
+    // Print selected format and title before download starts. The title is
+    // reused for the MP3 filename, avoiding a second yt-dlp metadata probe.
+    "--print", "before_dl:TITLE:%(title)s",
     "--print", "before_dl:FORMAT_SELECTED:%(format_id)s|%(ext)s|%(acodec)s|%(abr)s|%(filesize_approx)s",
     // Download the selected source as-is; FFmpeg encodes the final MP3 once.
     // This avoids a redundant extraction pass and saves both time and disk space.
@@ -1267,6 +1276,7 @@ async function downloadSingleAttempt(
   ];
 
 
+  downloadTitleByTemplate.delete(outputTemplate);
   return new Promise((resolve, reject) => {
     const downloadStartedAt = performance.now();
     const logDownloadTiming = (outcome: string, filePath?: string) => {
@@ -1282,12 +1292,19 @@ async function downloadSingleAttempt(
     const dl = registerProc(jobId, runYtDlp(dlArgs, [...extraArgs, ...downloaderArgs]));
     let rawFile = "";
     let sourceFormat: SourceFormatSample | undefined;
+    let downloadedTitle = "";
     const allLines: string[] = [];
 
     const handleLine = (line: string) => {
       const t = line.trim();
       if (!t) return;
       sourceFormat = parseSourceFormatLine(t) ?? sourceFormat;
+
+      const titleMatch = t.match(/^\[before_dl\]\s*TITLE:(.+)$/);
+      if (titleMatch) {
+        const title = titleMatch[1].trim();
+        if (title && title !== "NA" && title !== "None") downloadedTitle = title;
+      }
 
       // Parse format selection info to show what's being downloaded (helps with large files on archive.org)
       const formatMatch = t.match(/^\[before_dl\]\s*FORMAT_SELECTED:(.+)$/);
@@ -1354,6 +1371,7 @@ async function downloadSingleAttempt(
         return;
       }
       if (sourceFormat) sourceFormatByPath.set(rawFile, sourceFormat);
+      if (downloadedTitle) downloadTitleByTemplate.set(outputTemplate, downloadedTitle);
       logDownloadTiming("ok", rawFile);
       resolve(rawFile);
     });
@@ -1497,7 +1515,7 @@ async function convertToMp3(
   outputMp3: string,
   job: { bitrate: number; bitrateType: string; sampleRate: number; channels: number; speed: number },
   onProgress?: (frac: number) => void,
-): Promise<void> {
+): Promise<SourceSizeRecord> {
   const atempo = buildAtempoChain(job.speed);
   const filterArgs = atempo ? ["-filter:a", atempo] : [];
   const partialOutput = outputMp3.endsWith(".part.mp3")
@@ -1511,9 +1529,8 @@ async function convertToMp3(
     "-ac", job.channels === 1 ? "1" : "2",
     ...getFfmpegBitrateArgs(job.bitrate, job.bitrateType),
     "-codec:a", "libmp3lame",
-    // LAME level 9 prioritizes encoding speed; the low-bitrate profile already
-    // controls the requested output size and quality.
-    "-compression_level", "9",
+    // Use LAME's default compression level; the requested bitrate already
+    // controls output size, and level 9 only traded quality for minor speed.
     "-threads", String(FFMPEG_THREADS),
     "-y", partialOutput,
   ];
@@ -1562,7 +1579,7 @@ async function convertToMp3(
     );
     const measuredFormat = sourceFormatByPath.get(rawFile);
     sourceFormatByPath.delete(rawFile);
-    await recordSourceSize(jobId, outputMp3, statSync(rawFile).size, measuredFormat);
+    return makeSourceSizeRecord(outputMp3, inputBytes, measuredFormat);
   } catch (error) {
     // eslint-disable-next-line no-console
     console.log(
@@ -1641,6 +1658,20 @@ interface PlaylistMeta {
 const playlistInfoCache = new Map<string, { meta: PlaylistMeta | null; ts: number; error?: string }>();
 const PLAYLIST_INFO_CACHE_TTL_MS = 5 * 60_000; // 5 minutes for successful scans
 const PLAYLIST_INFO_EMPTY_CACHE_TTL_MS = 15_000; // brief negative cache for transient failures
+const PLAYLIST_INFO_CACHE_MAX_ENTRIES = 50;
+
+function cachePlaylistInfo(
+  key: string,
+  value: { meta: PlaylistMeta | null; ts: number; error?: string },
+): void {
+  playlistInfoCache.delete(key);
+  playlistInfoCache.set(key, value);
+  while (playlistInfoCache.size > PLAYLIST_INFO_CACHE_MAX_ENTRIES) {
+    const oldest = playlistInfoCache.keys().next().value;
+    if (oldest === undefined) break;
+    playlistInfoCache.delete(oldest);
+  }
+}
 
 function deriveNameFromUrl(url: string): string | undefined {
   try {
@@ -1782,19 +1813,6 @@ async function detectPlaylistEntriesSmart(url: string): Promise<PlaylistMeta | n
   return entries ? { entries, name: nonYtTitle || deriveNameFromUrl(url) } : null;
 }
 
-async function fetchTitleSmart(url: string): Promise<string> {
-  const id = extractYouTubeId(url);
-  if (id) {
-    try {
-      const v = await fetchPipedVideo(id);
-      if (v.title) return v.title;
-    } catch (e) {
-      logger.debug({ url, err: (e as Error).message }, "Piped title fetch failed; trying yt-dlp");
-    }
-  }
-  return fetchTitle(url);
-}
-
 /** Legacy client-specific settings are aliases for yt-dlp's default client selection. */
 async function downloadSingleSmart(
   jobId: number,
@@ -1812,16 +1830,6 @@ async function downloadSingleSmart(
     return downloadYouTubeBestEffort(
       jobId, url, outputTemplate, onProgress, audioFormat, opts.audioLanguage,
     );
-  }
-
-  // Invidious-only mode: no instances are currently available, fall back to yt-dlp
-  if (downloadServer === "invidious") {
-    logger.warn({ jobId, url }, "Invidious mode selected but no instances available; using yt-dlp");
-    return isYoutube
-      ? downloadYouTubeBestEffort(
-        jobId, url, outputTemplate, onProgress, audioFormat, opts.audioLanguage,
-      )
-      : downloadSingle(jobId, url, outputTemplate, onProgress, [], audioFormat);
   }
 
   // Piped doesn't expose language-tagged tracks — skip it when a non-original language is requested
@@ -1918,7 +1926,7 @@ async function pipePipedStreamToMp3(
   job: { bitrate: number; bitrateType: string; sampleRate: number; channels: number; speed: number },
   onProgress?: (frac: number) => void,
   sourceFormat?: SourceFormatSample,
-): Promise<void> {
+): Promise<SourceSizeRecord> {
   const atempo = buildAtempoChain(job.speed);
   const filterArgs = atempo ? ["-filter:a", atempo] : [];
   const partialOutput = outputMp3.replace(/\.mp3$/i, ".part.mp3");
@@ -1930,7 +1938,6 @@ async function pipePipedStreamToMp3(
     "-ac", job.channels === 1 ? "1" : "2",
     ...getFfmpegBitrateArgs(job.bitrate, job.bitrateType),
     "-codec:a", "libmp3lame",
-    "-compression_level", "9",
     "-threads", String(FFMPEG_THREADS),
     "-y", partialOutput,
   ];
@@ -1973,11 +1980,12 @@ async function pipePipedStreamToMp3(
       ff.on("error", reject);
     })]);
     renameSync(partialOutput, outputMp3);
-    await recordSourceSize(jobId, outputMp3, receivedBytes, sourceFormat);
+    const record = makeSourceSizeRecord(outputMp3, receivedBytes, sourceFormat);
     // eslint-disable-next-line no-console
     console.log(
       `[timing] pipePipedStreamToMp3 job=${jobId} seconds=${((performance.now() - pipeStartedAt) / 1000).toFixed(3)} inputBytes=${receivedBytes} inputUrl=${audioUrl} outputPath=${outputMp3}`,
     );
+    return record;
   } catch (error) {
     // eslint-disable-next-line no-console
     console.log(
@@ -2142,6 +2150,7 @@ async function runArchiveConversion(jobId: number, url: string, job: Conversion)
   const mp3Files: string[] = new Array(audioFiles.length).fill("");
   let completed = 0;
   let failed = 0;
+  let processingStats: ProcessingStats = job.processingStats ?? { startedAt: Date.now(), sources: {} };
 
   await runConcurrent(audioFiles, PLAYLIST_CONCURRENCY, async (audioFile, i) => {
     throwIfCancelled(jobId);
@@ -2161,7 +2170,8 @@ async function runArchiveConversion(jobId: number, url: string, job: Conversion)
     safeUnlink(partialMp3);
 
     try {
-      await convertToMp3(jobId, audioFile, partialMp3, job);
+      const sourceRecord = await convertToMp3(jobId, audioFile, partialMp3, job);
+      processingStats = mergeSourceSize(processingStats, sourceRecord);
       throwIfCancelled(jobId);
       renameSync(partialMp3, outputMp3);
       mp3Files[i] = outputMp3;
@@ -2175,7 +2185,7 @@ async function runArchiveConversion(jobId: number, url: string, job: Conversion)
     }
 
     let checkpointSaved = false;
-    await saveMultiCheckpoint(jobId, completedItems, completed, failed, audioFiles.length, "tracks")
+    await saveMultiCheckpoint(jobId, completedItems, completed, failed, audioFiles.length, "tracks", undefined, snapshotProcessingStats(processingStats))
       .then(() => { checkpointSaved = true; })
       .catch((checkpointError) => {
         logger.warn({ jobId, item: i + 1, err: (checkpointError as Error).message }, "Could not save archive track checkpoint");
@@ -2200,7 +2210,9 @@ async function runArchiveConversion(jobId: number, url: string, job: Conversion)
     .set({
       status: "done",
       statusLabel: `Done — ${completed} of ${audioFiles.length} tracks (${formatBytes(totalSize)})`,
-      progress: 100, zipPath, fileSizeBytes: totalSize, completedAt: new Date(),
+      progress: 100, zipPath, fileSizeBytes: totalSize,
+      processingStats: snapshotProcessingStats(processingStats),
+      completedAt: new Date(),
     })
     .where(eq(conversionsTable.id, jobId));
   if (completed === audioFiles.length) {
@@ -2296,6 +2308,7 @@ async function runMultiUrlConversion(
 
   let completed = completedAtStart;
   let failed = 0;
+  let processingStats: ProcessingStats = job.processingStats ?? { startedAt: Date.now(), sources: {} };
 
   await runConcurrent(urls, isChannelJob ? CHANNEL_CONCURRENCY : PLAYLIST_CONCURRENCY, async (sourceUrl, i) => {
     throwIfCancelled(jobId);
@@ -2309,24 +2322,12 @@ async function runMultiUrlConversion(
     }
     removeStaleMultiPartialMp3Files(jobId, i, job.storageMode);
     let rawFile = "";
-    let trackTitle = `Video ${i + 1} (${extractYouTubeId(sourceUrl) ?? "unknown"})`;
+    let outputMp3 = "";
+    const fallbackName = extractYouTubeId(sourceUrl) ?? `file_${i + 1}`;
+    let trackTitle = `Video ${i + 1} (${fallbackName})`;
     try {
       const knownTitle = job.sourceEntries?.find((entry) => entry.url === sourceUrl)?.title;
-      const fetchedTitle = knownTitle || await withTrackTimeout(
-        withRetry(() => fetchTitleSmart(sourceUrl), 2, 1500, sourceUrl),
-        TRACK_TIMEOUT_MS,
-        sourceUrl,
-      );
-      const fallbackName = (() => {
-        return extractYouTubeId(sourceUrl) ?? `file_${i + 1}`;
-      })();
-      trackTitle = fetchedTitle || `Video ${i + 1} (${fallbackName})`;
-      const safeName = sanitizeFilename(`${String(i + 1).padStart(3, "0")}_${trackTitle}`);
       const rawTemplate = join(jobDir, `${jobId}_multi${i}_raw.%(ext)s`);
-      const outputMp3 = join(jobDir, `${jobId}_multi${i}_${safeName}.mp3`);
-      // Keep .mp3 as the final extension so FFmpeg can select the MP3 muxer.
-      // The separate .part segment still makes incomplete output easy to clean.
-      const partialMp3 = outputMp3.replace(/\.mp3$/i, ".part.mp3");
 
       await withTrackTimeout(
         withRetry(async () => {
@@ -2339,7 +2340,18 @@ async function runMultiUrlConversion(
             { skipStreaming: true, audioLanguage },
           );
           throwIfCancelled(jobId);
-          await convertToMp3(jobId, rawFile, partialMp3, job);
+          const capturedTitle = takeDownloadedTitle(rawTemplate)
+            || (isDirectMediaUrl(sourceUrl) || isSoundCloudUrl(sourceUrl)
+              ? await fetchTitle(sourceUrl)
+              : "");
+          trackTitle = knownTitle || capturedTitle || `Video ${i + 1} (${fallbackName})`;
+          const safeName = sanitizeFilename(`${String(i + 1).padStart(3, "0")}_${trackTitle}`);
+          outputMp3 = join(jobDir, `${jobId}_multi${i}_${safeName}.mp3`);
+          // Keep .mp3 as the final extension so FFmpeg can select the MP3 muxer.
+          // The separate .part segment still makes incomplete output easy to clean.
+          const partialMp3 = outputMp3.replace(/\.mp3$/i, ".part.mp3");
+          const sourceRecord = await convertToMp3(jobId, rawFile, partialMp3, job);
+          processingStats = mergeSourceSize(processingStats, sourceRecord);
           renameSync(partialMp3, outputMp3);
           safeUnlink(rawFile);
           rawFile = "";
@@ -2351,7 +2363,7 @@ async function runMultiUrlConversion(
        completedItems.add(i);
         failedItems.delete(i);
        completed++;
-        await saveMultiCheckpoint(jobId, completedItems, completed, failed, totalItems, "URLs", failedItems).catch((checkpointError) => {
+        await saveMultiCheckpoint(jobId, completedItems, completed, failed, totalItems, "URLs", failedItems, snapshotProcessingStats(processingStats)).catch((checkpointError) => {
          logger.warn({ jobId, item: i + 1, err: (checkpointError as Error).message }, "Could not save multi-URL checkpoint");
        });
     } catch (err: any) {
@@ -2364,7 +2376,7 @@ async function runMultiUrlConversion(
     }
 
     if (!mp3Files[i]) {
-      await saveMultiCheckpoint(jobId, completedItems, completed, failed, totalItems, "URLs", failedItems).catch(() => {});
+      await saveMultiCheckpoint(jobId, completedItems, completed, failed, totalItems, "URLs", failedItems, snapshotProcessingStats(processingStats)).catch(() => {});
     }
   });
 
@@ -2398,6 +2410,7 @@ async function runMultiUrlConversion(
       progress: 100,
       zipPath,
       fileSizeBytes: totalSize,
+      processingStats: snapshotProcessingStats(processingStats),
       error: failureSummary,
       completedAt: new Date(),
     })
@@ -2605,6 +2618,7 @@ async function runConversionNow(jobId: number, downloadServer = "auto", audioLan
       const mp3Files: string[] = new Array(totalItems).fill("");
       let completed = 0;
       let failed = 0;
+      let processingStats: ProcessingStats = job.processingStats ?? { startedAt: Date.now(), sources: {} };
       for (const index of completedItems) {
         const item = selected[index];
         if (!item) {
@@ -2657,11 +2671,12 @@ async function runConversionNow(jobId: number, downloadServer = "auto", audioLan
                 const pv = await fetchPipedVideo(ytTrackId);
                 throwIfCancelled(jobId);
                 const audio = pickLowestBitrateAudio(pv.audioStreams);
-                await pipePipedStreamToMp3(jobId, audio.url, pv.duration, outputMp3, job, undefined, {
+                const sourceRecord = await pipePipedStreamToMp3(jobId, audio.url, pv.duration, outputMp3, job, undefined, {
                   formatId: audio.format,
                   codec: audio.codec,
                   bitrateKbps: toKbps(audio.bitrate),
                 });
+                processingStats = mergeSourceSize(processingStats, sourceRecord);
                 throwIfCancelled(jobId);
                 mp3Files[i] = outputMp3;
                 completedItems.add(i);
@@ -2685,7 +2700,8 @@ async function runConversionNow(jobId: number, downloadServer = "auto", audioLan
               withRetry(async () => {
                 rawFile = await downloadSingleSmart(jobId, item.entry.url, rawTemplate, downloadServer, undefined, { skipStreaming: true, audioLanguage });
                 throwIfCancelled(jobId);
-                await convertToMp3(jobId, rawFile, partialMp3, job);
+                const sourceRecord = await convertToMp3(jobId, rawFile, partialMp3, job);
+                processingStats = mergeSourceSize(processingStats, sourceRecord);
                 renameSync(partialMp3, outputMp3);
                 safeUnlink(rawFile);
                 throwIfCancelled(jobId);
@@ -2712,7 +2728,7 @@ async function runConversionNow(jobId: number, downloadServer = "auto", audioLan
         }
 
         if (trackDone) failedItems.delete(i);
-        await saveMultiCheckpoint(jobId, completedItems, completed, failed, totalItems, "tracks", failedItems)
+        await saveMultiCheckpoint(jobId, completedItems, completed, failed, totalItems, "tracks", failedItems, snapshotProcessingStats(processingStats))
           .catch((checkpointError) => {
             logger.warn({ jobId, item: i + 1, err: (checkpointError as Error).message }, "Could not save playlist track checkpoint");
           });
@@ -2733,7 +2749,7 @@ async function runConversionNow(jobId: number, downloadServer = "auto", audioLan
       const totalSize = (() => { try { return statSync(zipPath).size; } catch { return 0; } })();
 
       await db.update(conversionsTable)
-        .set({ status: "done", statusLabel: `Done — ${completed} of ${totalItems} tracks (${formatBytes(totalSize)})`, progress: 100, zipPath, fileSizeBytes: totalSize, completedAt: new Date() })
+        .set({ status: "done", statusLabel: `Done — ${completed} of ${totalItems} tracks (${formatBytes(totalSize)})`, progress: 100, zipPath, fileSizeBytes: totalSize, processingStats: snapshotProcessingStats(processingStats), completedAt: new Date() })
         .where(eq(conversionsTable.id, jobId));
   if (completed === totalItems) {
     for (const mp3 of mp3Files) safeUnlink(mp3);
@@ -2759,10 +2775,12 @@ async function runConversionNow(jobId: number, downloadServer = "auto", audioLan
             .set({ title: outputTitle, status: "converting", statusLabel: "Streaming & converting...", progress: 5 })
             .where(eq(conversionsTable.id, jobId));
           const finalMp3 = await conversionOutputPath(job, outputTitle);
-          await pipePipedStreamToMp3(jobId, audio.url, pipedVideo.duration, finalMp3, job, (frac) => {
+          const sourceRecord = await pipePipedStreamToMp3(jobId, audio.url, pipedVideo.duration, finalMp3, job, (frac) => {
             db.update(conversionsTable)
               .set({ statusLabel: `Converting... ${Math.round(frac * 100)}%`, progress: Math.round(5 + frac * 93) })
-              .where(eq(conversionsTable.id, jobId)).catch(() => {});
+              .where(eq(conversionsTable.id, jobId))
+              .coalesce(`conversion:${jobId}`)
+              .catch(() => {});
           }, {
             formatId: audio.format,
             codec: audio.codec,
@@ -2771,7 +2789,7 @@ async function runConversionNow(jobId: number, downloadServer = "auto", audioLan
           throwIfCancelled(jobId);
           const stat = statSync(finalMp3);
           await db.update(conversionsTable)
-            .set({ status: "done", statusLabel: `Done (${formatBytes(stat.size)})`, progress: 100, outputPath: finalMp3, fileSizeBytes: stat.size, completedAt: new Date() })
+            .set({ status: "done", statusLabel: `Done (${formatBytes(stat.size)})`, progress: 100, outputPath: finalMp3, fileSizeBytes: stat.size, processingStats: mergeSourceSize(job.processingStats, sourceRecord), completedAt: new Date() })
             .where(eq(conversionsTable.id, jobId));
           await reconcileSuccessfulPlaylistRetry(jobId).catch((error) => {
             logger.warn({ jobId, err: (error as Error).message }, "Could not update playlist after the retried item completed");
@@ -2789,19 +2807,23 @@ async function runConversionNow(jobId: number, downloadServer = "auto", audioLan
         .set({ statusLabel: "Fetching video info..." })
         .where(eq(conversionsTable.id, jobId));
 
-      const fetchedTitle = job.title || await fetchTitleSmart(job.youtubeUrl);
-      throwIfCancelled(jobId);
-
       const rawTemplate = join(jobUploadsDir(job), `${jobId}_raw.%(ext)s`);
 
       const rawFile = await downloadSingleSmart(jobId, job.youtubeUrl, rawTemplate, downloadServer, (pct, statusMsg) => {
         const label = statusMsg && pct <= 0 ? statusMsg : `Downloading... ${Math.round(pct)}%`;
         db.update(conversionsTable)
           .set({ statusLabel: label, progress: Math.round(Math.max(0, pct) * 0.6) })
-          .where(eq(conversionsTable.id, jobId)).catch(() => {});
+          .where(eq(conversionsTable.id, jobId))
+          .coalesce(`conversion:${jobId}`)
+          .catch(() => {});
       }, { audioLanguage });
 
       throwIfCancelled(jobId);
+      const fetchedTitle = job.title
+        || takeDownloadedTitle(rawTemplate)
+        || (isDirectMediaUrl(job.youtubeUrl) || isSoundCloudUrl(job.youtubeUrl)
+          ? await fetchTitle(job.youtubeUrl)
+          : "");
       const videoTitle = fetchedTitle || `audio_${jobId}`;
        const [currentJob] = await db.select({ title: conversionsTable.title })
          .from(conversionsTable)
@@ -2813,17 +2835,19 @@ async function runConversionNow(jobId: number, downloadServer = "auto", audioLan
 
       const finalMp3 = await conversionOutputPath(job, outputTitle);
 
-      await convertToMp3(jobId, rawFile, finalMp3, job, (frac) => {
+      const sourceRecord = await convertToMp3(jobId, rawFile, finalMp3, job, (frac) => {
         db.update(conversionsTable)
           .set({ statusLabel: `Converting... ${Math.round(frac * 100)}%`, progress: Math.round(62 + frac * 36) })
-          .where(eq(conversionsTable.id, jobId)).catch(() => {});
+          .where(eq(conversionsTable.id, jobId))
+          .coalesce(`conversion:${jobId}`)
+          .catch(() => {});
       });
 
       throwIfCancelled(jobId);
 
       const stat = statSync(finalMp3);
       await db.update(conversionsTable)
-        .set({ status: "done", statusLabel: `Done (${formatBytes(stat.size)})`, progress: 100, outputPath: finalMp3, fileSizeBytes: stat.size, completedAt: new Date() })
+        .set({ status: "done", statusLabel: `Done (${formatBytes(stat.size)})`, progress: 100, outputPath: finalMp3, fileSizeBytes: stat.size, processingStats: mergeSourceSize(job.processingStats, sourceRecord), completedAt: new Date() })
         .where(eq(conversionsTable.id, jobId));
       await reconcileSuccessfulPlaylistRetry(jobId).catch((error) => {
         logger.warn({ jobId, err: (error as Error).message }, "Could not update playlist after the retried item completed");
@@ -2848,6 +2872,7 @@ async function runConversionNow(jobId: number, downloadServer = "auto", audioLan
     }
   } finally {
     activeJobs.delete(jobId);
+    scheduleConversionHistoryPrune();
   }
 }
 
@@ -2895,50 +2920,95 @@ export async function runConversion(jobId: number, downloadServer = "auto", audi
 
 // ─── Routes ──────────────────────────────────────────────────────────────────
 
-function readFilesystemSpace(directory: string) {
-  const dfOut = execFileSync("df", ["-Pk", directory], { encoding: "utf8" }).trim();
-  const parts = dfOut.split("\n").at(-1)?.split(/\s+/) ?? [];
-  return {
-    totalBytes: Number.parseInt(parts[1] ?? "0", 10) * 1024,
-    usedBytes: Number.parseInt(parts[2] ?? "0", 10) * 1024,
-    freeBytes: Number.parseInt(parts[3] ?? "0", 10) * 1024,
-  };
+const DISK_SPACE_CACHE_TTL_MS = 30_000;
+const DU_CACHE_TTL_MS = 30_000;
+
+interface DiskSpaceMeasurements {
+  persistentSpace: { totalBytes: number; usedBytes: number; freeBytes: number };
+  homeUsedBytes: number | null;
+  uploadsDirBytes: number;
+  temporarySpace: { totalBytes: number; usedBytes: number; freeBytes: number };
+  temporaryDirBytes: number;
 }
 
-function getDuBytes(directory: string | undefined): number | null {
+const duCache = new Map<string, { at: number; bytes: number | null }>();
+let diskSpaceCache: { at: number; value: DiskSpaceMeasurements } | undefined;
+let diskSpaceInflight: Promise<DiskSpaceMeasurements> | undefined;
+
+async function readFilesystemSpace(directory: string) {
+  const stats = await statfs(directory);
+  const blockSize = Number(stats.bsize);
+  const totalBytes = Number(stats.blocks) * blockSize;
+  const freeBytes = Number(stats.bavail) * blockSize;
+  const usedBytes = totalBytes - Number(stats.bfree) * blockSize;
+  return { totalBytes, usedBytes, freeBytes };
+}
+
+async function getDuBytes(directory: string | undefined): Promise<number | null> {
   if (!directory) return null;
+  const cached = duCache.get(directory);
+  if (cached && Date.now() - cached.at < DU_CACHE_TTL_MS) return cached.bytes;
   try {
-    const output = execFileSync("du", ["-skx", "--", directory], {
+    const { stdout } = await execFileAsync("du", ["-skx", "--", directory], {
       encoding: "utf8",
-      stdio: ["ignore", "pipe", "ignore"],
+      timeout: 20_000,
     });
-    const kilobytes = Number.parseInt(output.trim().split(/\s+/, 1)[0] ?? "", 10);
-    return Number.isFinite(kilobytes) && kilobytes >= 0 ? kilobytes * 1024 : null;
+    const kilobytes = Number.parseInt(stdout.trim().split(/\s+/, 1)[0] ?? "", 10);
+    const bytes = Number.isFinite(kilobytes) && kilobytes >= 0 ? kilobytes * 1024 : null;
+    duCache.set(directory, { at: Date.now(), bytes });
+    return bytes;
   } catch {
+    duCache.set(directory, { at: Date.now(), bytes: null });
     return null;
   }
 }
 
+async function measureDiskSpace(): Promise<DiskSpaceMeasurements> {
+  const cloudShell = process.env.CLOUD_SHELL === "true";
+  const [persistentSpace, homeUsedBytes, uploadsDirBytes, temporarySpace, temporaryDirBytes] =
+    await Promise.all([
+      readFilesystemSpace(UPLOADS_DIR),
+      cloudShell ? getDuBytes(process.env.HOME) : Promise.resolve(null),
+      getDuBytes(UPLOADS_DIR),
+      readFilesystemSpace(TEMPORARY_UPLOADS_DIR).catch(() => ({
+        totalBytes: 0,
+        usedBytes: 0,
+        freeBytes: 0,
+      })),
+      getDuBytes(TEMPORARY_UPLOADS_DIR),
+    ]);
+  return {
+    persistentSpace,
+    homeUsedBytes,
+    uploadsDirBytes: uploadsDirBytes ?? 0,
+    temporarySpace,
+    temporaryDirBytes: temporaryDirBytes ?? 0,
+  };
+}
+
+async function getDiskSpaceMeasurements(): Promise<DiskSpaceMeasurements> {
+  if (diskSpaceCache && Date.now() - diskSpaceCache.at < DISK_SPACE_CACHE_TTL_MS) {
+    return diskSpaceCache.value;
+  }
+  if (!diskSpaceInflight) {
+    diskSpaceInflight = measureDiskSpace().finally(() => {
+      diskSpaceInflight = undefined;
+    });
+  }
+  const value = await diskSpaceInflight;
+  diskSpaceCache = { at: Date.now(), value };
+  return value;
+}
+
+/** Drop cached measurements after files were deleted so the next request is fresh. */
+export function invalidateDiskSpaceCache(): void {
+  diskSpaceCache = undefined;
+}
+
 router.get("/disk-space", async (_req, res) => {
   try {
-    const home = process.env.HOME;
-    const persistentSpace = readFilesystemSpace(UPLOADS_DIR);
-    const homeUsedBytes = process.env.CLOUD_SHELL === "true" ? getDuBytes(home) : null;
-    const uploadsDirBytes = getDuBytes(UPLOADS_DIR) ?? 0;
-
-    let temporaryStorage;
-    try {
-      const temporarySpace = readFilesystemSpace(TEMPORARY_UPLOADS_DIR);
-      temporaryStorage = getFilesystemDiskSpaceMetrics(
-        temporarySpace.totalBytes,
-        temporarySpace.usedBytes,
-        temporarySpace.freeBytes,
-        getDuBytes(TEMPORARY_UPLOADS_DIR) ?? 0,
-      );
-    } catch {
-      temporaryStorage = getFilesystemDiskSpaceMetrics(0, 0, 0, 0);
-    }
-
+    const { persistentSpace, homeUsedBytes, uploadsDirBytes, temporarySpace, temporaryDirBytes } =
+      await getDiskSpaceMeasurements();
     res.json({
       ...getDiskSpaceMetrics({
         cloudShell: process.env.CLOUD_SHELL === "true",
@@ -2948,7 +3018,12 @@ router.get("/disk-space", async (_req, res) => {
         filesystemFreeBytes: persistentSpace.freeBytes,
         uploadsDirBytes,
       }),
-      temporaryStorage,
+      temporaryStorage: getFilesystemDiskSpaceMetrics(
+        temporarySpace.totalBytes,
+        temporarySpace.usedBytes,
+        temporarySpace.freeBytes,
+        temporaryDirBytes,
+      ),
     });
   } catch {
     res.json({
@@ -2962,23 +3037,128 @@ router.get("/disk-space", async (_req, res) => {
   }
 });
 
-router.get("/conversions", async (_req, res) => {
+function conversionCreatedAtMs(row: Conversion): number {
+  return row.createdAt instanceof Date
+    ? row.createdAt.getTime()
+    : new Date(row.createdAt).getTime();
+}
+
+async function pruneConversionHistoryOnce(): Promise<void> {
+  const rows = await db.select().from(conversionsTable).orderBy(conversionsTable.createdAt);
+  if (rows.length <= CONVERSION_HISTORY_LIMIT) return;
+
+  const childrenByParent = new Map<number, Conversion[]>();
+  const activeBundleReferences = new Set<number>();
+  for (const row of rows) {
+    if (row.retryOfConversionId !== null) {
+      const siblings = childrenByParent.get(row.retryOfConversionId) ?? [];
+      siblings.push(row);
+      childrenByParent.set(row.retryOfConversionId, siblings);
+    }
+    if (!TERMINAL_CONVERSION_STATUSES.has(row.status) && Array.isArray(row.bundleSourceIds)) {
+      for (const sourceId of row.bundleSourceIds) activeBundleReferences.add(sourceId);
+    }
+  }
+
+  const candidates = rows.filter((row) =>
+    TERMINAL_CONVERSION_STATUSES.has(row.status)
+    && row.retryOfConversionId === null
+    && !row.youtubeUrl.startsWith("group-archive://"));
+  const [lockedIds, groups, uploadJobs] = await Promise.all([
+    historyGroups.getLockedSourceIds(candidates.map((row) => row.id)),
+    historyGroups.list(),
+    db.select().from(archiveUploadJobsTable),
+  ]);
+  const locked = new Set(lockedIds);
+  const groupedIds = new Set(groups.flatMap((group) => group.conversionIds));
+  for (const job of uploadJobs) {
+    if (job.status !== "uploading") continue;
+    for (const conversionId of job.conversionIds) activeBundleReferences.add(conversionId);
+  }
+
+  const removed = new Set<number>();
+  let remaining = rows.length;
+  for (const row of rows) {
+    if (remaining <= CONVERSION_HISTORY_LIMIT) break;
+    if (!TERMINAL_CONVERSION_STATUSES.has(row.status)
+      || row.retryOfConversionId !== null
+      || row.youtubeUrl.startsWith("group-archive://")) continue;
+
+    const children = childrenByParent.get(row.id) ?? [];
+    if (children.some((child) => !TERMINAL_CONVERSION_STATUSES.has(child.status))) continue;
+    const group = [row, ...children];
+    if (group.some((item) =>
+      locked.has(item.id)
+      || groupedIds.has(item.id)
+      || activeBundleReferences.has(item.id))) continue;
+
+    for (const job of group) {
+      deleteJobAssets(job);
+      removed.add(job.id);
+    }
+    remaining -= group.length;
+  }
+
+  if (removed.size === 0) return;
+  await db.delete(conversionsTable).where(inArray(conversionsTable.id, [...removed]));
+  invalidateDiskSpaceCache();
+  logger.info({ removed: removed.size }, "Pruned old conversion history");
+}
+
+/** Apply the store-size cap once. Also used at startup before accepting requests. */
+export async function pruneOldConversions(): Promise<void> {
+  try {
+    await pruneConversionHistoryOnce();
+  } catch (error) {
+    logger.warn({ err: (error as Error).message }, "Could not prune old conversion history");
+  }
+}
+
+function scheduleConversionHistoryPrune(): void {
+  if (historyPruneInFlight) return;
+  historyPruneInFlight = pruneOldConversions().finally(() => {
+    historyPruneInFlight = undefined;
+  });
+}
+
+router.get("/conversions", async (req, res) => {
+  const limit = req.query.limit === undefined
+    ? DEFAULT_CONVERSION_PAGE_SIZE
+    : Number(req.query.limit);
+  const offset = req.query.offset === undefined ? 0 : Number(req.query.offset);
+  if (!Number.isSafeInteger(limit) || limit < 1 || limit > MAX_CONVERSION_PAGE_SIZE
+    || !Number.isSafeInteger(offset) || offset < 0) {
+    res.status(400).json({
+      error: `limit must be 1-${MAX_CONVERSION_PAGE_SIZE} and offset must be a non-negative whole number`,
+    });
+    return;
+  }
+
   const rows = await db.select().from(conversionsTable).orderBy(conversionsTable.createdAt);
   const rowsById = new Map(rows.map((row) => [row.id, row]));
-  const retryChildren = rows.filter((row) => row.retryOfConversionId !== null);
-  let reconciliationMayHaveChangedRows = false;
-  for (const child of retryChildren) {
-    const parent = child.retryOfConversionId === null ? undefined : rowsById.get(child.retryOfConversionId);
-    if (!parent || !playlistRetryNeedsReconciliation(child, parent)) continue;
-    reconciliationMayHaveChangedRows = true;
-    await reconcileSuccessfulPlaylistRetry(child.id).catch((error) => {
-      logger.warn({ jobId: child.id, err: (error as Error).message }, "Could not reconcile completed playlist retry");
-    });
+  for (const child of rows) {
+    if (child.retryOfConversionId === null) continue;
+    const parent = rowsById.get(child.retryOfConversionId);
+    if (parent && playlistRetryNeedsReconciliation(child, parent)) {
+      schedulePlaylistRetryReconciliation(child.id);
+    }
   }
-  const responseRows = reconciliationMayHaveChangedRows
-    ? await db.select().from(conversionsTable).orderBy(conversionsTable.createdAt)
-    : rows;
-  res.json(responseRows.reverse().map(toConversionListItem));
+
+  const ordered = [...rows].sort((a, b) => conversionCreatedAtMs(b) - conversionCreatedAtMs(a));
+  const selected = new Map<number, Conversion>();
+  for (const row of ordered) {
+    if (ACTIVE_CONVERSION_STATUSES.has(row.status)) selected.set(row.id, row);
+  }
+  const historyPage = ordered
+    .filter((row) => !ACTIVE_CONVERSION_STATUSES.has(row.status))
+    .slice(offset, offset + limit);
+  for (const row of historyPage) selected.set(row.id, row);
+
+  res.json(
+    [...selected.values()]
+      .sort((a, b) => conversionCreatedAtMs(b) - conversionCreatedAtMs(a))
+      .map(toConversionListItem),
+  );
 });
 
 router.post("/conversions", async (req, res) => {
@@ -3156,6 +3336,8 @@ router.get("/playlist-info", async (req, res) => {
   const cached = playlistInfoCache.get(cacheKey);
   const cacheTtl = cached?.meta ? PLAYLIST_INFO_CACHE_TTL_MS : PLAYLIST_INFO_EMPTY_CACHE_TTL_MS;
   if (cached && Date.now() - cached.ts < cacheTtl) {
+    // Refresh recency so frequently used playlists stay in the bounded cache.
+    cachePlaylistInfo(cacheKey, cached);
     if (isChannel && !cached.meta) {
       res.status(502).json({ error: cached.error || "Could not read public channel videos. Please try again." });
       return;
@@ -3182,7 +3364,7 @@ router.get("/playlist-info", async (req, res) => {
         : detectPlaylistEntriesSmart(url),
       timeoutPromise,
     ]);
-    playlistInfoCache.set(cacheKey, { meta, ts: Date.now() });
+    cachePlaylistInfo(cacheKey, { meta, ts: Date.now() });
     if (!meta || (!isChannel && meta.entries.length <= 1)) {
       if (isChannel) {
         res.status(502).json({ error: "Could not read videos from that YouTube channel. Try again or use a channel /@handle link." });
@@ -3196,7 +3378,7 @@ router.get("/playlist-info", async (req, res) => {
     const message = isChannel
       ? `Could not read ${channelSort === "popular" ? "Popular" : "Latest"} public channel videos: ${String(err?.message ?? "Please try again.").slice(0, 300)}`
       : undefined;
-    playlistInfoCache.set(cacheKey, { meta: null, ts: Date.now(), error: message });
+    cachePlaylistInfo(cacheKey, { meta: null, ts: Date.now(), error: message });
     if (isChannel) {
       res.status(502).json({ error: message });
       return;
@@ -3396,6 +3578,7 @@ router.delete("/conversions", async (req, res) => {
     if (all.length > 0) {
       await db.delete(conversionsTable).where(inArray(conversionsTable.id, all.map(j => j.id)));
     }
+    invalidateDiskSpaceCache();
     res.json({ deleted: all.length });
     return;
   }
@@ -3405,6 +3588,7 @@ router.delete("/conversions", async (req, res) => {
   if (rows.length > 0) {
     await db.delete(conversionsTable).where(inArray(conversionsTable.id, rows.map(j => j.id)));
   }
+  invalidateDiskSpaceCache();
   res.json({ deleted: rows.length });
 });
 
@@ -3424,6 +3608,7 @@ router.delete("/conversions/:id", async (req, res) => {
   cancelJob(id);
   deleteJobAssets(job);
   await db.delete(conversionsTable).where(eq(conversionsTable.id, id));
+  invalidateDiskSpaceCache();
   res.json({ ok: true });
 });
 
