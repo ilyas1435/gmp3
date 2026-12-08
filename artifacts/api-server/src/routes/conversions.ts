@@ -67,7 +67,7 @@ import {
   parseSoundCloudJsonOutput,
 } from "../lib/soundcloud-metadata";
 import { getDiskSpaceMetrics, getFilesystemDiskSpaceMetrics } from "../lib/disk-space";
-import { createNamedZipAtomically, createZipAtomically } from "../lib/zip-archive";
+import { createNamedZipAtomically } from "../lib/zip-archive";
 
 const router: IRouter = Router();
 const execFileAsync = promisify(execFile);
@@ -755,6 +755,23 @@ function sanitizeDownloadFilename(name: string): string {
     .trim() || "audio";
 }
 
+/**
+ * Human-facing playlist track name: zero-padded position plus the real title,
+ * e.g. `001 - Song Name`. Padding keeps every archive member in natural order.
+ */
+function numberedTrackName(index: number, title: string): string {
+  return `${String(index + 1).padStart(3, "0")} - ${sanitizeDownloadFilename(title)}`;
+}
+
+/** Derive the user-facing archive name from an internal playlist track file. */
+function playlistTrackArchiveEntry(filePath: string, fallbackIndex: number): { path: string; name: string } {
+  const base = basename(filePath).replace(/\.mp3$/i, "");
+  const match = /^\d+_(\d{3,})_(.*)$/.exec(base);
+  const index = match ? Math.max(0, Number(match[1]) - 1) : fallbackIndex;
+  const title = match?.[2] || base;
+  return { path: filePath, name: `${numberedTrackName(index, title)}.mp3` };
+}
+
 function playlistTrackOutputPath(
   operationId: number,
   index: number,
@@ -1014,7 +1031,7 @@ async function reconcileSuccessfulPlaylistRetryNow(child: Conversion): Promise<v
   let zipError: string | null = null;
 
   try {
-    await createZipAtomically(zipPath, trackFiles);
+    await createNamedZipAtomically(zipPath, trackFiles.map(playlistTrackArchiveEntry));
     if (!isValidZip(zipPath)) throw new Error("The refreshed playlist ZIP failed validation");
     zipSize = statSync(zipPath).size;
   } catch (error) {
@@ -1300,14 +1317,16 @@ async function downloadSingleAttempt(
       if (!t) return;
       sourceFormat = parseSourceFormatLine(t) ?? sourceFormat;
 
-      const titleMatch = t.match(/^\[before_dl\]\s*TITLE:(.+)$/);
+      // yt-dlp prints `--print` templates verbatim (the `before_dl:` prefix only
+      // selects *when* to print, it is not echoed), so accept both forms.
+      const titleMatch = t.match(/^(?:\[before_dl\]\s*)?TITLE:(.+)$/);
       if (titleMatch) {
         const title = titleMatch[1].trim();
         if (title && title !== "NA" && title !== "None") downloadedTitle = title;
       }
 
       // Parse format selection info to show what's being downloaded (helps with large files on archive.org)
-      const formatMatch = t.match(/^\[before_dl\]\s*FORMAT_SELECTED:(.+)$/);
+      const formatMatch = t.match(/^(?:\[before_dl\]\s*)?FORMAT_SELECTED:(.+)$/);
       if (formatMatch && onProgress) {
         const [fmtId, ext, acodec, abr, filesize] = formatMatch[1].split("|");
         const sizeStr = filesize && filesize !== "NA" ? ` (~${Math.round(Number(filesize) / 1024 / 1024 * 10) / 10} MB)` : "";
@@ -2203,7 +2222,10 @@ async function runArchiveConversion(jobId: number, url: string, job: Conversion)
     .set({ status: "zipping", statusLabel: "Creating ZIP archive...", progress: 90 })
     .where(eq(conversionsTable.id, jobId));
 
-  await createZipAtomically(zipPath, mp3Files);
+  await createNamedZipAtomically(zipPath, audioFiles.map((audioFile, index) => ({
+    path: mp3Files[index] ?? "",
+    name: `${numberedTrackName(index, audioFile.replace(extractDir + "/", "").replace(/\.[^.]+$/, ""))}.mp3`,
+  })));
 
   const totalSize = (() => { try { return statSync(zipPath).size; } catch { return 0; } })();
   await db.update(conversionsTable)
@@ -2278,6 +2300,10 @@ async function runMultiUrlConversion(
       : [],
   );
   const mp3Files: string[] = new Array(totalItems).fill("");
+  const trackTitles: string[] = urls.map((url, index) =>
+    job.sourceEntries?.find((entry) => entry.url === url)?.title
+      || `Video ${index + 1} (${extractYouTubeId(url) ?? `file_${index + 1}`})`,
+  );
   for (let i = 0; i < totalItems; i++) {
     const existing = findCompletedMultiFile(jobId, i, job.storageMode);
     if (existing) {
@@ -2345,6 +2371,7 @@ async function runMultiUrlConversion(
               ? await fetchTitle(sourceUrl)
               : "");
           trackTitle = knownTitle || capturedTitle || `Video ${i + 1} (${fallbackName})`;
+          trackTitles[i] = trackTitle;
           const safeName = sanitizeFilename(`${String(i + 1).padStart(3, "0")}_${trackTitle}`);
           outputMp3 = join(jobDir, `${jobId}_multi${i}_${safeName}.mp3`);
           // Keep .mp3 as the final extension so FFmpeg can select the MP3 muxer.
@@ -2395,7 +2422,10 @@ async function runMultiUrlConversion(
     .set({ status: "zipping", statusLabel: "Creating ZIP archive...", progress: 90 })
     .where(eq(conversionsTable.id, jobId));
 
-  await createZipAtomically(zipPath, mp3Files);
+  await createNamedZipAtomically(zipPath, mp3Files.map((path, index) => ({
+    path,
+    name: `${numberedTrackName(index, trackTitles[index])}.mp3`,
+  })));
   const totalSize = (() => { try { return statSync(zipPath).size; } catch { return 0; } })();
   const [finalJob] = await db.select({ title: conversionsTable.title })
     .from(conversionsTable)
@@ -2616,6 +2646,7 @@ async function runConversionNow(jobId: number, downloadServer = "auto", audioLan
         .where(eq(conversionsTable.id, jobId));
 
       const mp3Files: string[] = new Array(totalItems).fill("");
+      const trackTitles: string[] = selected.map((item) => item.entry.title || "");
       let completed = 0;
       let failed = 0;
       let processingStats: ProcessingStats = job.processingStats ?? { startedAt: Date.now(), sources: {} };
@@ -2670,6 +2701,7 @@ async function runConversionNow(jobId: number, downloadServer = "auto", audioLan
               (async () => {
                 const pv = await fetchPipedVideo(ytTrackId);
                 throwIfCancelled(jobId);
+                if (pv.title) trackTitles[i] = pv.title;
                 const audio = pickLowestBitrateAudio(pv.audioStreams);
                 const sourceRecord = await pipePipedStreamToMp3(jobId, audio.url, pv.duration, outputMp3, job, undefined, {
                   formatId: audio.format,
@@ -2700,6 +2732,7 @@ async function runConversionNow(jobId: number, downloadServer = "auto", audioLan
               withRetry(async () => {
                 rawFile = await downloadSingleSmart(jobId, item.entry.url, rawTemplate, downloadServer, undefined, { skipStreaming: true, audioLanguage });
                 throwIfCancelled(jobId);
+                trackTitles[i] = takeDownloadedTitle(rawTemplate) || trackTitles[i];
                 const sourceRecord = await convertToMp3(jobId, rawFile, partialMp3, job);
                 processingStats = mergeSourceSize(processingStats, sourceRecord);
                 renameSync(partialMp3, outputMp3);
@@ -2744,7 +2777,10 @@ async function runConversionNow(jobId: number, downloadServer = "auto", audioLan
         .set({ status: "zipping", statusLabel: "Creating ZIP archive...", progress: 90 })
         .where(eq(conversionsTable.id, jobId));
 
-      await createZipAtomically(zipPath, mp3Files);
+      await createNamedZipAtomically(zipPath, selected.map((item, index) => ({
+        path: mp3Files[index] ?? "",
+        name: `${numberedTrackName(index, trackTitles[index] || item.entry.title || `track_${index + 1}`)}.mp3`,
+      })));
 
       const totalSize = (() => { try { return statSync(zipPath).size; } catch { return 0; } })();
 
@@ -3790,7 +3826,7 @@ router.get("/conversions/:id/download", async (req, res) => {
 
   if (!job.outputPath || !existsSync(job.outputPath)) { res.status(404).json({ error: "File missing from disk" }); return; }
 
-  const safeName = sanitizeFilename(job.title ?? `audio_${job.id}`);
+  const safeName = sanitizeDownloadFilename(job.title ?? `audio_${job.id}`);
   const downloadName = job.retryOfConversionId !== null && job.outputPath
     ? basename(job.outputPath)
     : `${safeName}.mp3`;
