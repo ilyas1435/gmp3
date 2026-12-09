@@ -9,6 +9,7 @@ import {
 
 const settingsSource = await readFile(new URL("../src/pages/settings.tsx", import.meta.url), "utf8");
 const advancedSettingsSource = await readFile(new URL("../src/components/AdvancedSettingsPanel.tsx", import.meta.url), "utf8");
+const performanceSettingsSource = await readFile(new URL("../src/components/PerformanceSettingsPanel.tsx", import.meta.url), "utf8");
 const updatePanelSource = await readFile(new URL("../src/components/UpdatePanel.tsx", import.meta.url), "utf8");
 const profilePickerSource = await readFile(new URL("../src/components/AudioProfilePicker.tsx", import.meta.url), "utf8");
 const profileActionsSource = await readFile(new URL("../src/components/AudioProfileActions.tsx", import.meta.url), "utf8");
@@ -36,19 +37,20 @@ test("active progress updates are restrained and runtime writes cannot reload th
   assert.doesNotMatch(homeSource, /conversions\?\.filter\(\(child\) => child\.retryOfConversionId === job\.id\)/);
 });
 
-test("settings tabs expose connection, advanced, Archive.org, cookies and updates destinations", () => {
+test("settings tabs expose connection, advanced, performance, Archive.org, cookies and updates destinations", () => {
   assert.deepEqual(SETTINGS_TABS.map(({ value, label, mobileLabel }) => [value, label, mobileLabel]), [
     ["connection", "Connection", "Connect"],
     ["advanced", "Advanced", "Advanced"],
+    ["performance", "Performance", "Perf"],
     ["archive", "Archive.org", "Archive"],
     ["cookies", "Cookies", "Cookies"],
     ["updates", "Updates", "Updates"],
   ]);
-  assert.equal(new Set(SETTINGS_TABS.map(({ testId }) => testId)).size, 5);
+  assert.equal(new Set(SETTINGS_TABS.map(({ testId }) => testId)).size, 6);
 });
 
 test("the updates panel is contained in its own compact settings tab", () => {
-  assert.match(settingsSource, /grid-cols-5/);
+  assert.match(settingsSource, /grid-cols-6/);
   assert.match(settingsSource, /aria-label=\{tab\.label\}[\s\S]*tab\.mobileLabel/);
   assert.match(settingsSource, /<TabsContent[\s\S]*?value="updates"[\s\S]*?data-testid="panel-settings-updates"\s*>[\s\S]*?<UpdatePanel \/>[\s\S]*?<\/TabsContent>/);
   assert.doesNotMatch(settingsSource, /<\/Tabs>\s*<div[^>]*>\s*<UpdatePanel \/>/);
@@ -203,6 +205,17 @@ test("playlist and YouTube preferences live in Advanced settings, not the conver
   assert.doesNotMatch(homeSource, /<StorageCleanupPanel \/>/);
   assert.doesNotMatch(homeSource, /playlistConcurrency/);
   assert.match(homeSource, /playlistDownloadMode === "all"[\s\S]*?startConversion\(trimmed,[\s\S]*?true\)/);
+});
+
+test("FFmpeg CPU limits live in their own Performance tab", () => {
+  assert.match(settingsSource, /value="performance"[\s\S]*?data-testid="panel-settings-performance-tab"/);
+  assert.match(settingsSource, /<PerformanceSettingsPanel \/>/);
+  assert.match(performanceSettingsSource, /data-testid="select-ffmpeg-threads"/);
+  assert.match(performanceSettingsSource, /data-testid="select-ffmpeg-compression-level"/);
+  assert.match(performanceSettingsSource, /data-testid="select-ffmpeg-concurrency"/);
+  assert.match(performanceSettingsSource, /data-testid="switch-ffmpeg-low-cpu-mode"/);
+  assert.match(performanceSettingsSource, /const DEFAULT_VALUES[\s\S]*?ffmpegThreads: 1[\s\S]*?ffmpegCompressionLevel: 0/);
+  assert.match(performanceSettingsSource, /saveMutation\.mutate\([\s\S]*?data: submitted/);
 });
 
 test("Google Shell Mode adds a saved settings toggle, an ephemeral meter and a move action", () => {

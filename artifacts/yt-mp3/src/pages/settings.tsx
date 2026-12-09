@@ -6,6 +6,7 @@ import {
   Check,
   CircleAlert,
   Cookie,
+  Cpu,
   HardDrive,
   Loader2,
   Moon,
@@ -31,6 +32,8 @@ const CookiesManager = lazy(() =>
   import("@/components/CookiesManager").then((module) => ({ default: module.CookiesManager })));
 const AdvancedSettingsPanel = lazy(() =>
   import("@/components/AdvancedSettingsPanel").then((module) => ({ default: module.AdvancedSettingsPanel })));
+const PerformanceSettingsPanel = lazy(() =>
+  import("@/components/PerformanceSettingsPanel").then((module) => ({ default: module.PerformanceSettingsPanel })));
 
 function PanelLoading() {
   return (
@@ -44,6 +47,7 @@ function PanelLoading() {
 const SETTINGS_TAB_ICONS = {
   connection: Network,
   advanced: Settings2,
+  performance: Cpu,
   archive: Archive,
   cookies: Cookie,
   updates: RefreshCw,
@@ -271,7 +275,7 @@ export default function Settings() {
         </header>
 
         <Tabs defaultValue="connection" className="mt-1.5 text-xs" data-testid="settings-tabs">
-          <TabsList aria-label="Settings sections" className="grid h-auto min-h-10 w-full grid-cols-5 gap-0.5 rounded-lg p-0.5">
+          <TabsList aria-label="Settings sections" className="grid h-auto min-h-10 w-full grid-cols-6 gap-0.5 rounded-lg p-0.5">
             {SETTINGS_TABS.map((tab) => {
               const Icon = SETTINGS_TAB_ICONS[tab.value];
               return (
@@ -486,6 +490,17 @@ export default function Settings() {
           >
             <Suspense fallback={<PanelLoading />}>
               <AdvancedSettingsPanel />
+            </Suspense>
+          </TabsContent>
+
+          <TabsContent
+            forceMount
+            value="performance"
+            className="hidden data-[state=active]:block mt-3"
+            data-testid="panel-settings-performance-tab"
+          >
+            <Suspense fallback={<PanelLoading />}>
+              <PerformanceSettingsPanel />
             </Suspense>
           </TabsContent>
 

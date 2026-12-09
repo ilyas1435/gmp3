@@ -608,6 +608,28 @@ components:
           type: boolean
           default: false
           description: Route new downloads to the ephemeral /tmp filesystem instead of persistent storage.
+        ffmpegThreads:
+          type: integer
+          minimum: 1
+          maximum: 16
+          default: 1
+          description: Threads used by each FFmpeg conversion job. Keep at 1 on low-core hosts.
+        ffmpegCompressionLevel:
+          type: integer
+          minimum: 0
+          maximum: 9
+          default: 0
+          description: libmp3lame compression level. 0 is fastest, 9 is slowest and smallest.
+        ffmpegConcurrency:
+          type: integer
+          minimum: 1
+          maximum: 4
+          default: 2
+          description: Maximum FFmpeg conversion jobs allowed to run at the same time.
+        ffmpegLowCpuMode:
+          type: boolean
+          default: true
+          description: Suppress FFmpeg stats and log output and skip extra input analysis. Audio-only flags (-vn, -sn, -dn) are always applied.
     SettingsUpdate:
       type: object
       additionalProperties: false
@@ -669,6 +691,24 @@ components:
         googleShellMode:
           type: boolean
           description: Route new downloads to the ephemeral /tmp filesystem instead of persistent storage.
+        ffmpegThreads:
+          type: integer
+          minimum: 1
+          maximum: 16
+          description: Threads used by each FFmpeg conversion job. Keep at 1 on low-core hosts.
+        ffmpegCompressionLevel:
+          type: integer
+          minimum: 0
+          maximum: 9
+          description: libmp3lame compression level. 0 is fastest, 9 is slowest and smallest.
+        ffmpegConcurrency:
+          type: integer
+          minimum: 1
+          maximum: 4
+          description: Maximum FFmpeg conversion jobs allowed to run at the same time.
+        ffmpegLowCpuMode:
+          type: boolean
+          description: Suppress FFmpeg stats and log output and skip extra input analysis. Audio-only flags (-vn, -sn, -dn) are always applied.
     ArchiveUploadRequest:
       type: object
       additionalProperties: false

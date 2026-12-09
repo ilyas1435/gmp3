@@ -284,6 +284,36 @@ export const GetSettingsResponse = zod.object({
     .describe(
       "Route new downloads to the ephemeral /tmp filesystem instead of persistent storage.",
     ),
+  ffmpegThreads: zod
+    .number()
+    .min(1)
+    .max(16)
+    .default(1)
+    .describe(
+      "Threads used by each FFmpeg conversion job. Keep at 1 on low-core hosts.",
+    ),
+  ffmpegCompressionLevel: zod
+    .number()
+    .min(0)
+    .max(9)
+    .default(0)
+    .describe(
+      "libmp3lame compression level. 0 is fastest, 9 is slowest and smallest.",
+    ),
+  ffmpegConcurrency: zod
+    .number()
+    .min(1)
+    .max(4)
+    .default(2)
+    .describe(
+      "Maximum FFmpeg conversion jobs allowed to run at the same time.",
+    ),
+  ffmpegLowCpuMode: zod
+    .boolean()
+    .default(true)
+    .describe(
+      "Suppress FFmpeg stats and log output and skip extra input analysis. Audio-only flags (-vn, -sn, -dn) are always applied.",
+    ),
 });
 
 /**
@@ -438,6 +468,36 @@ export const UpdateSettingsBody = zod.object({
     .optional()
     .describe(
       "Route new downloads to the ephemeral /tmp filesystem instead of persistent storage.",
+    ),
+  ffmpegThreads: zod
+    .number()
+    .min(1)
+    .max(16)
+    .optional()
+    .describe(
+      "Threads used by each FFmpeg conversion job. Keep at 1 on low-core hosts.",
+    ),
+  ffmpegCompressionLevel: zod
+    .number()
+    .min(0)
+    .max(9)
+    .optional()
+    .describe(
+      "libmp3lame compression level. 0 is fastest, 9 is slowest and smallest.",
+    ),
+  ffmpegConcurrency: zod
+    .number()
+    .min(1)
+    .max(4)
+    .optional()
+    .describe(
+      "Maximum FFmpeg conversion jobs allowed to run at the same time.",
+    ),
+  ffmpegLowCpuMode: zod
+    .boolean()
+    .optional()
+    .describe(
+      "Suppress FFmpeg stats and log output and skip extra input analysis. Audio-only flags (-vn, -sn, -dn) are always applied.",
     ),
 });
 
@@ -596,6 +656,36 @@ export const UpdateSettingsResponse = zod.object({
     .default(false)
     .describe(
       "Route new downloads to the ephemeral /tmp filesystem instead of persistent storage.",
+    ),
+  ffmpegThreads: zod
+    .number()
+    .min(1)
+    .max(16)
+    .default(1)
+    .describe(
+      "Threads used by each FFmpeg conversion job. Keep at 1 on low-core hosts.",
+    ),
+  ffmpegCompressionLevel: zod
+    .number()
+    .min(0)
+    .max(9)
+    .default(0)
+    .describe(
+      "libmp3lame compression level. 0 is fastest, 9 is slowest and smallest.",
+    ),
+  ffmpegConcurrency: zod
+    .number()
+    .min(1)
+    .max(4)
+    .default(2)
+    .describe(
+      "Maximum FFmpeg conversion jobs allowed to run at the same time.",
+    ),
+  ffmpegLowCpuMode: zod
+    .boolean()
+    .default(true)
+    .describe(
+      "Suppress FFmpeg stats and log output and skip extra input analysis. Audio-only flags (-vn, -sn, -dn) are always applied.",
     ),
 });
 

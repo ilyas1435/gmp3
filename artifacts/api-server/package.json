@@ -19,6 +19,8 @@
     "test:download-recovery": "node --experimental-strip-types --test tests/youtube-download-recovery.test.mjs",
     "test:direct-media": "node --test tests/direct-media-download.test.mjs",
     "test:playlist-retry": "node --experimental-strip-types --test tests/playlist-retry.test.mjs",
+    "test:playlist-entries": "node --test tests/playlist-entries.test.mjs",
+    "test:audiomack": "node --test tests/audiomack.test.mjs",
     "test:move-to-persistent": "NODE_ENV=production node --test tests/move-to-persistent.test.mjs",
     "test:disk-space": "node --experimental-strip-types --test tests/disk-space.test.mjs",
     "test:temp-sweep": "node --experimental-strip-types --test tests/temp-artifact-sweep.test.mjs"

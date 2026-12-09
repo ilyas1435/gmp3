@@ -1,0 +1,247 @@
+import { useEffect, useRef, useState } from "react";
+import type { SettingsUpdate } from "@workspace/api-client-react";
+import { Check, ChevronDown, Cpu, Loader2, Save } from "lucide-react";
+import { useSaveSettings, useSettings } from "@/hooks/use-conversions";
+
+type PerformanceValues = {
+  ffmpegThreads: number;
+  ffmpegCompressionLevel: number;
+  ffmpegConcurrency: number;
+  ffmpegLowCpuMode: boolean;
+};
+type SettingsSnapshot = NonNullable<ReturnType<typeof useSettings>["data"]>;
+
+const DEFAULT_VALUES: PerformanceValues = {
+  ffmpegThreads: 1,
+  ffmpegCompressionLevel: 0,
+  ffmpegConcurrency: 2,
+  ffmpegLowCpuMode: true,
+};
+
+function getPerformanceValues(settings: SettingsSnapshot): PerformanceValues {
+  return {
+    ffmpegThreads: settings.ffmpegThreads ?? DEFAULT_VALUES.ffmpegThreads,
+    ffmpegCompressionLevel: settings.ffmpegCompressionLevel ?? DEFAULT_VALUES.ffmpegCompressionLevel,
+    ffmpegConcurrency: settings.ffmpegConcurrency ?? DEFAULT_VALUES.ffmpegConcurrency,
+    ffmpegLowCpuMode: settings.ffmpegLowCpuMode ?? DEFAULT_VALUES.ffmpegLowCpuMode,
+  };
+}
+
+function sameValues(left: PerformanceValues, right: PerformanceValues) {
+  return left.ffmpegThreads === right.ffmpegThreads
+    && left.ffmpegCompressionLevel === right.ffmpegCompressionLevel
+    && left.ffmpegConcurrency === right.ffmpegConcurrency
+    && left.ffmpegLowCpuMode === right.ffmpegLowCpuMode;
+}
+
+function errorText(error: unknown) {
+  return error instanceof Error ? error.message : "Something went wrong. Please try again.";
+}
+
+const selectClass =
+  "h-10 w-full appearance-none rounded-lg border border-input bg-background px-3 pr-9 text-sm text-foreground outline-none transition-colors focus:border-primary focus:ring-2 focus:ring-primary/20 disabled:opacity-50";
+
+export function PerformanceSettingsPanel() {
+  const settingsQuery = useSettings();
+  const saveMutation = useSaveSettings();
+  const initialized = useRef(false);
+  const [values, setValues] = useState<PerformanceValues>(DEFAULT_VALUES);
+  const [savedValues, setSavedValues] = useState<PerformanceValues | null>(null);
+  const [savedMessage, setSavedMessage] = useState(false);
+  const [saveError, setSaveError] = useState("");
+
+  useEffect(() => {
+    if (!settingsQuery.data || initialized.current) return;
+    const next = getPerformanceValues(settingsQuery.data);
+    initialized.current = true;
+    setValues(next);
+    setSavedValues(next);
+  }, [settingsQuery.data]);
+
+  const hasChanges = !!savedValues && !sameValues(values, savedValues);
+  const isValid = Number.isInteger(values.ffmpegThreads) && values.ffmpegThreads >= 1 && values.ffmpegThreads <= 16
+    && Number.isInteger(values.ffmpegCompressionLevel) && values.ffmpegCompressionLevel >= 0 && values.ffmpegCompressionLevel <= 9
+    && Number.isInteger(values.ffmpegConcurrency) && values.ffmpegConcurrency >= 1 && values.ffmpegConcurrency <= 4;
+
+  const updateValue = <K extends keyof PerformanceValues>(
+    key: K,
+    value: PerformanceValues[K],
+  ) => {
+    setValues((current) => ({ ...current, [key]: value }));
+    setSavedMessage(false);
+    setSaveError("");
+  };
+
+  const handleSubmit = (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!settingsQuery.data || !isValid || !hasChanges || saveMutation.isPending) return;
+    const submitted: SettingsUpdate = { ...values };
+    setSaveError("");
+    setSavedMessage(false);
+    saveMutation.mutate(
+      { data: submitted },
+      {
+        onSuccess: (settings) => {
+          const next = getPerformanceValues(settings);
+          setValues(next);
+          setSavedValues(next);
+          setSavedMessage(true);
+        },
+        onError: (error) => {
+          setSaveError(errorText(error));
+          setSavedMessage(false);
+        },
+      },
+    );
+  };
+
+  return (
+    <div className="space-y-3" data-testid="panel-settings-performance">
+      <section className="space-y-1">
+        <div className="mb-1 flex items-center gap-2 text-[10px] font-semibold uppercase tracking-[0.14em] text-primary">
+          <Cpu className="h-3.5 w-3.5" aria-hidden="true" />
+          <span>Performance</span>
+        </div>
+        <h2 className="text-lg font-bold tracking-tight">FFmpeg CPU limits</h2>
+        <p className="text-xs leading-4 text-muted-foreground">
+          The converter defaults to the lightest workload for a two-core Cloud Shell: one thread, fastest
+          compression and two conversion jobs at a time.
+        </p>
+      </section>
+
+      {settingsQuery.isLoading && !settingsQuery.data && (
+        <p className="rounded-xl border border-border/60 bg-card p-3 text-xs text-muted-foreground" role="status" data-testid="status-performance-settings-loading">
+          Loading performance settings…
+        </p>
+      )}
+      {settingsQuery.isError && !settingsQuery.data && (
+        <div className="flex items-center justify-between gap-3 rounded-xl border border-destructive/30 bg-destructive/5 p-3 text-xs" role="alert" data-testid="status-performance-settings-error">
+          <span>{errorText(settingsQuery.error)}</span>
+          <button type="button" onClick={() => void settingsQuery.refetch()} className="font-semibold underline">
+            Try again
+          </button>
+        </div>
+      )}
+
+      <form onSubmit={handleSubmit} className="space-y-3" data-testid="form-performance-settings">
+        <div className="grid gap-2 sm:grid-cols-2">
+          <label className="block min-w-0 space-y-1.5">
+            <span className="text-xs font-semibold">Threads per conversion</span>
+            <span className="relative block">
+              <select
+                aria-label="FFmpeg threads per conversion"
+                data-testid="select-ffmpeg-threads"
+                value={values.ffmpegThreads}
+                onChange={(event) => updateValue("ffmpegThreads", Number(event.target.value))}
+                disabled={!settingsQuery.data || saveMutation.isPending}
+                className={selectClass}
+              >
+                {[1, 2, 3, 4, 6, 8, 12, 16].map((count) => (
+                  <option key={count} value={count}>{count} thread{count === 1 ? "" : "s"}</option>
+                ))}
+              </select>
+              <ChevronDown className="pointer-events-none absolute right-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
+            </span>
+            <span className="block text-[10px] leading-4 text-muted-foreground">
+              Keep at 1 on a two-core host. Higher values can starve downloads and the API.
+            </span>
+          </label>
+
+          <label className="block min-w-0 space-y-1.5">
+            <span className="text-xs font-semibold">MP3 compression level</span>
+            <span className="relative block">
+              <select
+                aria-label="MP3 compression level"
+                data-testid="select-ffmpeg-compression-level"
+                value={values.ffmpegCompressionLevel}
+                onChange={(event) => updateValue("ffmpegCompressionLevel", Number(event.target.value))}
+                disabled={!settingsQuery.data || saveMutation.isPending}
+                className={selectClass}
+              >
+                {Array.from({ length: 10 }, (_, level) => (
+                  <option key={level} value={level}>
+                    {level} — {level === 0 ? "fastest" : level === 9 ? "smallest" : "balanced"}
+                  </option>
+                ))}
+              </select>
+              <ChevronDown className="pointer-events-none absolute right-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
+            </span>
+            <span className="block text-[10px] leading-4 text-muted-foreground">
+              Level 0 encodes fastest and produces slightly larger files. The bitrate still controls quality.
+            </span>
+          </label>
+
+          <label className="block min-w-0 space-y-1.5">
+            <span className="text-xs font-semibold">Concurrent conversions</span>
+            <span className="relative block">
+              <select
+                aria-label="Concurrent FFmpeg conversions"
+                data-testid="select-ffmpeg-concurrency"
+                value={values.ffmpegConcurrency}
+                onChange={(event) => updateValue("ffmpegConcurrency", Number(event.target.value))}
+                disabled={!settingsQuery.data || saveMutation.isPending}
+                className={selectClass}
+              >
+                {[1, 2, 3, 4].map((count) => (
+                  <option key={count} value={count}>{count} at a time</option>
+                ))}
+              </select>
+              <ChevronDown className="pointer-events-none absolute right-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
+            </span>
+            <span className="block text-[10px] leading-4 text-muted-foreground">
+              Extra jobs wait in a queue instead of competing for the same cores.
+            </span>
+          </label>
+
+          <section className="min-w-0 space-y-1.5" aria-label="Low-CPU FFmpeg mode">
+            <span className="block text-xs font-semibold">Low-CPU FFmpeg mode</span>
+            <div className="flex items-center justify-between gap-3 rounded-lg border border-border/60 bg-muted/30 px-3 py-2">
+              <p className="min-w-0 text-[10px] leading-4 text-muted-foreground">
+                Adds <code className="font-mono">-nostats</code>, <code className="font-mono">-loglevel error</code>,{" "}
+                <code className="font-mono">-analyzeduration 0</code>, <code className="font-mono">-vn</code>,{" "}
+                <code className="font-mono">-sn</code> and <code className="font-mono">-dn</code>.
+              </p>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={values.ffmpegLowCpuMode}
+                aria-label={`Low-CPU FFmpeg mode. ${values.ffmpegLowCpuMode ? "Enabled" : "Disabled"}`}
+                data-testid="switch-ffmpeg-low-cpu-mode"
+                onClick={() => updateValue("ffmpegLowCpuMode", !values.ffmpegLowCpuMode)}
+                disabled={!settingsQuery.data || saveMutation.isPending}
+                className={`inline-flex min-h-8 shrink-0 items-center gap-1.5 rounded-md px-1.5 text-[11px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:opacity-50 ${
+                  values.ffmpegLowCpuMode ? "text-primary" : "text-muted-foreground"
+                }`}
+              >
+                <span>{values.ffmpegLowCpuMode ? "On" : "Off"}</span>
+                <span className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors ${values.ffmpegLowCpuMode ? "bg-primary" : "bg-muted-foreground/30"}`}>
+                  <span className={`inline-block h-3 w-3 rounded-full bg-white shadow transition-transform ${values.ffmpegLowCpuMode ? "translate-x-[1.125rem]" : "translate-x-1"}`} />
+                </span>
+              </button>
+            </div>
+          </section>
+        </div>
+
+        <div className="flex flex-col gap-2 border-t border-border/60 pt-2 sm:flex-row sm:items-center sm:justify-between">
+          <div className="min-h-5 text-xs" aria-live="polite">
+            {saveError && <span role="alert" className="text-destructive" data-testid="status-performance-settings-error-save">{saveError}</span>}
+            {savedMessage && !saveMutation.isPending && (
+              <span role="status" className="inline-flex items-center gap-1 text-primary" data-testid="status-performance-settings-saved">
+                <Check className="h-3.5 w-3.5" aria-hidden="true" /> Performance settings saved
+              </span>
+            )}
+          </div>
+          <button
+            type="submit"
+            disabled={!settingsQuery.data || !hasChanges || !isValid || saveMutation.isPending}
+            data-testid="button-save-performance-settings"
+            className="inline-flex min-h-9 items-center justify-center gap-2 rounded-lg bg-primary px-3 py-2 text-xs font-semibold text-primary-foreground transition-colors hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-45"
+          >
+            {saveMutation.isPending ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" /> : <Save className="h-3.5 w-3.5" aria-hidden="true" />}
+            {saveMutation.isPending ? "Saving…" : "Save performance settings"}
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+}

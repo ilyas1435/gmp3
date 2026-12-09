@@ -55,4 +55,21 @@ export interface SettingsUpdate {
   archiveUploadMode?: SettingsUpdateArchiveUploadMode;
   /** Route new downloads to the ephemeral /tmp filesystem instead of persistent storage. */
   googleShellMode?: boolean;
+  /**
+   * @minimum 1
+   * @maximum 16
+   */
+  ffmpegThreads?: number;
+  /**
+   * @minimum 0
+   * @maximum 9
+   */
+  ffmpegCompressionLevel?: number;
+  /**
+   * @minimum 1
+   * @maximum 4
+   */
+  ffmpegConcurrency?: number;
+  /** Suppress FFmpeg stats and log output and skip extra input analysis. Audio-only flags (-vn, -sn, -dn) are always applied. */
+  ffmpegLowCpuMode?: boolean;
 }

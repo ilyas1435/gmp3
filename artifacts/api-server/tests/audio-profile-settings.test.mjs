@@ -41,7 +41,7 @@ const compiled = await build({
       });
       builder.onLoad({ filter: /.*/, namespace: "settings-test-stub" }, (args) => ({
         contents: args.path === "./conversions"
-          ? "export const setCookiesEnabled = () => {}; export const setNetworkSettings = () => {}; export const setPlaylistConcurrency = () => {};"
+          ? "export const setCookiesEnabled = () => {}; export const setNetworkSettings = () => {}; export const setPlaylistConcurrency = () => {}; export const setFfmpegSettings = () => {};"
           : "export const logger = { error: () => {} };",
         loader: "js",
       }));
@@ -123,6 +123,40 @@ test("audio profile colors are accepted, stored and returned after a fresh route
   } finally {
     await new Promise((resolve) => freshServer.close(resolve));
   }
+});
+
+test("FFmpeg performance defaults are low-CPU and persist valid values", async () => {
+  const defaults = await request("GET");
+  assert.equal(defaults.status, 200);
+  assert.equal(defaults.body.ffmpegThreads, 1);
+  assert.equal(defaults.body.ffmpegCompressionLevel, 0);
+  assert.equal(defaults.body.ffmpegConcurrency, 2);
+  assert.equal(defaults.body.ffmpegLowCpuMode, true);
+
+  const saved = await request("PUT", {
+    ffmpegThreads: 2,
+    ffmpegCompressionLevel: 4,
+    ffmpegConcurrency: 1,
+    ffmpegLowCpuMode: false,
+  });
+  assert.equal(saved.status, 200);
+  assert.equal(saved.body.ffmpegThreads, 2);
+  assert.equal(saved.body.ffmpegCompressionLevel, 4);
+  assert.equal(saved.body.ffmpegConcurrency, 1);
+  assert.equal(saved.body.ffmpegLowCpuMode, false);
+
+  const reloaded = await request("GET");
+  assert.equal(reloaded.body.ffmpegThreads, 2);
+  assert.equal(reloaded.body.ffmpegCompressionLevel, 4);
+  assert.equal(reloaded.body.ffmpegConcurrency, 1);
+  assert.equal(reloaded.body.ffmpegLowCpuMode, false);
+});
+
+test("invalid FFmpeg performance values are rejected", async () => {
+  assert.equal((await request("PUT", { ffmpegThreads: 0 })).status, 400);
+  assert.equal((await request("PUT", { ffmpegCompressionLevel: 10 })).status, 400);
+  assert.equal((await request("PUT", { ffmpegConcurrency: 5 })).status, 400);
+  assert.equal((await request("PUT", { ffmpegLowCpuMode: "yes" })).status, 400);
 });
 
 test("the YouTube cookies toggle is stored independently and survives a reload", async () => {

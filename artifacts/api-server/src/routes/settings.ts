@@ -3,18 +3,23 @@ import { jsonState as db, settingsTable, upsertSettings } from "../lib/state-sto
 import {
   DEFAULT_PLAYLIST_SETTINGS,
   DEFAULT_ARCHIVE_UPLOAD_MODE,
+  DEFAULT_FFMPEG_SETTINGS,
   isArchiveUploadMode,
   DEFAULT_DOWNLOAD_SETTINGS,
   isNetworkSettingKey,
   isPlaylistDownloadMode,
+  isValidFfmpegCompressionLevel,
+  isValidFfmpegConcurrency,
+  isValidFfmpegThreads,
   isValidPlaylistConcurrency,
   isValidNetworkSetting,
   readPlaylistSettings,
   readNetworkSettings,
+  readFfmpegSettings,
 } from "../lib/download-settings";
 import { GetSettingsResponse, UpdateSettingsBody, UpdateSettingsResponse } from "@workspace/api-zod";
 import { logger } from "../lib/logger";
-import { setCookiesEnabled, setNetworkSettings, setPlaylistConcurrency } from "./conversions";
+import { setCookiesEnabled, setFfmpegSettings, setNetworkSettings, setPlaylistConcurrency } from "./conversions";
 
 const router: IRouter = Router();
 
@@ -34,6 +39,10 @@ const ALLOWED_KEYS = new Set([
   "otherHttpConnections",
   "playlistDownloadMode",
   "playlistConcurrency",
+  "ffmpegThreads",
+  "ffmpegCompressionLevel",
+  "ffmpegConcurrency",
+  "ffmpegLowCpuMode",
   "archiveUploadMode",
   "googleShellMode",
 ]);
@@ -43,6 +52,7 @@ async function getAll(): Promise<Record<string, unknown>> {
   const result: Record<string, unknown> = {
     ...DEFAULT_DOWNLOAD_SETTINGS,
     ...DEFAULT_PLAYLIST_SETTINGS,
+    ...DEFAULT_FFMPEG_SETTINGS,
     archiveUploadMode: DEFAULT_ARCHIVE_UPLOAD_MODE,
     googleShellMode: false,
   };
@@ -51,10 +61,12 @@ async function getAll(): Promise<Record<string, unknown>> {
   }
   Object.assign(result, readNetworkSettings(result));
   Object.assign(result, readPlaylistSettings(result));
+  Object.assign(result, readFfmpegSettings(result));
   if (!isArchiveUploadMode(result.archiveUploadMode)) {
     result.archiveUploadMode = DEFAULT_ARCHIVE_UPLOAD_MODE;
   }
   setPlaylistConcurrency((result.playlistConcurrency as number) ?? DEFAULT_PLAYLIST_SETTINGS.playlistConcurrency);
+  setFfmpegSettings(readFfmpegSettings(result));
   return result;
 }
 
@@ -112,6 +124,24 @@ router.put("/settings", async (req, res) => {
     });
     return;
   }
+  const invalidFfmpegSetting = updates.find(([key, value]) =>
+    (key === "ffmpegThreads" && !isValidFfmpegThreads(value))
+    || (key === "ffmpegCompressionLevel" && !isValidFfmpegCompressionLevel(value))
+    || (key === "ffmpegConcurrency" && !isValidFfmpegConcurrency(value))
+    || (key === "ffmpegLowCpuMode" && typeof value !== "boolean"),
+  );
+  if (invalidFfmpegSetting) {
+    res.status(400).json({
+      error: invalidFfmpegSetting[0] === "ffmpegThreads"
+        ? "ffmpegThreads must be a whole number between 1 and 16"
+        : invalidFfmpegSetting[0] === "ffmpegCompressionLevel"
+          ? "ffmpegCompressionLevel must be a whole number between 0 and 9"
+          : invalidFfmpegSetting[0] === "ffmpegConcurrency"
+            ? "ffmpegConcurrency must be a whole number between 1 and 4"
+            : "ffmpegLowCpuMode must be true or false",
+    });
+    return;
+  }
   const invalidArchiveUploadMode = updates.find(
     ([key, value]) => key === "archiveUploadMode" && !isArchiveUploadMode(value),
   );
@@ -144,6 +174,7 @@ router.put("/settings", async (req, res) => {
     }
     const settings = await getAll();
     setNetworkSettings(readNetworkSettings(settings));
+    setFfmpegSettings(readFfmpegSettings(settings));
     res.json(UpdateSettingsResponse.parse(settings));
   } catch (err: any) {
     logger.error({ err: err?.message }, "Failed to save settings");

@@ -1,8 +1,8 @@
 import app from "./app";
 import { logger } from "./lib/logger";
-import { readNetworkSettings, readPlaylistSettings } from "./lib/download-settings";
+import { readFfmpegSettings, readNetworkSettings, readPlaylistSettings } from "./lib/download-settings";
 import { jsonState as db, conversionsTable, settingsTable, eq, inArray } from "./lib/state-store";
-import { pruneOldConversions, runConversion, setCookiesEnabled, setNetworkSettings, setPlaylistConcurrency } from "./routes/conversions";
+import { pruneOldConversions, runConversion, setCookiesEnabled, setFfmpegSettings, setNetworkSettings, setPlaylistConcurrency } from "./routes/conversions";
 import { finalizeInterruptedArchiveUploadJobs } from "./routes/archive";
 import { join } from "node:path";
 import { removeGroupArchiveFiles, sanitizeGroupZipName } from "./lib/group-archive-files";
@@ -29,6 +29,7 @@ async function applySettings() {
     const values = Object.fromEntries(rows.map((row) => [row.key, row.value]));
     setNetworkSettings(readNetworkSettings(values));
     setPlaylistConcurrency(readPlaylistSettings(values).playlistConcurrency);
+    setFfmpegSettings(readFfmpegSettings(values));
     for (const row of rows) {
       if (row.key === "cookiesEnabled") {
         setCookiesEnabled(row.value !== false);

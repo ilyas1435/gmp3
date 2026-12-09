@@ -17,8 +17,10 @@ import {
 } from "../lib/storage-mode";
 import {
   DEFAULT_DOWNLOAD_SETTINGS,
+  DEFAULT_FFMPEG_SETTINGS,
   getSiteDownloadTuning,
   MAX_PLAYLIST_CONCURRENCY,
+  type FfmpegSettings,
   type NetworkSettings,
 } from "../lib/download-settings";
 import {
@@ -58,6 +60,8 @@ import {
   playlistTrackFilename,
   reconcilePlaylistRetryState,
 } from "../lib/playlist-retry";
+import { parseFlatPlaylistJson } from "../lib/playlist-entries";
+import { parseAudiomackSongUrl, resolveAudiomackSong } from "../lib/audiomack";
 import { historyGroups } from "../lib/history-groups";
 import { isStorageCleanupRunning } from "../lib/storage-cleanup-lock";
 import {
@@ -188,17 +192,73 @@ const YTDLP_BIN = join(BIN_DIR, "yt-dlp");
 export const COOKIES_FILE = join(process.cwd(), "cookies.txt");
 
 // Cap fan-out so a batch does not create excessive YouTube traffic. Cloud
-// Shell has 4 vCPUs: give downloads headroom so they don't stall behind
-// FFmpeg, and limit single-threaded encodes to leave a vCPU free.
+// Shell may only have two weak vCPUs, so downloads get limited headroom and
+// FFmpeg jobs are kept single-threaded by default.
 const PLAYLIST_CONCURRENCY = MAX_PLAYLIST_CONCURRENCY;
 const CHANNEL_CONCURRENCY = Math.min(PLAYLIST_CONCURRENCY, 2);
-// Two threads let FFmpeg decode/resample on one core while libmp3lame encodes
-// on the other; only 3 single-threaded FFmpeg processes run at once (one stays free).
-const FFMPEG_THREADS = 1;
-const MAX_ACTIVE_FFMPEG_PROCESSES = 3;
+// Configurable through Settings → Performance. Defaults avoid saturating a
+// two-core Cloud Shell: one FFmpeg thread per job and at most two jobs.
+let ffmpegSettings: FfmpegSettings = { ...DEFAULT_FFMPEG_SETTINGS };
 const YOUTUBE_INTER_TRACK_DELAY_MS = 300;
 let aria2cAvailable: boolean | undefined;
 let networkSettings: NetworkSettings = { ...DEFAULT_DOWNLOAD_SETTINGS };
+
+export function setFfmpegSettings(settings: FfmpegSettings): void {
+  ffmpegSettings = { ...settings };
+  // If the concurrency limit was raised, let queued jobs through immediately
+  // instead of waiting for an already-running conversion to finish.
+  while (ffmpegWaiters.length > 0 && activeFfmpegProcesses < ffmpegSettings.ffmpegConcurrency) {
+    const next = ffmpegWaiters.shift()!;
+    next.signal.removeEventListener("abort", next.onAbort);
+    if (next.signal.aborted) {
+      next.reject(new Error("Cancelled"));
+      continue;
+    }
+    activeFfmpegProcesses++;
+    next.resolve();
+  }
+}
+
+// Input-side flags that reduce CPU and log churn. `-analyzeduration 0` must
+// come before `-i`; compact `-progress` output replaces verbose periodic stats
+// while still letting the job report conversion progress.
+function ffmpegInputArgs(): string[] {
+  if (!ffmpegSettings.ffmpegLowCpuMode) return [];
+  return ["-nostats", "-loglevel", "error", "-analyzeduration", "0", "-progress", "pipe:1"];
+}
+
+// Audio-only output options shared by every conversion path.
+function ffmpegOutputArgs(): string[] {
+  return ["-vn", "-sn", "-dn"];
+}
+
+// Encoder options: one thread is enough for libmp3lame on a weak two-core box.
+function ffmpegEncoderArgs(): string[] {
+  return [
+    "-codec:a", "libmp3lame",
+    "-threads", String(ffmpegSettings.ffmpegThreads),
+    "-compression_level", String(ffmpegSettings.ffmpegCompressionLevel),
+  ];
+}
+
+// Read FFmpeg's compact progress blocks from stdout. The listener is always
+// attached so the pipe is drained even when the caller does not need progress.
+function trackFfmpegProgress(
+  ff: ReturnType<typeof spawn>,
+  getDuration: () => number,
+  onProgress: ((frac: number) => void) | undefined,
+): void {
+  ff.stdout?.on("data", (chunk: Buffer) => {
+    if (!onProgress) return;
+    const duration = getDuration();
+    if (duration <= 0) return;
+    const text = chunk.toString();
+    if (!text.includes("out_time_")) return;
+    const match = text.match(/out_time_(?:us|ms)=(\d+)/);
+    if (!match) return;
+    onProgress(Math.min(Number(match[1]) / 1_000_000 / duration, 1));
+  });
+}
 
 export function setNetworkSettings(settings: NetworkSettings): void {
   networkSettings = { ...settings };
@@ -277,7 +337,7 @@ function makeFfmpegPermitRelease(): () => void {
 
 async function acquireFfmpegPermit(jobId: number): Promise<() => void> {
   throwIfCancelled(jobId);
-  if (activeFfmpegProcesses < MAX_ACTIVE_FFMPEG_PROCESSES) {
+  if (activeFfmpegProcesses < ffmpegSettings.ffmpegConcurrency) {
     activeFfmpegProcesses++;
     return makeFfmpegPermitRelease();
   }
@@ -1541,16 +1601,14 @@ async function convertToMp3(
     ? outputMp3
     : outputMp3.replace(/\.mp3$/i, ".part.mp3");
   const ffArgs = [
+    ...ffmpegInputArgs(),
     "-i", rawFile,
-    "-vn",
+    ...ffmpegOutputArgs(),
     ...filterArgs,
     "-ar", job.sampleRate.toString(),
     "-ac", job.channels === 1 ? "1" : "2",
     ...getFfmpegBitrateArgs(job.bitrate, job.bitrateType),
-    "-codec:a", "libmp3lame",
-    // Use LAME's default compression level; the requested bitrate already
-    // controls output size, and level 9 only traded quality for minor speed.
-    "-threads", String(FFMPEG_THREADS),
+    ...ffmpegEncoderArgs(),
     "-y", partialOutput,
   ];
 
@@ -1561,6 +1619,8 @@ async function convertToMp3(
     await new Promise<void>((resolve, reject) => {
     let duration = 0;
     let stderrTail = "";
+
+    trackFfmpegProgress(ff, () => duration, onProgress);
 
     ff.stderr?.on("data", (chunk: Buffer) => {
       const text = chunk.toString();
@@ -1624,26 +1684,16 @@ async function detectPlaylistEntries(
       ...playlistEndArgs,
       "--no-warnings",
       "--no-check-formats",
-      "--print", "%(id)s\t%(title)s\t%(url)s",
+      "--dump-json",
       url,
     ]);
     let output = "";
     proc.stdout?.on("data", (c: Buffer) => { output += c.toString(); });
 
-    proc.on("close", (code) => {
-      const lines = output.trim().split("\n").filter(Boolean);
-      const entries = lines.map(line => {
-        const parts = line.split("\t");
-        return { id: parts[0] ?? "", title: parts[1] ?? "", url: parts[2] ?? "" };
-      }).filter(e => e.id && e.url);
-
-      // هنا المفتاح: هل هناك احتمالية لوجود المزيد؟
-      // إذا كان العدد 100 بالضبط، فهذا يعني غالباً أن هناك pagination لم يتم جلبه
-      if (entries.length >= 100) {
-        // نصيحة: إذا استمرت المشكلة هنا، يجب إضافة "--playlist-random" 
-        // أو التحقق من وجود ملف cookies.txt في المجلد الرئيسي
-      }
-
+    proc.on("close", () => {
+      // JSON-per-line is robust against tabs/newlines inside titles; a
+      // tab-delimited `--print` shifts fields and feeds titles to yt-dlp as URLs.
+      const entries = parseFlatPlaylistJson(output);
       resolve(entries.length > 0 ? entries : null);
     });
 
@@ -1777,6 +1827,9 @@ async function detectPublicUploads(channelId: string, limit: number): Promise<Pl
 async function detectPlaylistEntriesSmart(url: string): Promise<PlaylistMeta | null> {
   // A direct media file can never be a playlist; skip yt-dlp's page probe.
   if (isDirectMediaUrl(url)) return null;
+  // Audiomack songs are resolved through the app's OAuth client because
+  // yt-dlp's extractor targets a retired API endpoint. Never probe as playlist.
+  if (parseAudiomackSongUrl(url)) return null;
   const ytPlaylistId = extractYouTubePlaylistId(url);
   if (ytPlaylistId) {
     let pipedResult: PipedPlaylistResult | null = null;
@@ -1950,14 +2003,14 @@ async function pipePipedStreamToMp3(
   const filterArgs = atempo ? ["-filter:a", atempo] : [];
   const partialOutput = outputMp3.replace(/\.mp3$/i, ".part.mp3");
   const ffArgs = [
+    ...ffmpegInputArgs(),
     "-i", "pipe:0",
-    "-vn",
+    ...ffmpegOutputArgs(),
     ...filterArgs,
     "-ar", job.sampleRate.toString(),
     "-ac", job.channels === 1 ? "1" : "2",
     ...getFfmpegBitrateArgs(job.bitrate, job.bitrateType),
-    "-codec:a", "libmp3lame",
-    "-threads", String(FFMPEG_THREADS),
+    ...ffmpegEncoderArgs(),
     "-y", partialOutput,
   ];
 
@@ -1974,14 +2027,11 @@ async function pipePipedStreamToMp3(
 
     const ff = await spawnFfmpegLimited(jobId, ffArgs);
 
+    let stderrTail = "";
     ff.stderr?.on("data", (chunk: Buffer) => {
-      const text = chunk.toString();
-      const m = text.match(/time=(\d+):(\d+):(\d+\.\d+)/);
-      if (m && duration > 0 && onProgress) {
-        const cur = parseInt(m[1]) * 3600 + parseInt(m[2]) * 60 + parseFloat(m[3]);
-        onProgress(Math.min(cur / duration, 1));
-      }
+      stderrTail = (stderrTail + chunk.toString()).slice(-4000);
     });
+    trackFfmpegProgress(ff, () => duration, onProgress);
 
     if (!ff.stdin) {
       throw new Error("ffmpeg stdin is unavailable");
@@ -1994,7 +2044,10 @@ async function pipePipedStreamToMp3(
       ff.on("close", (code) => {
         if (activeJobs.get(jobId)?.cancelled) { reject(new Error("Cancelled")); return; }
         if (code === 0) resolve();
-        else reject(new Error(`ffmpeg exited with code ${code}`));
+        else {
+          const detail = stderrTail.trim().split("\n").pop();
+          reject(new Error(detail ? `ffmpeg exited with code ${code}: ${detail}` : `ffmpeg exited with code ${code}`));
+        }
       });
       ff.on("error", reject);
     })]);
@@ -2838,6 +2891,24 @@ async function runConversionNow(jobId: number, downloadServer = "auto", audioLan
         }
       }
 
+      // Audiomack's yt-dlp extractor is broken (it targets a retired API that
+      // now returns HTML). Resolve the track through Audiomack's OAuth API and
+      // hand the signed stream URL to the normal direct-media download path.
+      let sourceUrl = job.youtubeUrl;
+      if (parseAudiomackSongUrl(sourceUrl)) {
+        await db.update(conversionsTable)
+          .set({ statusLabel: "Resolving Audiomack track..." })
+          .where(eq(conversionsTable.id, jobId));
+        const track = await resolveAudiomackSong(sourceUrl);
+        throwIfCancelled(jobId);
+        sourceUrl = track.streamUrl;
+        const resolvedTitle = job.title || track.title;
+        job.title = resolvedTitle;
+        await db.update(conversionsTable)
+          .set({ title: resolvedTitle })
+          .where(eq(conversionsTable.id, jobId));
+      }
+
       // Fallback / direct path: yt-dlp
       await db.update(conversionsTable)
         .set({ statusLabel: "Fetching video info..." })
@@ -2845,7 +2916,7 @@ async function runConversionNow(jobId: number, downloadServer = "auto", audioLan
 
       const rawTemplate = join(jobUploadsDir(job), `${jobId}_raw.%(ext)s`);
 
-      const rawFile = await downloadSingleSmart(jobId, job.youtubeUrl, rawTemplate, downloadServer, (pct, statusMsg) => {
+      const rawFile = await downloadSingleSmart(jobId, sourceUrl, rawTemplate, downloadServer, (pct, statusMsg) => {
         const label = statusMsg && pct <= 0 ? statusMsg : `Downloading... ${Math.round(pct)}%`;
         db.update(conversionsTable)
           .set({ statusLabel: label, progress: Math.round(Math.max(0, pct) * 0.6) })
@@ -2857,8 +2928,8 @@ async function runConversionNow(jobId: number, downloadServer = "auto", audioLan
       throwIfCancelled(jobId);
       const fetchedTitle = job.title
         || takeDownloadedTitle(rawTemplate)
-        || (isDirectMediaUrl(job.youtubeUrl) || isSoundCloudUrl(job.youtubeUrl)
-          ? await fetchTitle(job.youtubeUrl)
+        || (isDirectMediaUrl(sourceUrl) || isSoundCloudUrl(sourceUrl)
+          ? await fetchTitle(sourceUrl)
           : "");
       const videoTitle = fetchedTitle || `audio_${jobId}`;
        const [currentJob] = await db.select({ title: conversionsTable.title })

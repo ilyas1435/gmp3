@@ -5,6 +5,7 @@ import type { ConversionGroup } from "@workspace/api-zod";
 import {
   DEFAULT_ARCHIVE_UPLOAD_MODE,
   DEFAULT_DOWNLOAD_SETTINGS,
+  DEFAULT_FFMPEG_SETTINGS,
   DEFAULT_PLAYLIST_SETTINGS,
   type ArchiveUploadMode,
 } from "./download-settings";
@@ -189,6 +190,7 @@ const DEFAULT_SETTINGS: Record<string, unknown> = {
   audioLanguage: "original",
   ...DEFAULT_DOWNLOAD_SETTINGS,
   ...DEFAULT_PLAYLIST_SETTINGS,
+  ...DEFAULT_FFMPEG_SETTINGS,
   archiveUploadMode: DEFAULT_ARCHIVE_UPLOAD_MODE,
   googleShellMode: false,
 };
