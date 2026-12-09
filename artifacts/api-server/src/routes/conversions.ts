@@ -222,9 +222,12 @@ export function setFfmpegSettings(settings: FfmpegSettings): void {
 // Input-side flags that reduce CPU and log churn. `-analyzeduration 0` must
 // come before `-i`; compact `-progress` output replaces verbose periodic stats
 // while still letting the job report conversion progress.
-function ffmpegInputArgs(): string[] {
+function ffmpegInputArgs(progressTarget: "pipe:1" | "pipe:2" | null = "pipe:1"): string[] {
   if (!ffmpegSettings.ffmpegLowCpuMode) return [];
-  return ["-nostats", "-loglevel", "error", "-analyzeduration", "0", "-progress", "pipe:1"];
+  return [
+    "-nostats", "-loglevel", "error", "-analyzeduration", "0",
+    ...(progressTarget ? ["-progress", progressTarget] : []),
+  ];
 }
 
 // Audio-only output options shared by every conversion path.
@@ -2070,6 +2073,279 @@ async function pipePipedStreamToMp3(
   }
 }
 
+// ─── Pipe yt-dlp's media stream directly to ffmpeg (no source temp file) ────
+
+type StreamedYtDlpResult = {
+  title?: string;
+  bytes: number;
+  sourceFormat?: SourceFormatSample;
+};
+
+function parseStreamMetadata(metaPath: string): {
+  title?: string;
+  duration?: number;
+  sourceFormat?: SourceFormatSample;
+} {
+  let text = "";
+  try {
+    text = readFileSync(metaPath, "utf8");
+  } catch {
+    return {};
+  }
+  const lines = text.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+  const raw = (prefix: string) => lines.find((line) => line.startsWith(prefix))?.slice(prefix.length).trim();
+  const jsonValue = (prefix: string): unknown => {
+    const value = raw(prefix);
+    if (!value) return undefined;
+    try { return JSON.parse(value); } catch { return undefined; }
+  };
+  const stringValue = (prefix: string): string | undefined => {
+    const value = jsonValue(prefix);
+    return typeof value === "string" && value && value !== "NA" ? value : undefined;
+  };
+  const numberValue = (prefix: string): number | undefined => {
+    const value = jsonValue(prefix);
+    return typeof value === "number" && Number.isFinite(value) ? value : undefined;
+  };
+
+  const sourceFormat: SourceFormatSample = {};
+  const formatId = stringValue("FORMAT_ID:");
+  const codec = stringValue("CODEC:");
+  const abr = numberValue("ABR:");
+  const asr = numberValue("ASR:");
+  if (formatId) sourceFormat.formatId = formatId;
+  if (codec) sourceFormat.codec = codec;
+  if (abr && abr > 0) sourceFormat.bitrateKbps = toKbps(abr);
+  if (asr && asr > 0) sourceFormat.sampleRateHz = asr;
+
+  return {
+    title: stringValue("TITLE:"),
+    duration: numberValue("DURATION:"),
+    ...(Object.keys(sourceFormat).length > 0 ? { sourceFormat } : {}),
+  };
+}
+
+function lastYtDlpErrorLine(lines: string[]): string {
+  const pick = [...lines].reverse().find((line) => /^ERROR:/i.test(line))
+    ?? [...lines].reverse().find((line) => !/^\[download\]/.test(line) && !/^\[info\]/.test(line) && !/^\d+(?:\.\d+)?%/.test(line))
+    ?? lines[lines.length - 1];
+  return (pick ?? "")
+    .replace(/^ERROR:\s*/i, "")
+    .replace(/^\[[^\]]+\]\s*/, "")
+    .trim();
+}
+
+function lastFfmpegErrorLine(stderrTail: string): string {
+  const lines = stderrTail.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+  for (let index = lines.length - 1; index >= 0; index -= 1) {
+    const line = lines[index];
+    // Skip ffmpeg's own progress fields (`frame=...`, `out_time_us=...`).
+    if (/^[\w.]+=/.test(line)) continue;
+    return line;
+  }
+  return "";
+}
+
+/**
+ * Download a single YouTube audio stream and encode it at the same time:
+ * yt-dlp stdout -> ffmpeg stdin -> ffmpeg stdout -> `.part.mp3`.
+ * No intermediate media file is ever written, so the download and the MP3
+ * encoder overlap instead of competing for disk I/O.
+ */
+async function streamYtDlpToMp3Attempt(
+  jobId: number,
+  url: string,
+  outputMp3: string,
+  job: { bitrate: number; bitrateType: string; sampleRate: number; channels: number; speed: number },
+  audioFormat: string,
+  onProgress: ((pct: number) => void) | undefined,
+  useCookies: boolean,
+): Promise<StreamedYtDlpResult> {
+  const partialOutput = outputMp3.replace(/\.mp3$/i, ".part.mp3");
+  const metaPath = `${partialOutput}.meta`;
+  const tuning = getSiteDownloadTuning(true, networkSettings);
+  const atempo = buildAtempoChain(job.speed);
+  const ffArgs = [
+    ...ffmpegInputArgs(null),
+    "-i", "pipe:0",
+    ...ffmpegOutputArgs(),
+    ...(atempo ? ["-filter:a", atempo] : []),
+    "-ar", job.sampleRate.toString(),
+    "-ac", job.channels === 1 ? "1" : "2",
+    ...getFfmpegBitrateArgs(job.bitrate, job.bitrateType),
+    ...ffmpegEncoderArgs(),
+    // A pipe has no filename, so the muxer must be explicit.
+    "-f", "mp3",
+    "pipe:1",
+  ];
+  const ytArgs = [
+    "--no-playlist",
+    "-f", audioFormat,
+    "--format-sort-force", "-S", "size,abr,asr,tbr",
+    // Metadata goes to a tiny sidecar file, never to stdout (stdout is media).
+    "--print-to-file", "before_dl:TITLE:%(title)j", metaPath,
+    "--print-to-file", "before_dl:DURATION:%(duration)j", metaPath,
+    "--print-to-file", "before_dl:FORMAT_ID:%(format_id)j", metaPath,
+    "--print-to-file", "before_dl:CODEC:%(acodec)j", metaPath,
+    "--print-to-file", "before_dl:ABR:%(abr)j", metaPath,
+    "--print-to-file", "before_dl:ASR:%(asr)j", metaPath,
+    "-N", String(tuning.fragmentConcurrency),
+    "--buffer-size", "1M",
+    "--socket-timeout", "15",
+    "--retries", "5",
+    "--fragment-retries", "5",
+    "--newline", "--progress",
+    "-o", "-",
+    url,
+  ];
+
+  safeUnlink(partialOutput);
+  safeUnlink(metaPath);
+
+  const startedAt = performance.now();
+  let downloadedBytes = 0;
+  let ytStderrTail = "";
+  let ffStderrTail = "";
+  let ff: ReturnType<typeof spawn> | undefined;
+  let ytdlp: ReturnType<typeof spawn> | undefined;
+
+  try {
+    // Acquire the FFmpeg permit before starting the download, so a queued
+    // conversion cannot stall yt-dlp on a full stdout pipe.
+    ff = await spawnFfmpegLimited(jobId, ffArgs);
+    ytdlp = registerProc(jobId, runYtDlp(ytArgs, useCookies ? [] : ["--no-cookies"]));
+    if (!ff.stdin || !ff.stdout || !ytdlp.stdout) {
+      throw new Error("Streaming pipes are unavailable");
+    }
+
+    ytdlp.stdout.on("data", (chunk: Buffer) => { downloadedBytes += chunk.length; });
+    ytdlp.stderr?.on("data", (chunk: Buffer) => {
+      const text = chunk.toString();
+      ytStderrTail = (ytStderrTail + text).slice(-6000);
+      for (const line of text.split(/\r?\n/)) {
+        const progress = parseYtDlpDownloadProgress(line);
+        if (progress !== null) onProgress?.(progress);
+      }
+    });
+    ff.stderr?.on("data", (chunk: Buffer) => {
+      ffStderrTail = (ffStderrTail + chunk.toString()).slice(-4000);
+    });
+
+    const waitForProcess = (
+      proc: ReturnType<typeof spawn>,
+      label: "yt-dlp" | "ffmpeg",
+    ): Promise<void> => new Promise<void>((resolve, reject) => {
+      let settled = false;
+      const finish = (callback: () => void) => {
+        if (settled) return;
+        settled = true;
+        callback();
+      };
+      proc.once("close", (code, signal) => {
+        if (activeJobs.get(jobId)?.cancelled) {
+          finish(() => reject(new Error("Cancelled")));
+          return;
+        }
+        if (code === 0) {
+          finish(resolve);
+          return;
+        }
+        if (label === "yt-dlp") {
+          const detail = lastYtDlpErrorLine(ytStderrTail.split(/\r?\n/).map((line) => line.trim()).filter(Boolean));
+          finish(() => reject(new Error(detail ? `yt-dlp: ${detail}` : `yt-dlp exited with code ${code ?? signal}`)));
+          return;
+        }
+        const detail = lastFfmpegErrorLine(ffStderrTail);
+        if (/does not contain any stream|matches no streams|no audio/i.test(ffStderrTail)) {
+          finish(() => reject(new Error("This file has no audio track, so there is nothing to convert to MP3.")));
+          return;
+        }
+        finish(() => reject(new Error(detail ? `ffmpeg exited with code ${code ?? signal}: ${detail}` : `ffmpeg exited with code ${code ?? signal}`)));
+      });
+      proc.once("error", (error) => finish(() => reject(error)));
+    });
+
+    const fileStream = createWriteStream(partialOutput);
+    let pipelineError: unknown;
+    const transfer = pipeline(ytdlp.stdout, ff.stdin).catch((error) => { pipelineError ??= error; });
+    const write = pipeline(ff.stdout, fileStream).catch((error) => { pipelineError ??= error; });
+
+    let processError: unknown;
+    try {
+      await Promise.all([waitForProcess(ytdlp, "yt-dlp"), waitForProcess(ff, "ffmpeg")]);
+    } catch (error) {
+      processError = error;
+    }
+    if (processError) {
+      try { ytdlp.kill("SIGTERM"); } catch { /* already gone */ }
+      try { ff.kill("SIGTERM"); } catch { /* already gone */ }
+      await Promise.allSettled([transfer, write]);
+      throw processError;
+    }
+    await Promise.all([transfer, write]);
+    if (pipelineError) throw pipelineError;
+    if (!isNonEmptyFile(partialOutput)) throw new Error("FFmpeg produced an empty MP3 stream");
+
+    const metadata = parseStreamMetadata(metaPath);
+    const sourceFormat = metadata.sourceFormat ?? {};
+    if (!sourceFormat.bitrateKbps && metadata.duration && metadata.duration > 0) {
+      sourceFormat.bitrateKbps = toKbps((downloadedBytes * 8) / metadata.duration / 1000);
+    }
+    renameSync(partialOutput, outputMp3);
+
+    // eslint-disable-next-line no-console
+    console.log(
+      `[timing] yt-dlp stream to ffmpeg job=${jobId} seconds=${((performance.now() - startedAt) / 1000).toFixed(3)} inputBytes=${downloadedBytes} outputPath=${outputMp3}`,
+    );
+    return {
+      title: metadata.title,
+      bytes: downloadedBytes,
+      ...(Object.keys(sourceFormat).length > 0 ? { sourceFormat } : {}),
+    };
+  } catch (error) {
+    try { ytdlp?.kill("SIGTERM"); } catch { /* already gone */ }
+    try { ff?.kill("SIGTERM"); } catch { /* already gone */ }
+    safeUnlink(partialOutput);
+    // eslint-disable-next-line no-console
+    console.log(
+      `[timing] yt-dlp stream to ffmpeg failed job=${jobId} seconds=${((performance.now() - startedAt) / 1000).toFixed(3)} error=${error instanceof Error ? error.message : String(error)}`,
+    );
+    throw error;
+  } finally {
+    safeUnlink(metaPath);
+  }
+}
+
+function shouldRetryYouTubeWithCookies(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error);
+  return /sign in|login|age[- ]restricted|confirm your age|private video|members[- ]only|not a bot|authentication|account/i.test(message);
+}
+
+/**
+ * Public YouTube videos expose the small 139 m4a format only when yt-dlp is
+ * not using the account session (cookies switch it to `tv downgraded`, which
+ * hides 139). Try anonymously first and fall back to cookies when the video
+ * actually needs a signed-in session.
+ */
+export async function streamYtDlpToMp3(
+  jobId: number,
+  url: string,
+  outputMp3: string,
+  job: { bitrate: number; bitrateType: string; sampleRate: number; channels: number; speed: number },
+  audioFormat: string,
+  onProgress?: (pct: number) => void,
+): Promise<StreamedYtDlpResult> {
+  const canUseCookies = _cookiesEnabled && existsSync(COOKIES_FILE);
+  try {
+    return await streamYtDlpToMp3Attempt(jobId, url, outputMp3, job, audioFormat, onProgress, false);
+  } catch (error) {
+    if (activeJobs.get(jobId)?.cancelled || (error instanceof Error && error.message === "Cancelled")) throw error;
+    if (!canUseCookies || !shouldRetryYouTubeWithCookies(error)) throw error;
+    logger.info({ jobId, err: (error as Error).message }, "Anonymous YouTube download failed, retrying with cookies");
+    return streamYtDlpToMp3Attempt(jobId, url, outputMp3, job, audioFormat, onProgress, true);
+  }
+}
+
 // ─── Archive URL detection & conversion (ZIP → audio files → MP3 ZIP) ───────
 
 const ARCHIVE_MEDIA_EXTS = new Set([
@@ -2401,6 +2677,7 @@ async function runMultiUrlConversion(
     }
     removeStaleMultiPartialMp3Files(jobId, i, job.storageMode);
     let rawFile = "";
+    let streamedTemp = "";
     let outputMp3 = "";
     const fallbackName = extractYouTubeId(sourceUrl) ?? `file_${i + 1}`;
     let trackTitle = `Video ${i + 1} (${fallbackName})`;
@@ -2410,31 +2687,52 @@ async function runMultiUrlConversion(
 
       await withTrackTimeout(
         withRetry(async () => {
-          rawFile = await downloadSingleSmart(
-            jobId,
-            sourceUrl,
-            rawTemplate,
-            downloadServer,
-            undefined,
-            { skipStreaming: true, audioLanguage },
-          );
-          throwIfCancelled(jobId);
-          const capturedTitle = takeDownloadedTitle(rawTemplate)
-            || (isDirectMediaUrl(sourceUrl) || isSoundCloudUrl(sourceUrl)
-              ? await fetchTitle(sourceUrl)
-              : "");
-          trackTitle = knownTitle || capturedTitle || `Video ${i + 1} (${fallbackName})`;
-          trackTitles[i] = trackTitle;
-          const safeName = sanitizeFilename(`${String(i + 1).padStart(3, "0")}_${trackTitle}`);
-          outputMp3 = join(jobDir, `${jobId}_multi${i}_${safeName}.mp3`);
-          // Keep .mp3 as the final extension so FFmpeg can select the MP3 muxer.
-          // The separate .part segment still makes incomplete output easy to clean.
-          const partialMp3 = outputMp3.replace(/\.mp3$/i, ".part.mp3");
-          const sourceRecord = await convertToMp3(jobId, rawFile, partialMp3, job);
+          let sourceRecord: SourceSizeRecord;
+          if (isYouTubeUrl(sourceUrl)) {
+            // Stream yt-dlp into FFmpeg; the final file is written once.
+            streamedTemp = join(jobDir, `${jobId}_multi${i}_stream.mp3`);
+            const streamed = await streamYtDlpToMp3(
+              jobId,
+              sourceUrl,
+              streamedTemp,
+              job,
+              buildYouTubeAudioFormat(audioLanguage ?? "original"),
+            );
+            throwIfCancelled(jobId);
+            trackTitle = knownTitle || streamed.title || `Video ${i + 1} (${fallbackName})`;
+            trackTitles[i] = trackTitle;
+            const safeName = sanitizeFilename(`${String(i + 1).padStart(3, "0")}_${trackTitle}`);
+            outputMp3 = join(jobDir, `${jobId}_multi${i}_${safeName}.mp3`);
+            moveFileCrossDevice(streamedTemp, outputMp3);
+            streamedTemp = "";
+            sourceRecord = makeSourceSizeRecord(outputMp3, streamed.bytes, streamed.sourceFormat);
+          } else {
+            rawFile = await downloadSingleSmart(
+              jobId,
+              sourceUrl,
+              rawTemplate,
+              downloadServer,
+              undefined,
+              { skipStreaming: true, audioLanguage },
+            );
+            throwIfCancelled(jobId);
+            const capturedTitle = takeDownloadedTitle(rawTemplate)
+              || (isDirectMediaUrl(sourceUrl) || isSoundCloudUrl(sourceUrl)
+                ? await fetchTitle(sourceUrl)
+                : "");
+            trackTitle = knownTitle || capturedTitle || `Video ${i + 1} (${fallbackName})`;
+            trackTitles[i] = trackTitle;
+            const safeName = sanitizeFilename(`${String(i + 1).padStart(3, "0")}_${trackTitle}`);
+            outputMp3 = join(jobDir, `${jobId}_multi${i}_${safeName}.mp3`);
+            // Keep .mp3 as the final extension so FFmpeg can select the MP3 muxer.
+            // The separate .part segment still makes incomplete output easy to clean.
+            const partialMp3 = outputMp3.replace(/\.mp3$/i, ".part.mp3");
+            sourceRecord = await convertToMp3(jobId, rawFile, partialMp3, job);
+            renameSync(partialMp3, outputMp3);
+            safeUnlink(rawFile);
+            rawFile = "";
+          }
           processingStats = mergeSourceSize(processingStats, sourceRecord);
-          renameSync(partialMp3, outputMp3);
-          safeUnlink(rawFile);
-          rawFile = "";
         }, 2, 2000, trackTitle),
         TRACK_TIMEOUT_MS,
         trackTitle,
@@ -2449,6 +2747,7 @@ async function runMultiUrlConversion(
     } catch (err: any) {
       if (err?.message === "Cancelled" || activeJobs.get(jobId)?.cancelled) throw err;
       safeUnlink(rawFile);
+      safeUnlink(streamedTemp);
       failed++;
       const reason = String(err?.message ?? err ?? "Unknown error").replace(/\s+/g, " ").slice(0, 220);
       failedItems.set(i, { index: i, title: trackTitle, url: sourceUrl, error: reason });
@@ -2783,13 +3082,31 @@ async function runConversionNow(jobId: number, downloadServer = "auto", audioLan
           try {
             await withTrackTimeout(
               withRetry(async () => {
-                rawFile = await downloadSingleSmart(jobId, item.entry.url, rawTemplate, downloadServer, undefined, { skipStreaming: true, audioLanguage });
-                throwIfCancelled(jobId);
-                trackTitles[i] = takeDownloadedTitle(rawTemplate) || trackTitles[i];
-                const sourceRecord = await convertToMp3(jobId, rawFile, partialMp3, job);
-                processingStats = mergeSourceSize(processingStats, sourceRecord);
-                renameSync(partialMp3, outputMp3);
-                safeUnlink(rawFile);
+                if (isYouTubeUrl(item.entry.url)) {
+                  // Download and encode through in-memory pipes: no source file.
+                  const streamed = await streamYtDlpToMp3(
+                    jobId,
+                    item.entry.url,
+                    outputMp3,
+                    job,
+                    buildYouTubeAudioFormat(audioLanguage ?? "original"),
+                  );
+                  throwIfCancelled(jobId);
+                  trackTitles[i] = streamed.title || trackTitles[i];
+                  processingStats = mergeSourceSize(
+                    processingStats,
+                    makeSourceSizeRecord(outputMp3, streamed.bytes, streamed.sourceFormat),
+                  );
+                } else {
+                  rawFile = await downloadSingleSmart(jobId, item.entry.url, rawTemplate, downloadServer, undefined, { skipStreaming: true, audioLanguage });
+                  throwIfCancelled(jobId);
+                  trackTitles[i] = takeDownloadedTitle(rawTemplate) || trackTitles[i];
+                  const sourceRecord = await convertToMp3(jobId, rawFile, partialMp3, job);
+                  processingStats = mergeSourceSize(processingStats, sourceRecord);
+                  renameSync(partialMp3, outputMp3);
+                  safeUnlink(rawFile);
+                  rawFile = "";
+                }
                 throwIfCancelled(jobId);
                 mp3Files[i] = outputMp3;
                 completedItems.add(i);
@@ -2911,44 +3228,80 @@ async function runConversionNow(jobId: number, downloadServer = "auto", audioLan
 
       // Fallback / direct path: yt-dlp
       await db.update(conversionsTable)
-        .set({ statusLabel: "Fetching video info..." })
+        .set({ statusLabel: isYouTubeUrl(sourceUrl) ? "Streaming & converting..." : "Fetching video info..." })
         .where(eq(conversionsTable.id, jobId));
 
-      const rawTemplate = join(jobUploadsDir(job), `${jobId}_raw.%(ext)s`);
+      let finalMp3: string;
+      let sourceRecord: SourceSizeRecord;
+      let fetchedTitle = "";
+      let rawFile = "";
+      if (isYouTubeUrl(sourceUrl)) {
+        // Download and encode in one pipe; the source never touches disk.
+        const streamTemp = join(jobUploadsDir(job), `${jobId}_stream.mp3`);
+        const streamed = await streamYtDlpToMp3(
+          jobId,
+          sourceUrl,
+          streamTemp,
+          job,
+          buildYouTubeAudioFormat(audioLanguage ?? "original"),
+          (pct) => {
+            db.update(conversionsTable)
+              .set({ statusLabel: `Streaming & converting... ${Math.round(pct)}%`, progress: Math.round(5 + pct * 0.9) })
+              .where(eq(conversionsTable.id, jobId))
+              .coalesce(`conversion:${jobId}`)
+              .catch(() => {});
+          },
+        );
+        throwIfCancelled(jobId);
+        fetchedTitle = job.title || streamed.title || "";
+        const videoTitle = fetchedTitle || `audio_${jobId}`;
+        const [currentJob] = await db.select({ title: conversionsTable.title })
+          .from(conversionsTable)
+          .where(eq(conversionsTable.id, jobId));
+        const outputTitle = currentJob?.title || videoTitle;
+        await db.update(conversionsTable)
+          .set({ title: outputTitle, status: "converting", statusLabel: "Finalizing MP3...", progress: 96 })
+          .where(eq(conversionsTable.id, jobId));
+        finalMp3 = await conversionOutputPath(job, outputTitle);
+        moveFileCrossDevice(streamTemp, finalMp3);
+        sourceRecord = makeSourceSizeRecord(finalMp3, streamed.bytes, streamed.sourceFormat);
+      } else {
+        const rawTemplate = join(jobUploadsDir(job), `${jobId}_raw.%(ext)s`);
 
-      const rawFile = await downloadSingleSmart(jobId, sourceUrl, rawTemplate, downloadServer, (pct, statusMsg) => {
-        const label = statusMsg && pct <= 0 ? statusMsg : `Downloading... ${Math.round(pct)}%`;
-        db.update(conversionsTable)
-          .set({ statusLabel: label, progress: Math.round(Math.max(0, pct) * 0.6) })
-          .where(eq(conversionsTable.id, jobId))
-          .coalesce(`conversion:${jobId}`)
-          .catch(() => {});
-      }, { audioLanguage });
+        rawFile = await downloadSingleSmart(jobId, sourceUrl, rawTemplate, downloadServer, (pct, statusMsg) => {
+          const label = statusMsg && pct <= 0 ? statusMsg : `Downloading... ${Math.round(pct)}%`;
+          db.update(conversionsTable)
+            .set({ statusLabel: label, progress: Math.round(Math.max(0, pct) * 0.6) })
+            .where(eq(conversionsTable.id, jobId))
+            .coalesce(`conversion:${jobId}`)
+            .catch(() => {});
+        }, { audioLanguage });
 
-      throwIfCancelled(jobId);
-      const fetchedTitle = job.title
-        || takeDownloadedTitle(rawTemplate)
-        || (isDirectMediaUrl(sourceUrl) || isSoundCloudUrl(sourceUrl)
-          ? await fetchTitle(sourceUrl)
-          : "");
-      const videoTitle = fetchedTitle || `audio_${jobId}`;
-       const [currentJob] = await db.select({ title: conversionsTable.title })
-         .from(conversionsTable)
-         .where(eq(conversionsTable.id, jobId));
-       const outputTitle = currentJob?.title || videoTitle;
-      await db.update(conversionsTable)
-         .set({ title: outputTitle, status: "converting", statusLabel: "Converting to MP3...", progress: 62 })
-        .where(eq(conversionsTable.id, jobId));
+        throwIfCancelled(jobId);
+        fetchedTitle = job.title
+          || takeDownloadedTitle(rawTemplate)
+          || (isDirectMediaUrl(sourceUrl) || isSoundCloudUrl(sourceUrl)
+            ? await fetchTitle(sourceUrl)
+            : "");
+        const videoTitle = fetchedTitle || `audio_${jobId}`;
+        const [currentJob] = await db.select({ title: conversionsTable.title })
+          .from(conversionsTable)
+          .where(eq(conversionsTable.id, jobId));
+        const outputTitle = currentJob?.title || videoTitle;
+        await db.update(conversionsTable)
+          .set({ title: outputTitle, status: "converting", statusLabel: "Converting to MP3...", progress: 62 })
+          .where(eq(conversionsTable.id, jobId));
 
-      const finalMp3 = await conversionOutputPath(job, outputTitle);
+        finalMp3 = await conversionOutputPath(job, outputTitle);
 
-      const sourceRecord = await convertToMp3(jobId, rawFile, finalMp3, job, (frac) => {
-        db.update(conversionsTable)
-          .set({ statusLabel: `Converting... ${Math.round(frac * 100)}%`, progress: Math.round(62 + frac * 36) })
-          .where(eq(conversionsTable.id, jobId))
-          .coalesce(`conversion:${jobId}`)
-          .catch(() => {});
-      });
+        sourceRecord = await convertToMp3(jobId, rawFile, finalMp3, job, (frac) => {
+          db.update(conversionsTable)
+            .set({ statusLabel: `Converting... ${Math.round(frac * 100)}%`, progress: Math.round(62 + frac * 36) })
+            .where(eq(conversionsTable.id, jobId))
+            .coalesce(`conversion:${jobId}`)
+            .catch(() => {});
+        });
+      }
 
       throwIfCancelled(jobId);
 

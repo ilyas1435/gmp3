@@ -34,7 +34,7 @@ const audio = (format_id, language, language_preference) => ({
   language, language_preference, abr: 24, filesize: 2400,
 });
 
-test("YouTube client selection stays with yt-dlp defaults even with cookies", () => {
+test("YouTube never pins a player client just because cookies are configured", () => {
   const source = readFileSync(new URL("../src/routes/conversions.ts", import.meta.url), "utf8");
   assert.doesNotMatch(source, /youtubeCookieClientArgs|player_client=/);
   assert.match(source, /jsRuntimeArgs[\s\S]*?--js-runtimes[\s\S]*?node/);
@@ -47,6 +47,24 @@ test("YouTube uses one native smallest-audio attempt without guest or larger-sou
   assert.doesNotMatch(path, /--no-cookies|bestaudio|buildYouTubeVideoAudioFormat|runYouTubeAudioAttempts|downloadWithIncompleteReadFallback/);
   // Now prioritizes 139 (48k AAC) then 140 (130k AAC) for smaller/faster decode
   assert.match(buildYouTubeAudioFormat("original"), /^139\/140\//);
+});
+
+test("YouTube audio streams from yt-dlp into ffmpeg without a source temp file", () => {
+  const source = readFileSync(new URL("../src/routes/conversions.ts", import.meta.url), "utf8");
+  const start = source.indexOf("async function streamYtDlpToMp3Attempt(");
+  const end = source.indexOf("const ARCHIVE_MEDIA_EXTS", start);
+  assert.ok(start >= 0 && end > start);
+  const block = source.slice(start, end);
+  assert.match(block, /"-o", "-"/);
+  assert.match(block, /"-i", "pipe:0"/);
+  assert.match(block, /"-f", "mp3"/);
+  assert.match(block, /"pipe:1"/);
+  // Try anonymously first (139 is hidden when an account session is used),
+  // then retry with cookies only when the video needs a signed-in session.
+  assert.match(block, /"--no-cookies"/);
+  assert.match(block, /shouldRetryYouTubeWithCookies/);
+  assert.match(block, /onProgress, false\)/);
+  assert.match(block, /onProgress, true\)/);
 });
 
 test("size-first sorting picks tiny audio rather than a larger high-quality stream", () => {
@@ -158,13 +176,14 @@ test("a requested dub still refuses an unmarked source when its language is miss
   );
 });
 
-test("every selected-language selector ends in original-only filters with no global fallback", () => {
+test("every selected-language selector keeps m4a priority and original-only fallback", () => {
   const selector = buildYouTubeAudioFormat("ar");
   assert.equal(
     selector,
-    "worstaudio[language^=ar]/worstaudio[language_preference=10]",
+    "139[language^=ar]/140[language^=ar]/worstaudio[language^=ar]/worstaudio[language_preference=10]",
   );
-  assert.doesNotMatch(selector, /(?:^|\/)(?:139|233)(?:\/|$)/);
+  // A bare 139 would override the requested language with the original track.
+  assert.doesNotMatch(selector, /(?:^|\/)139(?:\/|$)/);
   assert.doesNotMatch(selector, /(?:^|\/)best(?:\[|$)/);
   assert.doesNotMatch(selector, /language_preference[><]0/);
 });
@@ -213,8 +232,8 @@ test("higher-quality audio recovery explicitly uses bestaudio with m4a priority 
   // For bestaudio with "original", we prioritize format 140 (m4a/AAC 130k) over other codecs because
   // AAC decodes faster in FFmpeg than Opus, and the final MP3 re-encode makes
   // source quality differences negligible at our target bitrates.
-  // For specific language requests, we don't prepend m4a formats since the user
-  // explicitly requested a specific language track.
-  assert.equal(buildYouTubeAudioFormat("ar", "bestaudio"), "bestaudio[language^=ar]/bestaudio[language_preference=10]");
+  // For specific language requests, m4a formats stay language-filtered so the
+  // requested dub is never replaced by the original track.
+  assert.equal(buildYouTubeAudioFormat("ar", "bestaudio"), "140[language^=ar]/bestaudio[language^=ar]/bestaudio[language_preference=10]");
   assert.equal(buildYouTubeAudioFormat("original", "bestaudio"), "140/bestaudio[language_preference=10]/bestaudio[language_preference=5]/bestaudio");
 });

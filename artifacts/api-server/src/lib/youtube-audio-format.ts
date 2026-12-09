@@ -41,7 +41,11 @@ export function buildYouTubeAudioFormat(language: string | null | undefined, pre
   if (!LANGUAGE_TAG.test(requested)) {
     throw new Error(`Unsupported YouTube audio language: ${language}`);
   }
+  // Keep the small m4a formats reachable for a requested dub, but only when
+  // the stream actually carries that language tag. A bare `139` would silently
+  // override the user's language choice with the original track.
   return [
+    ...m4aPriority.map((id) => `${id}[language^=${requested}]`),
     ...audioChoices(`language^=${requested}`, preference),
     ...originalOnly,
   ].join("/");
