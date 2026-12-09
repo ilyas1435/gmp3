@@ -2208,6 +2208,8 @@ async function streamYtDlpToMp3Attempt(
   let ffStderrTail = "";
   let ff: ReturnType<typeof spawn> | undefined;
   let ytdlp: ReturnType<typeof spawn> | undefined;
+  let transfer: Promise<void> = Promise.resolve();
+  let write: Promise<void> = Promise.resolve();
 
   try {
     // Acquire the FFmpeg permit before starting the download, so a queued
@@ -2267,8 +2269,8 @@ async function streamYtDlpToMp3Attempt(
 
     const fileStream = createWriteStream(partialOutput);
     let pipelineError: unknown;
-    const transfer = pipeline(ytdlp.stdout, ff.stdin).catch((error) => { pipelineError ??= error; });
-    const write = pipeline(ff.stdout, fileStream).catch((error) => { pipelineError ??= error; });
+    transfer = pipeline(ytdlp.stdout, ff.stdin).catch((error) => { pipelineError ??= error; });
+    write = pipeline(ff.stdout, fileStream).catch((error) => { pipelineError ??= error; });
 
     let processError: unknown;
     try {
@@ -2305,6 +2307,8 @@ async function streamYtDlpToMp3Attempt(
   } catch (error) {
     try { ytdlp?.kill("SIGTERM"); } catch { /* already gone */ }
     try { ff?.kill("SIGTERM"); } catch { /* already gone */ }
+    // Let both pipe ends close before a cookie retry reuses the same paths.
+    await Promise.allSettled([transfer, write]);
     safeUnlink(partialOutput);
     // eslint-disable-next-line no-console
     console.log(
