@@ -2148,9 +2148,11 @@ function lastFfmpegErrorLine(stderrTail: string): string {
 
 /**
  * Download a single YouTube audio stream and encode it at the same time:
- * yt-dlp stdout -> ffmpeg stdin -> ffmpeg stdout -> `.part.mp3`.
- * No intermediate media file is ever written, so the download and the MP3
- * encoder overlap instead of competing for disk I/O.
+ * yt-dlp stdout -> ffmpeg stdin, with ffmpeg writing `.part.mp3` itself.
+ * No intermediate source media file is ever written, so the download and
+ * the MP3 encoder overlap instead of competing for disk I/O. The output
+ * must be a seekable file (never a pipe) so the MP3 muxer can seek back
+ * at the trailer and write the Xing header — see the ffArgs comment.
  */
 async function streamYtDlpToMp3Attempt(
   jobId: number,
@@ -2174,9 +2176,13 @@ async function streamYtDlpToMp3Attempt(
     "-ac", job.channels === 1 ? "1" : "2",
     ...getFfmpegBitrateArgs(job.bitrate, job.bitrateType),
     ...ffmpegEncoderArgs(),
-    // A pipe has no filename, so the muxer must be explicit.
-    "-f", "mp3",
-    "pipe:1",
+    // Seekable file output is load-bearing: at the trailer the MP3 muxer
+    // seeks back and finalizes the Xing header (frame count + TOC seek
+    // table). Encoding VBR to a pipe skips that header entirely, so
+    // players that don't scan the file mis-estimate the duration from
+    // the first frame's bitrate and seeking lands past EOF (stock phone
+    // players stop; VLC & co. work because they rescan every frame).
+    "-y", partialOutput,
   ];
   const ytArgs = [
     "--no-playlist",
@@ -2209,16 +2215,18 @@ async function streamYtDlpToMp3Attempt(
   let ff: ReturnType<typeof spawn> | undefined;
   let ytdlp: ReturnType<typeof spawn> | undefined;
   let transfer: Promise<void> = Promise.resolve();
-  let write: Promise<void> = Promise.resolve();
 
   try {
     // Acquire the FFmpeg permit before starting the download, so a queued
     // conversion cannot stall yt-dlp on a full stdout pipe.
     ff = await spawnFfmpegLimited(jobId, ffArgs);
     ytdlp = registerProc(jobId, runYtDlp(ytArgs, useCookies ? [] : ["--no-cookies"]));
-    if (!ff.stdin || !ff.stdout || !ytdlp.stdout) {
+    if (!ff.stdin || !ytdlp.stdout) {
       throw new Error("Streaming pipes are unavailable");
     }
+    // FFmpeg writes the MP3 to partialOutput itself now; drain (discard)
+    // its stdout so an unexpected write there can never block it.
+    ff.stdout?.resume();
 
     ytdlp.stdout.on("data", (chunk: Buffer) => { downloadedBytes += chunk.length; });
     ytdlp.stderr?.on("data", (chunk: Buffer) => {
@@ -2267,10 +2275,8 @@ async function streamYtDlpToMp3Attempt(
       proc.once("error", (error) => finish(() => reject(error)));
     });
 
-    const fileStream = createWriteStream(partialOutput);
     let pipelineError: unknown;
     transfer = pipeline(ytdlp.stdout, ff.stdin).catch((error) => { pipelineError ??= error; });
-    write = pipeline(ff.stdout, fileStream).catch((error) => { pipelineError ??= error; });
 
     let processError: unknown;
     try {
@@ -2281,10 +2287,10 @@ async function streamYtDlpToMp3Attempt(
     if (processError) {
       try { ytdlp.kill("SIGTERM"); } catch { /* already gone */ }
       try { ff.kill("SIGTERM"); } catch { /* already gone */ }
-      await Promise.allSettled([transfer, write]);
+      await Promise.allSettled([transfer]);
       throw processError;
     }
-    await Promise.all([transfer, write]);
+    await transfer;
     if (pipelineError) throw pipelineError;
     if (!isNonEmptyFile(partialOutput)) throw new Error("FFmpeg produced an empty MP3 stream");
 
@@ -2307,8 +2313,8 @@ async function streamYtDlpToMp3Attempt(
   } catch (error) {
     try { ytdlp?.kill("SIGTERM"); } catch { /* already gone */ }
     try { ff?.kill("SIGTERM"); } catch { /* already gone */ }
-    // Let both pipe ends close before a cookie retry reuses the same paths.
-    await Promise.allSettled([transfer, write]);
+    // Let the pipe close before a cookie retry reuses the same paths.
+    await Promise.allSettled([transfer]);
     safeUnlink(partialOutput);
     // eslint-disable-next-line no-console
     console.log(

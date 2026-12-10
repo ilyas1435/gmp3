@@ -57,8 +57,12 @@ test("YouTube audio streams from yt-dlp into ffmpeg without a source temp file",
   const block = source.slice(start, end);
   assert.match(block, /"-o", "-"/);
   assert.match(block, /"-i", "pipe:0"/);
-  assert.match(block, /"-f", "mp3"/);
-  assert.match(block, /"pipe:1"/);
+  // The MP3 must go to the seekable .part file, never to a pipe: a pipe
+  // can't seek back, so the muxer never writes the Xing header and
+  // players that don't rescan the file (stock phone players) can't seek.
+  assert.match(block, /"-y", partialOutput/);
+  assert.doesNotMatch(block, /"pipe:1"/);
+  assert.doesNotMatch(block, /pipeline\(ff\.stdout/);
   // Try anonymously first (139 is hidden when an account session is used),
   // then retry with cookies only when the video needs a signed-in session.
   assert.match(block, /"--no-cookies"/);
