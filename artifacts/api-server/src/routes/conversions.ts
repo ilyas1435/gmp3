@@ -219,13 +219,17 @@ export function setFfmpegSettings(settings: FfmpegSettings): void {
   }
 }
 
-// Input-side flags that reduce CPU and log churn. `-analyzeduration 0` must
+// Input-side flags that reduce CPU and log churn. `-analyzeduration` must
 // come before `-i`; compact `-progress` output replaces verbose periodic stats
 // while still letting the job report conversion progress.
+// Note: `-analyzeduration 0` breaks some container formats (e.g., Facebook
+// Reels' fragmented MP4) that need minimal analysis to detect streams.
+// Use 1 second (1000000 microseconds) as a compromise between speed and
+// compatibility—still 5x faster than ffmpeg's default 5-second analysis.
 function ffmpegInputArgs(progressTarget: "pipe:1" | "pipe:2" | null = "pipe:1"): string[] {
   if (!ffmpegSettings.ffmpegLowCpuMode) return [];
   return [
-    "-nostats", "-loglevel", "error", "-analyzeduration", "0",
+    "-nostats", "-loglevel", "error", "-analyzeduration", "1000000",
     ...(progressTarget ? ["-progress", progressTarget] : []),
   ];
 }
@@ -1251,6 +1255,18 @@ function buildAtempoChain(speed: number): string {
 
 // ─── yt-dlp wrappers ─────────────────────────────────────────────────────────
 
+// Hard-kill a probe process that overruns its budget. Without this a slow or
+// hung yt-dlp (e.g. Archive.org metadata) leaks forever: the playlist-info
+// endpoint's Promise.race timeout only stops waiting, it never killed the
+// child, and runConversionNow awaited probes with no cap at all. Returns a
+// disarm function to clear the timer when the process exits on its own.
+function armProbeKillTimer(proc: ReturnType<typeof spawn>, ms: number): () => void {
+  const timer = setTimeout(() => {
+    try { proc.kill("SIGTERM"); } catch { /* already gone */ }
+  }, ms);
+  return () => clearTimeout(timer);
+}
+
 async function fetchTitle(url: string): Promise<string> {
   if (isSoundCloudUrl(url)) {
     const metadata = await fetchSoundCloudJson(url);
@@ -1263,11 +1279,12 @@ async function fetchTitle(url: string): Promise<string> {
   }
   return new Promise((resolve) => {
     const proc = runYtDlp(["--no-playlist", "--no-warnings", "--no-check-formats", "--print", "%(title)s", url]);
+    const disarm = armProbeKillTimer(proc, 15_000);
     let out = "";
     proc.stdout?.on("data", (chunk: Buffer) => { out += chunk.toString(); });
     proc.stderr?.on("data", () => {});
-    proc.on("close", () => resolve(out.trim().split("\n")[0] ?? ""));
-    proc.on("error", () => resolve(""));
+    proc.on("close", () => { disarm(); resolve(out.trim().split("\n")[0] ?? ""); });
+    proc.on("error", () => { disarm(); resolve(""); });
   });
 }
 
@@ -1283,19 +1300,21 @@ function fetchSoundCloudJson(
       "--dump-single-json",
       url,
     ]);
+    const disarm = armProbeKillTimer(proc, 25_000);
     const chunks: Buffer[] = [];
     proc.stdout?.on("data", (chunk: Buffer | string) => {
       chunks.push(typeof chunk === "string" ? Buffer.from(chunk, "utf8") : Buffer.from(chunk));
     });
     proc.stderr?.on("data", () => {});
     proc.on("close", (code) => {
+      disarm();
       if (code !== 0) {
         resolve(undefined);
         return;
       }
       resolve(parseSoundCloudJsonOutput(Buffer.concat(chunks).toString("utf8")));
     });
-    proc.on("error", () => resolve(undefined));
+    proc.on("error", () => { disarm(); resolve(undefined); });
   });
 }
 
@@ -1648,7 +1667,8 @@ async function convertToMp3(
         reject(new Error("This file has no audio track, so there is nothing to convert to MP3."));
         return;
       }
-      reject(new Error(`ffmpeg exited with code ${code}`));
+      const detail = lastFfmpegErrorLine(stderrTail);
+      reject(new Error(detail ? `ffmpeg exited with code ${code}: ${detail}` : `ffmpeg exited with code ${code}`));
     });
     ff.on("error", reject);
     });
@@ -1691,16 +1711,22 @@ async function detectPlaylistEntries(
       url,
     ]);
     let output = "";
+    // Match the playlist-info endpoint's 25s budget: killing the probe here
+    // (instead of only racing it in the route) keeps timed-out scans from
+    // leaking orphan yt-dlp processes, and caps the uncapped re-detection in
+    // runConversionNow. Entries already printed are still parsed on close.
+    const disarm = armProbeKillTimer(proc, 25_000);
     proc.stdout?.on("data", (c: Buffer) => { output += c.toString(); });
 
     proc.on("close", () => {
+      disarm();
       // JSON-per-line is robust against tabs/newlines inside titles; a
       // tab-delimited `--print` shifts fields and feeds titles to yt-dlp as URLs.
       const entries = parseFlatPlaylistJson(output);
       resolve(entries.length > 0 ? entries : null);
     });
 
-    proc.on("error", () => resolve(null));
+    proc.on("error", () => { disarm(); resolve(null); });
   });
 }
 
@@ -1708,14 +1734,16 @@ async function detectPlaylistEntries(
 async function fetchPlaylistTitleViaYtDlp(url: string): Promise<string | undefined> {
   return new Promise((resolve) => {
     const proc = runYtDlp(["--flat-playlist", "--no-playlist-items", "--no-warnings", "--no-check-formats", "--print", "%(playlist_title)s", url]);
+    const disarm = armProbeKillTimer(proc, 25_000);
     let output = "";
     proc.stdout?.on("data", (c: Buffer) => { output += c.toString(); });
     proc.stderr?.on("data", () => {});
     proc.on("close", () => {
+      disarm();
       const title = output.trim().split("\n")[0]?.trim();
       resolve(title && title !== "NA" && title !== "None" ? title : undefined);
     });
-    proc.on("error", () => resolve(undefined));
+    proc.on("error", () => { disarm(); resolve(undefined); });
   });
 }
 
@@ -1830,6 +1858,10 @@ async function detectPublicUploads(channelId: string, limit: number): Promise<Pl
 async function detectPlaylistEntriesSmart(url: string): Promise<PlaylistMeta | null> {
   // A direct media file can never be a playlist; skip yt-dlp's page probe.
   if (isDirectMediaUrl(url)) return null;
+  // ZIP/RAR/7z archives are converted by runArchiveConversion, never expanded
+  // as playlists. Probing yt-dlp against a binary archive only burns the
+  // playlist-info timeout budget (the "download from archive" hang).
+  if (isArchiveUrl(url)) return null;
   // Audiomack songs are resolved through the app's OAuth client because
   // yt-dlp's extractor targets a retired API endpoint. Never probe as playlist.
   if (parseAudiomackSongUrl(url)) return null;

@@ -145,7 +145,10 @@ export function usePlaylistInfo() {
       limit?: number;
     }) => {
       const ctrl = new AbortController();
-      const timer = setTimeout(() => ctrl.abort(), 20_000); // 20s client timeout
+      // Must outwait the server's 25s scan cap: it always responds (with a
+      // fallback) at 25s, so a shorter client timeout only made slow-but-valid
+      // scans (e.g. Archive.org) fail client-side first.
+      const timer = setTimeout(() => ctrl.abort(), 35_000); // 35s client timeout
       try {
         const params = new URLSearchParams({ url });
         if (channelSort) params.set("channelSort", channelSort);

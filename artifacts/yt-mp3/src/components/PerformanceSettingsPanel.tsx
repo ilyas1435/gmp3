@@ -198,7 +198,7 @@ export function PerformanceSettingsPanel() {
             <div className="flex items-center justify-between gap-3 rounded-lg border border-border/60 bg-muted/30 px-3 py-2">
               <p className="min-w-0 text-[10px] leading-4 text-muted-foreground">
                 Adds <code className="font-mono">-nostats</code>, <code className="font-mono">-loglevel error</code>,{" "}
-                <code className="font-mono">-analyzeduration 0</code>, <code className="font-mono">-vn</code>,{" "}
+                <code className="font-mono">-analyzeduration 1000000</code>, <code className="font-mono">-vn</code>,{" "}
                 <code className="font-mono">-sn</code> and <code className="font-mono">-dn</code>.
               </p>
               <button
