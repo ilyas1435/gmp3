@@ -72,6 +72,7 @@ import {
 } from "../lib/soundcloud-metadata";
 import { getDiskSpaceMetrics, getFilesystemDiskSpaceMetrics } from "../lib/disk-space";
 import { createNamedZipAtomically } from "../lib/zip-archive";
+import { sanitizeDownloadFilename, sanitizeFilename } from "../lib/filename";
 
 const router: IRouter = Router();
 const execFileAsync = promisify(execFile);
@@ -804,22 +805,6 @@ function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-}
-
-function sanitizeFilename(name: string): string {
-  return name
-    .replace(/[<>:"/\\|?*\x00-\x1f]/g, "")
-    .replace(/\s+/g, "_")
-    .slice(0, 180)
-    .trim() || "audio";
-}
-
-function sanitizeDownloadFilename(name: string): string {
-  return name
-    .replace(/[<>:"/\\|?*\x00-\x1f]/g, "")
-    .replace(/\s+/g, " ")
-    .slice(0, 180)
-    .trim() || "audio";
 }
 
 /**

@@ -8,6 +8,23 @@ export interface PlaylistRetryChildState {
   retryOfItemIndex: number | null;
 }
 
+// Local copy of the byte-aware truncation in ./filename.ts (kept in sync
+// manually): this module is imported directly by tests under
+// --experimental-strip-types, which cannot resolve extensionless imports.
+const utf8Encoder = new TextEncoder();
+
+function truncateTitleToBytes(value: string, maxBytes: number): string {
+  let bytes = 0;
+  let units = 0;
+  for (const ch of value) {
+    const size = utf8Encoder.encode(ch).length;
+    if (bytes + size > maxBytes) break;
+    bytes += size;
+    units += ch.length;
+  }
+  return value.slice(0, units);
+}
+
 export function playlistTrackFilename(
   operationId: number,
   zeroBasedIndex: number,
@@ -19,7 +36,11 @@ export function playlistTrackFilename(
   if (!Number.isInteger(zeroBasedIndex) || zeroBasedIndex < 0) {
     throw new Error("Playlist item index must be a non-negative integer");
   }
-  return `${operationId}_${String(zeroBasedIndex + 1).padStart(3, "0")}_${sanitizedTitle}.mp3`;
+  const prefix = `${operationId}_${String(zeroBasedIndex + 1).padStart(3, "0")}_`;
+  // Keep the whole component within the 255-byte filesystem limit,
+  // reserving room for ".mp3" plus ffmpeg's ".part.mp3" intermediate.
+  const titleBudget = Math.max(0, 255 - utf8Encoder.encode(prefix).length - ".part.mp3".length);
+  return `${prefix}${truncateTitleToBytes(sanitizedTitle, titleBudget)}.mp3`;
 }
 
 export function reconcilePlaylistRetryState(

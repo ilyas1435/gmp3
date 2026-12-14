@@ -32,6 +32,7 @@ import {
   type ArchiveUploadCredentials,
 } from "../lib/archive-uploader";
 import { logger } from "../lib/logger";
+import { truncateToFilenameBytes } from "../lib/filename";
 import { isStorageCleanupRunning } from "../lib/storage-cleanup-lock";
 import {
   StartArchiveUploadBody,
@@ -157,11 +158,10 @@ router.post("/archive/cancel/:jobId", async (req, res): Promise<void> => {
 
 /** Sanitize a title for use as a remote filename — keeps spaces, removes illegal chars */
 function safeRemoteName(title: string, ext: string): string {
-  const clean = title
+  const clean = truncateToFilenameBytes(title
     .replace(/[<>:"/\\|?*\x00-\x1f]/g, "_")
     .replace(/\s+/g, " ")
-    .trim()
-    .slice(0, 180) || "audio";
+    .trim()) || "audio";
   return `${clean}${ext}`;
 }
 

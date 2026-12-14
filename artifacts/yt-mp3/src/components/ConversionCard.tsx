@@ -457,11 +457,26 @@ export const ConversionCard = memo(function ConversionCard({
   );
 });
 
+// Mirror of the server's byte-aware truncation (lib/filename.ts):
+// filesystems cap filenames at 255 BYTES, so Arabic/emoji titles must be
+// truncated by UTF-8 bytes, not characters, to match the server's naming.
+function truncateToFilenameBytes(value: string, maxBytes = 180): string {
+  const encoder = new TextEncoder();
+  let bytes = 0;
+  let units = 0;
+  for (const ch of value) {
+    const size = encoder.encode(ch).length;
+    if (bytes + size > maxBytes) break;
+    bytes += size;
+    units += ch.length;
+  }
+  return value.slice(0, units);
+}
+
 function playlistMissingFilename(operationId: number, index: number, title: string): string {
-  const sanitizedTitle = title
+  const sanitizedTitle = truncateToFilenameBytes(title
     .replace(/[<>:"/\\|?*\x00-\x1f]/g, "")
-    .replace(/\s+/g, "_")
-    .slice(0, 180)
+    .replace(/\s+/g, "_"))
     .trim() || "audio";
   return `${operationId}_${String(index + 1).padStart(3, "0")}_${sanitizedTitle}.mp3`;
 }
