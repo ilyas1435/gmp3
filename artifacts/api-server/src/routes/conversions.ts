@@ -289,23 +289,77 @@ interface ActiveJob {
 const activeJobs = new Map<number, ActiveJob>();
 const checkpointTails = new Map<number, Promise<void>>();
 
-function registerProc(jobId: number, proc: ReturnType<typeof spawn>): ReturnType<typeof spawn> {
+// Per-track scopes let a track timeout kill only that track's yt-dlp/ffmpeg
+// children (and abort its FFmpeg-permit waits and fetches). Without this, a
+// timed-out track's orphan processes kept running — holding FFmpeg permits
+// and saturating the CPU — so every following track stalled and timed out
+// too, in a cascade.
+const scopedProcs = new Map<string, Set<ReturnType<typeof spawn>>>();
+const scopedAborters = new Map<string, Set<AbortController>>();
+
+function killTrackScope(scope: string): void {
+  for (const proc of scopedProcs.get(scope) ?? []) {
+    try { proc.kill("SIGTERM"); } catch { /* already gone */ }
+  }
+  // Escalate if anything ignores SIGTERM, so a wedged child can never hold
+  // an FFmpeg permit (or the CPU) forever.
+  const killTimer = setTimeout(() => {
+    for (const proc of scopedProcs.get(scope) ?? []) {
+      try { proc.kill("SIGKILL"); } catch { /* already gone */ }
+    }
+  }, 3000);
+  killTimer.unref?.();
+  for (const ctrl of scopedAborters.get(scope) ?? []) {
+    try { ctrl.abort(); } catch { /* already aborted */ }
+  }
+}
+
+function registerProc(jobId: number, proc: ReturnType<typeof spawn>, scope?: string): ReturnType<typeof spawn> {
   const job = activeJobs.get(jobId);
   if (job) {
     job.procs.add(proc);
     proc.on("close", () => job.procs.delete(proc));
   }
+  if (scope) {
+    let scopedSet = scopedProcs.get(scope);
+    if (!scopedSet) {
+      scopedSet = new Set();
+      scopedProcs.set(scope, scopedSet);
+    }
+    scopedSet.add(proc);
+    proc.on("close", () => {
+      scopedSet.delete(proc);
+      if (scopedSet.size === 0) scopedProcs.delete(scope);
+    });
+  }
   return proc;
 }
 
-function registerAborter(jobId: number): AbortController {
+function registerAborter(jobId: number, scope?: string): AbortController {
   const ctrl = new AbortController();
+  if (scope) {
+    let set = scopedAborters.get(scope);
+    if (!set) {
+      set = new Set();
+      scopedAborters.set(scope, set);
+    }
+    set.add(ctrl);
+    return ctrl;
+  }
   const job = activeJobs.get(jobId);
   if (job) job.aborters.add(ctrl);
   return ctrl;
 }
 
-function releaseAborter(jobId: number, ctrl: AbortController): void {
+function releaseAborter(jobId: number, ctrl: AbortController, scope?: string): void {
+  if (scope) {
+    const set = scopedAborters.get(scope);
+    if (set) {
+      set.delete(ctrl);
+      if (set.size === 0) scopedAborters.delete(scope);
+    }
+    return;
+  }
   activeJobs.get(jobId)?.aborters.delete(ctrl);
 }
 
@@ -343,14 +397,14 @@ function makeFfmpegPermitRelease(): () => void {
   };
 }
 
-async function acquireFfmpegPermit(jobId: number): Promise<() => void> {
+async function acquireFfmpegPermit(jobId: number, scope?: string): Promise<() => void> {
   throwIfCancelled(jobId);
   if (activeFfmpegProcesses < ffmpegSettings.ffmpegConcurrency) {
     activeFfmpegProcesses++;
     return makeFfmpegPermitRelease();
   }
 
-  const controller = registerAborter(jobId);
+  const controller = registerAborter(jobId, scope);
   let transferredPermit: (() => void) | undefined;
   try {
     await new Promise<void>((resolve, reject) => {
@@ -375,14 +429,14 @@ async function acquireFfmpegPermit(jobId: number): Promise<() => void> {
     transferredPermit?.();
     throw error;
   } finally {
-    releaseAborter(jobId, controller);
+    releaseAborter(jobId, controller, scope);
   }
 }
 
-async function spawnFfmpegLimited(jobId: number, args: string[]): Promise<ReturnType<typeof spawn>> {
-  const releasePermit = await acquireFfmpegPermit(jobId);
+async function spawnFfmpegLimited(jobId: number, args: string[], scope?: string): Promise<ReturnType<typeof spawn>> {
+  const releasePermit = await acquireFfmpegPermit(jobId, scope);
   try {
-    const proc = registerProc(jobId, spawn("ffmpeg", args));
+    const proc = registerProc(jobId, spawn("ffmpeg", args), scope);
     proc.once("close", releasePermit);
     proc.once("error", releasePermit);
     return proc;
@@ -462,10 +516,22 @@ function isYouTubePlaylistOperation(
 
 // ─── Timeout helper for frozen tracks ────────────────────────────────────────
 
-async function withTrackTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+async function withTrackTimeout<T>(promise: Promise<T>, ms: number, label: string, scope?: string): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeoutPromise = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new Error(`Track timed out after ${Math.round(ms / 1000)}s: ${label}`)), ms);
+    timer = setTimeout(() => {
+      // Actually stop the attempt — merely abandoning the promise left orphan
+      // yt-dlp/ffmpeg processes holding permits and CPU, cascading timeouts
+      // into every later track.
+      if (scope) killTrackScope(scope);
+      // Brief grace so the killed attempt can unwind (close its pipes, unlink
+      // its .part file) before a retry starts writing the same output path.
+      const grace = setTimeout(
+        () => reject(new Error(`Track timed out after ${Math.round(ms / 1000)}s: ${label}`)),
+        1500,
+      );
+      grace.unref?.();
+    }, ms);
   });
   try {
     const result = await Promise.race([promise, timeoutPromise]);
@@ -640,6 +706,7 @@ async function downloadDirectMedia(
   url: string,
   outputPath: string,
   onProgress?: (pct: number, statusMsg?: string) => void,
+  scope?: string,
 ): Promise<string> {
   let origin = "";
   try { origin = new URL(url).origin; } catch { /* no origin */ }
@@ -669,7 +736,7 @@ async function downloadDirectMedia(
         "-o", partialPath,
         url,
       ];
-      const proc = registerProc(jobId, spawn("curl", args, { stdio: ["ignore", "ignore", "pipe"] }));
+      const proc = registerProc(jobId, spawn("curl", args, { stdio: ["ignore", "ignore", "pipe"] }), scope);
       let stderrTail = "";
       proc.stderr?.on("data", (chunk: Buffer) => {
         stderrTail = (stderrTail + chunk.toString()).slice(-2000);
@@ -1317,6 +1384,7 @@ async function downloadSingleAttempt(
   audioFormat = buildYouTubeAudioFormat("original"),
   useAria2c = true,
   formatSelection: YtDlpFormatSelection = {},
+  scope?: string,
 ): Promise<string> {
   // YouTube format fields (worstaudio, language_preference, etc.) must never be
   // sent to other extractors. Sites such as Internet Archive expose arbitrary
@@ -1373,7 +1441,7 @@ async function downloadSingleAttempt(
     };
     const downloaderArgs = useAria2c ? getAria2cArgs(isYoutube) : [];
     // Actually download each candidate; do not let a failed probe silently skip 139.
-    const dl = registerProc(jobId, runYtDlp(dlArgs, [...extraArgs, ...downloaderArgs]));
+    const dl = registerProc(jobId, runYtDlp(dlArgs, [...extraArgs, ...downloaderArgs]), scope);
     let rawFile = "";
     let sourceFormat: SourceFormatSample | undefined;
     let downloadedTitle = "";
@@ -1477,13 +1545,14 @@ async function downloadSingle(
   extraArgs: string[] = [],
   audioFormat = buildYouTubeAudioFormat("original"),
   formatSelection: YtDlpFormatSelection = {},
+  scope?: string,
 ): Promise<string> {
   // Match yt-dlp's native YouTube transfer behavior; keep aria2 for other sites.
   let useAria2c = !isYouTubeUrl(url) && isAria2cAvailable();
   let lastError: unknown;
   try {
     return await downloadSingleAttempt(
-      jobId, url, outputTemplate, onProgress, extraArgs, audioFormat, useAria2c, formatSelection,
+      jobId, url, outputTemplate, onProgress, extraArgs, audioFormat, useAria2c, formatSelection, scope,
     );
   } catch (error) {
     lastError = error;
@@ -1495,7 +1564,7 @@ async function downloadSingle(
       useAria2c = false;
       try {
         return await downloadSingleAttempt(
-          jobId, url, outputTemplate, onProgress, extraArgs, audioFormat, false, formatSelection,
+          jobId, url, outputTemplate, onProgress, extraArgs, audioFormat, false, formatSelection, scope,
         );
       } catch (nativeError) {
         lastError = nativeError;
@@ -1601,6 +1670,7 @@ async function convertToMp3(
   outputMp3: string,
   job: { bitrate: number; bitrateType: string; sampleRate: number; channels: number; speed: number },
   onProgress?: (frac: number) => void,
+  scope?: string,
 ): Promise<SourceSizeRecord> {
   const atempo = buildAtempoChain(job.speed);
   const filterArgs = atempo ? ["-filter:a", atempo] : [];
@@ -1620,7 +1690,7 @@ async function convertToMp3(
   ];
 
   const phaseStartedAt = performance.now();
-  const ff = await spawnFfmpegLimited(jobId, ffArgs);
+  const ff = await spawnFfmpegLimited(jobId, ffArgs, scope);
   const ffmpegStartedAt = performance.now();
   try {
     await new Promise<void>((resolve, reject) => {
@@ -1912,7 +1982,7 @@ async function downloadSingleSmart(
   outputTemplate: string,
   downloadServer: string,
   onProgress?: (pct: number, statusMsg?: string) => void,
-  opts: { skipStreaming?: boolean; audioLanguage?: string } = {},
+  opts: { skipStreaming?: boolean; audioLanguage?: string; scope?: string } = {},
 ): Promise<string> {
   const audioFormat = buildYouTubeAudioFormat(opts.audioLanguage ?? "original");
   const id = extractYouTubeId(url);
@@ -1975,7 +2045,7 @@ async function downloadSingleSmart(
       try {
         throwIfCancelled(jobId);
         return await downloadDirectMedia(
-          jobId, url, resolveDirectOutputPath(outputTemplate, url), onProgress,
+          jobId, url, resolveDirectOutputPath(outputTemplate, url), onProgress, opts.scope,
         );
       } catch (error) {
         if (activeJobs.get(jobId)?.cancelled || (error as Error)?.message === "Cancelled") throw error;
@@ -1986,7 +2056,7 @@ async function downloadSingleSmart(
 
   // Final fallback: plain yt-dlp (non-YouTube or all clients failed)
   try {
-    return await downloadSingle(jobId, url, outputTemplate, onProgress, [], audioFormat);
+    return await downloadSingle(jobId, url, outputTemplate, onProgress, [], audioFormat, {}, opts.scope);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     if (activeJobs.get(jobId)?.cancelled || message === "Cancelled") throw error;
@@ -2000,7 +2070,7 @@ async function downloadSingleSmart(
       if (isMediaContentType(probe.contentType)) {
         logger.info({ jobId, url, contentType: probe.contentType }, "Retrying blocked URL as a direct media download");
         return downloadDirectMedia(
-          jobId, url, resolveDirectOutputPath(outputTemplate, url), onProgress,
+          jobId, url, resolveDirectOutputPath(outputTemplate, url), onProgress, opts.scope,
         );
       }
     }
@@ -2018,6 +2088,7 @@ async function pipePipedStreamToMp3(
   job: { bitrate: number; bitrateType: string; sampleRate: number; channels: number; speed: number },
   onProgress?: (frac: number) => void,
   sourceFormat?: SourceFormatSample,
+  scope?: string,
 ): Promise<SourceSizeRecord> {
   const atempo = buildAtempoChain(job.speed);
   const filterArgs = atempo ? ["-filter:a", atempo] : [];
@@ -2035,7 +2106,7 @@ async function pipePipedStreamToMp3(
   ];
 
   const pipeStartedAt = performance.now();
-  const ctrl = registerAborter(jobId);
+  const ctrl = registerAborter(jobId, scope);
   try {
     const fetchRes = await fetch(audioUrl, {
       signal: ctrl.signal,
@@ -2045,7 +2116,7 @@ async function pipePipedStreamToMp3(
       throw new Error(`Audio CDN returned HTTP ${fetchRes.status}`);
     }
 
-    const ff = await spawnFfmpegLimited(jobId, ffArgs);
+    const ff = await spawnFfmpegLimited(jobId, ffArgs, scope);
 
     let stderrTail = "";
     ff.stderr?.on("data", (chunk: Buffer) => {
@@ -2086,7 +2157,7 @@ async function pipePipedStreamToMp3(
     safeUnlink(partialOutput);
     throw error;
   } finally {
-    releaseAborter(jobId, ctrl);
+    releaseAborter(jobId, ctrl, scope);
   }
 }
 
@@ -2179,6 +2250,7 @@ async function streamYtDlpToMp3Attempt(
   audioFormat: string,
   onProgress: ((pct: number) => void) | undefined,
   useCookies: boolean,
+  scope?: string,
 ): Promise<StreamedYtDlpResult> {
   const partialOutput = outputMp3.replace(/\.mp3$/i, ".part.mp3");
   const metaPath = `${partialOutput}.meta`;
@@ -2236,8 +2308,8 @@ async function streamYtDlpToMp3Attempt(
   try {
     // Acquire the FFmpeg permit before starting the download, so a queued
     // conversion cannot stall yt-dlp on a full stdout pipe.
-    ff = await spawnFfmpegLimited(jobId, ffArgs);
-    ytdlp = registerProc(jobId, runYtDlp(ytArgs, useCookies ? [] : ["--no-cookies"]));
+    ff = await spawnFfmpegLimited(jobId, ffArgs, scope);
+    ytdlp = registerProc(jobId, runYtDlp(ytArgs, useCookies ? [] : ["--no-cookies"]), scope);
     if (!ff.stdin || !ytdlp.stdout) {
       throw new Error("Streaming pipes are unavailable");
     }
@@ -2361,15 +2433,16 @@ export async function streamYtDlpToMp3(
   job: { bitrate: number; bitrateType: string; sampleRate: number; channels: number; speed: number },
   audioFormat: string,
   onProgress?: (pct: number) => void,
+  scope?: string,
 ): Promise<StreamedYtDlpResult> {
   const canUseCookies = _cookiesEnabled && existsSync(COOKIES_FILE);
   try {
-    return await streamYtDlpToMp3Attempt(jobId, url, outputMp3, job, audioFormat, onProgress, false);
+    return await streamYtDlpToMp3Attempt(jobId, url, outputMp3, job, audioFormat, onProgress, false, scope);
   } catch (error) {
     if (activeJobs.get(jobId)?.cancelled || (error instanceof Error && error.message === "Cancelled")) throw error;
     if (!canUseCookies || !shouldRetryYouTubeWithCookies(error)) throw error;
     logger.info({ jobId, err: (error as Error).message }, "Anonymous YouTube download failed, retrying with cookies");
-    return streamYtDlpToMp3Attempt(jobId, url, outputMp3, job, audioFormat, onProgress, true);
+    return streamYtDlpToMp3Attempt(jobId, url, outputMp3, job, audioFormat, onProgress, true, scope);
   }
 }
 
@@ -2711,9 +2784,10 @@ async function runMultiUrlConversion(
     try {
       const knownTitle = job.sourceEntries?.find((entry) => entry.url === sourceUrl)?.title;
       const rawTemplate = join(jobDir, `${jobId}_multi${i}_raw.%(ext)s`);
+      // Identifies this item's processes so a timeout can kill them (see killTrackScope).
+      const trackScope = `${jobId}:multi:${i}`;
 
-      await withTrackTimeout(
-        withRetry(async () => {
+      await withRetry(() => withTrackTimeout((async () => {
           let sourceRecord: SourceSizeRecord;
           if (isYouTubeUrl(sourceUrl)) {
             // Stream yt-dlp into FFmpeg; the final file is written once.
@@ -2724,6 +2798,8 @@ async function runMultiUrlConversion(
               streamedTemp,
               job,
               buildYouTubeAudioFormat(audioLanguage ?? "original"),
+              undefined,
+              trackScope,
             );
             throwIfCancelled(jobId);
             trackTitle = knownTitle || streamed.title || `Video ${i + 1} (${fallbackName})`;
@@ -2740,7 +2816,7 @@ async function runMultiUrlConversion(
               rawTemplate,
               downloadServer,
               undefined,
-              { skipStreaming: true, audioLanguage },
+              { skipStreaming: true, audioLanguage, scope: trackScope },
             );
             throwIfCancelled(jobId);
             const capturedTitle = takeDownloadedTitle(rawTemplate)
@@ -2754,16 +2830,13 @@ async function runMultiUrlConversion(
             // Keep .mp3 as the final extension so FFmpeg can select the MP3 muxer.
             // The separate .part segment still makes incomplete output easy to clean.
             const partialMp3 = outputMp3.replace(/\.mp3$/i, ".part.mp3");
-            sourceRecord = await convertToMp3(jobId, rawFile, partialMp3, job);
+            sourceRecord = await convertToMp3(jobId, rawFile, partialMp3, job, undefined, trackScope);
             renameSync(partialMp3, outputMp3);
             safeUnlink(rawFile);
             rawFile = "";
           }
           processingStats = mergeSourceSize(processingStats, sourceRecord);
-        }, 2, 2000, trackTitle),
-        TRACK_TIMEOUT_MS,
-        trackTitle,
-      );
+        })(), TRACK_TIMEOUT_MS, trackTitle, trackScope), 2, 2000, trackTitle);
        mp3Files[i] = outputMp3;
        completedItems.add(i);
         failedItems.delete(i);
@@ -3050,6 +3123,8 @@ async function runConversionNow(jobId: number, downloadServer = "auto", audioLan
         const trackTitle = item.entry.title || `track_${i + 1}`;
         const outputMp3 = playlistTrackOutputPath(jobId, i, trackTitle, job.storageMode);
         const partialMp3 = outputMp3.replace(/\.mp3$/i, ".part.mp3");
+        // Identifies this track's processes so a timeout can kill them (see killTrackScope).
+        const trackScope = outputMp3;
 
         // ── Resume: skip tracks already converted (e.g. after server restart) ──
         if (completedItems.has(i) && isNonEmptyFile(outputMp3)) {
@@ -3086,7 +3161,7 @@ async function runConversionNow(jobId: number, downloadServer = "auto", audioLan
                   formatId: audio.format,
                   codec: audio.codec,
                   bitrateKbps: toKbps(audio.bitrate),
-                });
+                }, trackScope);
                 processingStats = mergeSourceSize(processingStats, sourceRecord);
                 throwIfCancelled(jobId);
                 mp3Files[i] = outputMp3;
@@ -3096,6 +3171,7 @@ async function runConversionNow(jobId: number, downloadServer = "auto", audioLan
               })(),
               TRACK_TIMEOUT_MS,
               trackTitle,
+              trackScope,
             ), 1, 1000, trackTitle);
           } catch (e: any) {
             if (e?.message === "Cancelled" || activeJobs.get(jobId)?.cancelled) throw e;
@@ -3107,8 +3183,7 @@ async function runConversionNow(jobId: number, downloadServer = "auto", audioLan
           const rawTemplate = join(jobDir, `${jobId}_item${i}_raw.%(ext)s`);
           let rawFile = "";
           try {
-            await withTrackTimeout(
-              withRetry(async () => {
+            await withRetry(() => withTrackTimeout((async () => {
                 if (isYouTubeUrl(item.entry.url)) {
                   // Download and encode through in-memory pipes: no source file.
                   const streamed = await streamYtDlpToMp3(
@@ -3117,6 +3192,8 @@ async function runConversionNow(jobId: number, downloadServer = "auto", audioLan
                     outputMp3,
                     job,
                     buildYouTubeAudioFormat(audioLanguage ?? "original"),
+                    undefined,
+                    trackScope,
                   );
                   throwIfCancelled(jobId);
                   trackTitles[i] = streamed.title || trackTitles[i];
@@ -3125,10 +3202,10 @@ async function runConversionNow(jobId: number, downloadServer = "auto", audioLan
                     makeSourceSizeRecord(outputMp3, streamed.bytes, streamed.sourceFormat),
                   );
                 } else {
-                  rawFile = await downloadSingleSmart(jobId, item.entry.url, rawTemplate, downloadServer, undefined, { skipStreaming: true, audioLanguage });
+                  rawFile = await downloadSingleSmart(jobId, item.entry.url, rawTemplate, downloadServer, undefined, { skipStreaming: true, audioLanguage, scope: trackScope });
                   throwIfCancelled(jobId);
                   trackTitles[i] = takeDownloadedTitle(rawTemplate) || trackTitles[i];
-                  const sourceRecord = await convertToMp3(jobId, rawFile, partialMp3, job);
+                  const sourceRecord = await convertToMp3(jobId, rawFile, partialMp3, job, undefined, trackScope);
                   processingStats = mergeSourceSize(processingStats, sourceRecord);
                   renameSync(partialMp3, outputMp3);
                   safeUnlink(rawFile);
@@ -3139,10 +3216,7 @@ async function runConversionNow(jobId: number, downloadServer = "auto", audioLan
                 completedItems.add(i);
                 failedItems.delete(i);
                 completed++;
-              }, 2, 2000, trackTitle),
-              TRACK_TIMEOUT_MS,
-              trackTitle,
-            );
+              })(), TRACK_TIMEOUT_MS, trackTitle, trackScope), 2, 2000, trackTitle);
           } catch (err: any) {
             if (err?.message === "Cancelled" || activeJobs.get(jobId)?.cancelled) throw err;
             safeUnlink(rawFile);

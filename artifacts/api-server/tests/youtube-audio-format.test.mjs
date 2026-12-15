@@ -67,8 +67,8 @@ test("YouTube audio streams from yt-dlp into ffmpeg without a source temp file",
   // then retry with cookies only when the video needs a signed-in session.
   assert.match(block, /"--no-cookies"/);
   assert.match(block, /shouldRetryYouTubeWithCookies/);
-  assert.match(block, /onProgress, false\)/);
-  assert.match(block, /onProgress, true\)/);
+  assert.match(block, /onProgress, false, scope\)/);
+  assert.match(block, /onProgress, true, scope\)/);
 });
 
 test("size-first sorting picks tiny audio rather than a larger high-quality stream", () => {

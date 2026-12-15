@@ -20,6 +20,7 @@
     "test:direct-media": "node --test tests/direct-media-download.test.mjs",
     "test:playlist-retry": "node --experimental-strip-types --test tests/playlist-retry.test.mjs",
     "test:filename": "node --experimental-strip-types --test tests/filename.test.mjs",
+    "test:track-timeout": "node --test tests/track-timeout-kill.test.mjs",
     "test:playlist-entries": "node --test tests/playlist-entries.test.mjs",
     "test:audiomack": "node --test tests/audiomack.test.mjs",
     "test:move-to-persistent": "NODE_ENV=production node --test tests/move-to-persistent.test.mjs",
