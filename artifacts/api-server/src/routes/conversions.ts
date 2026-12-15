@@ -516,30 +516,60 @@ function isYouTubePlaylistOperation(
 
 // ─── Timeout helper for frozen tracks ────────────────────────────────────────
 
-async function withTrackTimeout<T>(promise: Promise<T>, ms: number, label: string, scope?: string): Promise<T> {
+type TrackActivity = { lastAt: number };
+
+async function withTrackTimeout<T>(
+  promise: Promise<T>,
+  ms: number,
+  label: string,
+  scope?: string,
+  activity?: TrackActivity,
+): Promise<T> {
+  const startedAt = Date.now();
+  // Callers bump activity.lastAt from their progress callbacks. A long track
+  // that keeps downloading/encoding must not be killed just for being long;
+  // only a track silent for `ms` (or one running absurdly long overall) dies.
+  if (activity) activity.lastAt = startedAt;
+  const overallCapMs = ms * 4;
+  let timedOut = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
+  // Once the timeout fires we SIGTERM the scope, and the attempt then rejects
+  // almost immediately (ffmpeg exits 255 on SIGTERM with no stderr; yt-dlp
+  // dies without an ERROR line). That rejection must not win the race during
+  // the grace period — the timeout error is the truthful one.
+  const guarded = promise.catch((err) => {
+    if (timedOut) return new Promise<never>(() => {});
+    throw err;
+  });
   const timeoutPromise = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => {
-      // Actually stop the attempt — merely abandoning the promise left orphan
-      // yt-dlp/ffmpeg processes holding permits and CPU, cascading timeouts
-      // into every later track.
-      if (scope) killTrackScope(scope);
-      // Brief grace so the killed attempt can unwind (close its pipes, unlink
-      // its .part file) before a retry starts writing the same output path.
-      const grace = setTimeout(
-        () => reject(new Error(`Track timed out after ${Math.round(ms / 1000)}s: ${label}`)),
-        1500,
-      );
-      grace.unref?.();
-    }, ms);
+    const check = () => {
+      const now = Date.now();
+      const idleFor = activity ? now - activity.lastAt : now - startedAt;
+      if (idleFor >= ms || now - startedAt >= overallCapMs) {
+        timedOut = true;
+        // Actually stop the attempt — merely abandoning the promise left orphan
+        // yt-dlp/ffmpeg processes holding permits and CPU, cascading timeouts
+        // into every later track.
+        if (scope) killTrackScope(scope);
+        // Brief grace so the killed attempt can unwind (close its pipes, unlink
+        // its .part file) before a retry starts writing the same output path.
+        const message = idleFor >= ms
+          ? `Track timed out after ${Math.round(ms / 1000)}s with no progress: ${label}`
+          : `Track timed out after ${Math.round((now - startedAt) / 1000)}s: ${label}`;
+        const grace = setTimeout(() => reject(new Error(message)), 1500);
+        grace.unref?.();
+        return;
+      }
+      timer = setTimeout(check, 5000);
+      timer.unref?.();
+    };
+    timer = setTimeout(check, Math.min(5000, ms));
+    timer.unref?.();
   });
   try {
-    const result = await Promise.race([promise, timeoutPromise]);
-    clearTimeout(timer);
-    return result;
-  } catch (e) {
-    clearTimeout(timer);
-    throw e;
+    return await Promise.race([guarded, timeoutPromise]);
+  } finally {
+    if (timer) clearTimeout(timer);
   }
 }
 
@@ -1504,13 +1534,10 @@ async function downloadSingleAttempt(
         return;
       }
       if (code !== 0) {
-        // Find the most useful error line — prefer lines with ERROR:, then any non-progress line
-        const errLine = allLines.slice().reverse().find(l => /^ERROR:/i.test(l))
-          ?? allLines.slice().reverse().find(l => !/^\[download\]/.test(l) && !/^\d+\.\d+%/.test(l))
-          ?? allLines[allLines.length - 1];
-        const cleaned = errLine
-          ? errLine.replace(/^ERROR:\s*/i, "").replace(/^\[[^\]]+\]\s*/, "").trim()
-          : "";
+        // Find the most useful error line (shared extractor: ERROR: lines
+        // first, then lines that actually mention a failure — never a random
+        // info line like "[jsc:node] Solving JS challenges using node").
+        const cleaned = lastYtDlpErrorLine(allLines);
         logger.warn({ jobId, url, code, lastLines: allLines.slice(-6) }, "yt-dlp failed");
         logDownloadTiming("failed");
         reject(new Error(cleaned ? `yt-dlp: ${cleaned}` : `yt-dlp exited with code ${code}`));
@@ -2214,13 +2241,21 @@ function parseStreamMetadata(metaPath: string): {
 }
 
 function lastYtDlpErrorLine(lines: string[]): string {
-  const pick = [...lines].reverse().find((line) => /^ERROR:/i.test(line))
-    ?? [...lines].reverse().find((line) => !/^\[download\]/.test(line) && !/^\[info\]/.test(line) && !/^\d+(?:\.\d+)?%/.test(line))
-    ?? lines[lines.length - 1];
-  return (pick ?? "")
+  const clean = (line: string): string => line
     .replace(/^ERROR:\s*/i, "")
     .replace(/^\[[^\]]+\]\s*/, "")
     .trim();
+  const errorLine = [...lines].reverse().find((line) => /^ERROR:/i.test(line));
+  if (errorLine) return clean(errorLine);
+  // Fall back only to lines that actually sound like failures. Picking an
+  // arbitrary info line here produced nonsense in failedItems such as
+  // "[jsc:node] Solving JS challenges using node" when yt-dlp was killed
+  // mid-download and never printed an ERROR line.
+  const meaningful = [...lines].reverse().find(
+    (line) => /error|unable|failed|timed? ?out|HTTP (?:403|404|416|429|5\d\d)/i.test(line)
+      && !/^\d+(?:\.\d+)?%/.test(line),
+  );
+  return meaningful ? clean(meaningful) : "";
 }
 
 function lastFfmpegErrorLine(stderrTail: string): string {
@@ -2350,7 +2385,11 @@ async function streamYtDlpToMp3Attempt(
           return;
         }
         if (label === "yt-dlp") {
-          const detail = lastYtDlpErrorLine(ytStderrTail.split(/\r?\n/).map((line) => line.trim()).filter(Boolean));
+          const ytLines = ytStderrTail.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+          // The tail buffer is capped, so its first line may be a mid-line
+          // fragment (e.g. "T_ID:%(format_id)j' to: ...") — drop it.
+          if (ytStderrTail.length >= 6000) ytLines.shift();
+          const detail = lastYtDlpErrorLine(ytLines);
           finish(() => reject(new Error(detail ? `yt-dlp: ${detail}` : `yt-dlp exited with code ${code ?? signal}`)));
           return;
         }
@@ -2359,7 +2398,12 @@ async function streamYtDlpToMp3Attempt(
           finish(() => reject(new Error("This file has no audio track, so there is nothing to convert to MP3.")));
           return;
         }
-        finish(() => reject(new Error(detail ? `ffmpeg exited with code ${code ?? signal}: ${detail}` : `ffmpeg exited with code ${code ?? signal}`)));
+        // ffmpeg exits 255 with an empty stderr when it receives SIGTERM;
+        // say so instead of leaving a bare, mysterious code.
+        const bare = code === 255 && !detail
+          ? "ffmpeg exited with code 255 (terminated — killed or input ended early)"
+          : `ffmpeg exited with code ${code ?? signal}`;
+        finish(() => reject(new Error(detail ? `ffmpeg exited with code ${code ?? signal}: ${detail}` : bare)));
       });
       proc.once("error", (error) => finish(() => reject(error)));
     });
@@ -2786,6 +2830,10 @@ async function runMultiUrlConversion(
       const rawTemplate = join(jobDir, `${jobId}_multi${i}_raw.%(ext)s`);
       // Identifies this item's processes so a timeout can kill them (see killTrackScope).
       const trackScope = `${jobId}:multi:${i}`;
+      // Bumped by every progress callback below; withTrackTimeout only kills
+      // an item that goes silent, so long items keep running (see there).
+      const trackActivity: TrackActivity = { lastAt: Date.now() };
+      const bumpActivity = (): void => { trackActivity.lastAt = Date.now(); };
 
       await withRetry(() => withTrackTimeout((async () => {
           let sourceRecord: SourceSizeRecord;
@@ -2798,7 +2846,7 @@ async function runMultiUrlConversion(
               streamedTemp,
               job,
               buildYouTubeAudioFormat(audioLanguage ?? "original"),
-              undefined,
+              bumpActivity,
               trackScope,
             );
             throwIfCancelled(jobId);
@@ -2815,7 +2863,7 @@ async function runMultiUrlConversion(
               sourceUrl,
               rawTemplate,
               downloadServer,
-              undefined,
+              bumpActivity,
               { skipStreaming: true, audioLanguage, scope: trackScope },
             );
             throwIfCancelled(jobId);
@@ -2830,13 +2878,13 @@ async function runMultiUrlConversion(
             // Keep .mp3 as the final extension so FFmpeg can select the MP3 muxer.
             // The separate .part segment still makes incomplete output easy to clean.
             const partialMp3 = outputMp3.replace(/\.mp3$/i, ".part.mp3");
-            sourceRecord = await convertToMp3(jobId, rawFile, partialMp3, job, undefined, trackScope);
+            sourceRecord = await convertToMp3(jobId, rawFile, partialMp3, job, bumpActivity, trackScope);
             renameSync(partialMp3, outputMp3);
             safeUnlink(rawFile);
             rawFile = "";
           }
           processingStats = mergeSourceSize(processingStats, sourceRecord);
-        })(), TRACK_TIMEOUT_MS, trackTitle, trackScope), 2, 2000, trackTitle);
+        })(), TRACK_TIMEOUT_MS, trackTitle, trackScope, trackActivity), 2, 2000, trackTitle);
        mp3Files[i] = outputMp3;
        completedItems.add(i);
         failedItems.delete(i);
@@ -3125,6 +3173,10 @@ async function runConversionNow(jobId: number, downloadServer = "auto", audioLan
         const partialMp3 = outputMp3.replace(/\.mp3$/i, ".part.mp3");
         // Identifies this track's processes so a timeout can kill them (see killTrackScope).
         const trackScope = outputMp3;
+        // Bumped by every progress callback below; withTrackTimeout only kills
+        // a track that goes silent, so long lectures keep running (see there).
+        const trackActivity: TrackActivity = { lastAt: Date.now() };
+        const bumpActivity = (): void => { trackActivity.lastAt = Date.now(); };
 
         // ── Resume: skip tracks already converted (e.g. after server restart) ──
         if (completedItems.has(i) && isNonEmptyFile(outputMp3)) {
@@ -3157,7 +3209,7 @@ async function runConversionNow(jobId: number, downloadServer = "auto", audioLan
                 throwIfCancelled(jobId);
                 if (pv.title) trackTitles[i] = pv.title;
                 const audio = pickLowestBitrateAudio(pv.audioStreams);
-                const sourceRecord = await pipePipedStreamToMp3(jobId, audio.url, pv.duration, outputMp3, job, undefined, {
+                const sourceRecord = await pipePipedStreamToMp3(jobId, audio.url, pv.duration, outputMp3, job, bumpActivity, {
                   formatId: audio.format,
                   codec: audio.codec,
                   bitrateKbps: toKbps(audio.bitrate),
@@ -3172,6 +3224,7 @@ async function runConversionNow(jobId: number, downloadServer = "auto", audioLan
               TRACK_TIMEOUT_MS,
               trackTitle,
               trackScope,
+              trackActivity,
             ), 1, 1000, trackTitle);
           } catch (e: any) {
             if (e?.message === "Cancelled" || activeJobs.get(jobId)?.cancelled) throw e;
@@ -3192,7 +3245,7 @@ async function runConversionNow(jobId: number, downloadServer = "auto", audioLan
                     outputMp3,
                     job,
                     buildYouTubeAudioFormat(audioLanguage ?? "original"),
-                    undefined,
+                    bumpActivity,
                     trackScope,
                   );
                   throwIfCancelled(jobId);
@@ -3202,10 +3255,10 @@ async function runConversionNow(jobId: number, downloadServer = "auto", audioLan
                     makeSourceSizeRecord(outputMp3, streamed.bytes, streamed.sourceFormat),
                   );
                 } else {
-                  rawFile = await downloadSingleSmart(jobId, item.entry.url, rawTemplate, downloadServer, undefined, { skipStreaming: true, audioLanguage, scope: trackScope });
+                  rawFile = await downloadSingleSmart(jobId, item.entry.url, rawTemplate, downloadServer, bumpActivity, { skipStreaming: true, audioLanguage, scope: trackScope });
                   throwIfCancelled(jobId);
                   trackTitles[i] = takeDownloadedTitle(rawTemplate) || trackTitles[i];
-                  const sourceRecord = await convertToMp3(jobId, rawFile, partialMp3, job, undefined, trackScope);
+                  const sourceRecord = await convertToMp3(jobId, rawFile, partialMp3, job, bumpActivity, trackScope);
                   processingStats = mergeSourceSize(processingStats, sourceRecord);
                   renameSync(partialMp3, outputMp3);
                   safeUnlink(rawFile);
@@ -3216,7 +3269,7 @@ async function runConversionNow(jobId: number, downloadServer = "auto", audioLan
                 completedItems.add(i);
                 failedItems.delete(i);
                 completed++;
-              })(), TRACK_TIMEOUT_MS, trackTitle, trackScope), 2, 2000, trackTitle);
+              })(), TRACK_TIMEOUT_MS, trackTitle, trackScope, trackActivity), 2, 2000, trackTitle);
           } catch (err: any) {
             if (err?.message === "Cancelled" || activeJobs.get(jobId)?.cancelled) throw err;
             safeUnlink(rawFile);
