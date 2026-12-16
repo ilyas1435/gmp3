@@ -34,10 +34,15 @@ async function readLocalAppVersion(): Promise<string> {
 
 async function readInstalledYtDlpVersion(): Promise<string> {
   const binary = resolve(process.cwd(), "bin/yt-dlp");
-  const { stdout } = await execFileAsync("python3", [binary, "--version"], {
-    encoding: "utf8",
-    timeout: 10_000,
-  });
+  // Execute directly: the binary may be a uv/pipx wrapper whose shebang selects
+  // its own Python; running it via system python3 can fail (missing yt_dlp module).
+  let stdout = "";
+  try {
+    ({ stdout } = await execFileAsync(binary, ["--version"], { encoding: "utf8", timeout: 10_000 }));
+  } catch {
+    // Fallback for plain python-script installs
+    ({ stdout } = await execFileAsync("python3", [binary, "--version"], { encoding: "utf8", timeout: 10_000 }));
+  }
   const version = stdout.trim();
   if (!version) throw new Error("yt-dlp returned an empty version");
   return version;

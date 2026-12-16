@@ -9,11 +9,14 @@ import {
   Cpu,
   HardDrive,
   Loader2,
+  Lock,
+  LogOut,
   Moon,
   Network,
   RefreshCw,
   RotateCcw,
   Settings2,
+  Shield,
   SlidersHorizontal,
   Sun,
   Youtube,
@@ -50,6 +53,7 @@ const SETTINGS_TAB_ICONS = {
   performance: Cpu,
   archive: Archive,
   cookies: Cookie,
+  security: Shield,
   updates: RefreshCw,
 } satisfies Record<SettingsTab, typeof Network>;
 
@@ -131,6 +135,31 @@ export default function Settings() {
   });
   const [savedValues, setSavedValues] = useState<Values | null>(null);
   const [savedMessage, setSavedMessage] = useState(false);
+
+  // Security (site password)
+  const [securityStatus, setSecurityStatus] = useState<{enabled:boolean; passwordSet:boolean; authenticated:boolean} | null>(null);
+  const [securityLoading, setSecurityLoading] = useState(false);
+  const [securityError, setSecurityError] = useState("");
+  const [securityMessage, setSecurityMessage] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [currentPassword, setCurrentPassword] = useState("");
+
+  const loadSecurityStatus = async () => {
+    setSecurityLoading(true);
+    setSecurityError("");
+    try {
+      const res = await fetch("/api/security/status");
+      if (!res.ok) throw new Error("Failed to load security status");
+      setSecurityStatus(await res.json());
+    } catch (e) {
+      setSecurityError(e instanceof Error ? e.message : "Failed to load security status");
+    } finally {
+      setSecurityLoading(false);
+    }
+  };
+
+  useEffect(() => { void loadSecurityStatus(); }, []);
 
   useEffect(() => {
     applyTheme(darkMode);
@@ -235,6 +264,94 @@ export default function Settings() {
     );
   };
 
+  const handleSetPassword = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setSecurityError("");
+    setSecurityMessage("");
+    if (newPassword.length < 4) { setSecurityError("Password must be at least 4 characters."); return; }
+    if (newPassword !== confirmPassword) { setSecurityError("Passwords do not match."); return; }
+    setSecurityLoading(true);
+    try {
+      const res = await fetch("/api/security/password", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ password: newPassword, currentPassword: currentPassword || undefined, enable: true }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || "Failed to save password");
+      setSecurityStatus(data);
+      setNewPassword("");
+      setConfirmPassword("");
+      setCurrentPassword("");
+      setSecurityMessage("Password protection enabled.");
+    } catch (e) {
+      setSecurityError(e instanceof Error ? e.message : "Failed to save password");
+    } finally {
+      setSecurityLoading(false);
+    }
+  };
+
+  const handleDisableSecurity = async () => {
+    setSecurityError("");
+    setSecurityMessage("");
+    setSecurityLoading(true);
+    try {
+      const res = await fetch("/api/security/disable", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ password: currentPassword || undefined }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || "Failed to disable password protection");
+      setSecurityStatus(data);
+      setCurrentPassword("");
+      setSecurityMessage("Password protection disabled.");
+    } catch (e) {
+      setSecurityError(e instanceof Error ? e.message : "Failed to disable password protection");
+    } finally {
+      setSecurityLoading(false);
+    }
+  };
+
+  const handleEnableSecurity = async () => {
+    setSecurityError("");
+    setSecurityMessage("");
+    setSecurityLoading(true);
+    try {
+      const res = await fetch("/api/security/enable", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ password: currentPassword || undefined }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || "Failed to enable password protection");
+      setSecurityStatus(data);
+      setCurrentPassword("");
+      setSecurityMessage("Password protection enabled.");
+    } catch (e) {
+      setSecurityError(e instanceof Error ? e.message : "Failed to enable password protection");
+    } finally {
+      setSecurityLoading(false);
+    }
+  };
+
+  const handleSecurityLogout = async () => {
+    setSecurityError("");
+    setSecurityMessage("");
+    setSecurityLoading(true);
+    try {
+      const res = await fetch("/api/security/logout", { method: "POST" });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || "Failed to log out");
+      setSecurityStatus(data);
+      setSecurityMessage("Logged out.");
+    } catch (e) {
+      setSecurityError(e instanceof Error ? e.message : "Failed to log out");
+    } finally {
+      setSecurityLoading(false);
+    }
+  };
+
   return (
     <main className="min-h-[100dvh] bg-background text-foreground">
       <div className="mx-auto max-w-3xl px-2.5 py-2.5 sm:px-4 sm:py-4">
@@ -275,7 +392,7 @@ export default function Settings() {
         </header>
 
         <Tabs defaultValue="connection" className="mt-1.5 text-xs" data-testid="settings-tabs">
-          <TabsList aria-label="Settings sections" className="grid h-auto min-h-10 w-full grid-cols-6 gap-0.5 rounded-lg p-0.5">
+          <TabsList aria-label="Settings sections" className="grid h-auto min-h-10 w-full grid-cols-4 sm:grid-cols-7 gap-0.5 rounded-lg p-0.5">
             {SETTINGS_TABS.map((tab) => {
               const Icon = SETTINGS_TAB_ICONS[tab.value];
               return (
@@ -566,6 +683,124 @@ export default function Settings() {
             <Suspense fallback={<PanelLoading />}>
               <CookiesManager initiallyOpen />
             </Suspense>
+          </TabsContent>
+
+          <TabsContent forceMount value="security" className="hidden data-[state=active]:block mt-2 space-y-2" data-testid="panel-settings-security">
+            <section className="space-y-1">
+              <h2 className="text-base font-bold tracking-tight">Security</h2>
+              <p className="text-[11px] leading-4 text-muted-foreground">
+                Protect this website with a password. When enabled, anyone opening the public URL must enter the password.
+              </p>
+            </section>
+
+            <section className="rounded-lg border border-border/60 bg-card px-2.5 py-2.5 space-y-3" aria-label="Website password protection">
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex min-w-0 items-start gap-2">
+                  <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-primary/10 text-primary">
+                    <Lock className="h-4 w-4" aria-hidden="true" />
+                  </span>
+                  <div className="min-w-0">
+                    <h3 className="text-sm font-semibold tracking-tight">Password protection</h3>
+                    <p className="text-[11px] leading-4 text-muted-foreground">
+                      {securityStatus?.enabled ? "Enabled. A password is required to access the site." : "Disabled. Anyone with the URL can access the site."}
+                    </p>
+                  </div>
+                </div>
+                <span className={`inline-flex shrink-0 items-center rounded-full px-2 py-1 text-[10px] font-semibold ${securityStatus?.enabled ? "bg-primary/10 text-primary" : "bg-muted text-muted-foreground"}`}>
+                  {securityStatus?.enabled ? "Enabled" : "Disabled"}
+                </span>
+              </div>
+
+              {securityError && <p role="alert" className="text-xs text-destructive">{securityError}</p>}
+              {securityMessage && <p role="status" className="text-xs text-primary inline-flex items-center gap-1"><Check className="h-3.5 w-3.5" aria-hidden="true" />{securityMessage}</p>}
+
+              <form onSubmit={handleSetPassword} className="space-y-2">
+                {securityStatus?.enabled && (
+                  <label className="block">
+                    <span className="block text-xs font-semibold mb-1">Current password (required to change/disable)</span>
+                    <input
+                      type="password"
+                      value={currentPassword}
+                      onChange={(e) => setCurrentPassword(e.target.value)}
+                      autoComplete="current-password"
+                      className="w-full rounded-md border border-border/70 bg-background px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-primary"
+                      placeholder="Current password"
+                    />
+                  </label>
+                )}
+                <label className="block">
+                  <span className="block text-xs font-semibold mb-1">{securityStatus?.passwordSet ? "New password" : "Password"}</span>
+                  <input
+                    type="password"
+                    value={newPassword}
+                    onChange={(e) => setNewPassword(e.target.value)}
+                    autoComplete="new-password"
+                    className="w-full rounded-md border border-border/70 bg-background px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-primary"
+                    placeholder="Choose a password (min 4 chars)"
+                    minLength={4}
+                  />
+                </label>
+                <label className="block">
+                  <span className="block text-xs font-semibold mb-1">Confirm password</span>
+                  <input
+                    type="password"
+                    value={confirmPassword}
+                    onChange={(e) => setConfirmPassword(e.target.value)}
+                    autoComplete="new-password"
+                    className="w-full rounded-md border border-border/70 bg-background px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-primary"
+                    placeholder="Confirm password"
+                    minLength={4}
+                  />
+                </label>
+
+                <div className="flex flex-wrap items-center gap-2 pt-1">
+                  <button
+                    type="submit"
+                    disabled={securityLoading || !newPassword}
+                    className="inline-flex min-h-9 items-center justify-center gap-1.5 rounded-lg bg-primary px-4 py-2 text-xs font-semibold text-primary-foreground shadow-sm transition-colors hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-45"
+                  >
+                    {securityLoading ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <Shield className="h-4 w-4" aria-hidden="true" />}
+                    {securityStatus?.passwordSet ? "Change password & enable" : "Set password & enable"}
+                  </button>
+
+                  {securityStatus?.enabled ? (
+                    <button
+                      type="button"
+                      onClick={handleDisableSecurity}
+                      disabled={securityLoading}
+                      className="inline-flex min-h-9 items-center justify-center gap-1.5 rounded-lg border border-border px-4 py-2 text-xs font-semibold text-foreground hover:bg-muted disabled:opacity-45"
+                    >
+                      Disable protection
+                    </button>
+                  ) : securityStatus?.passwordSet ? (
+                    <button
+                      type="button"
+                      onClick={handleEnableSecurity}
+                      disabled={securityLoading}
+                      className="inline-flex min-h-9 items-center justify-center gap-1.5 rounded-lg border border-border px-4 py-2 text-xs font-semibold text-foreground hover:bg-muted disabled:opacity-45"
+                    >
+                      Enable protection
+                    </button>
+                  ) : null}
+
+                  {securityStatus?.authenticated && securityStatus?.enabled && (
+                    <button
+                      type="button"
+                      onClick={handleSecurityLogout}
+                      disabled={securityLoading}
+                      className="inline-flex min-h-9 items-center justify-center gap-1.5 rounded-lg border border-border px-4 py-2 text-xs font-semibold text-muted-foreground hover:bg-muted disabled:opacity-45"
+                    >
+                      <LogOut className="h-4 w-4" aria-hidden="true" />
+                      Log out
+                    </button>
+                  )}
+                </div>
+              </form>
+
+              <p className="text-[11px] leading-4 text-muted-foreground">
+                Note: the password is stored as a secure hash on this server. If you forget it, disable protection by clearing <code className="font-mono">accessPasswordEnabled/accessPasswordHash</code> from the app state file on the server.
+              </p>
+            </section>
           </TabsContent>
 
           <TabsContent

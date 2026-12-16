@@ -4,6 +4,7 @@ export const SETTINGS_TABS = [
   { value: "performance", label: "Performance", mobileLabel: "Perf", testId: "tab-settings-performance" },
   { value: "archive", label: "Archive.org", mobileLabel: "Archive", testId: "tab-settings-archive" },
   { value: "cookies", label: "Cookies", mobileLabel: "Cookies", testId: "tab-settings-cookies" },
+  { value: "security", label: "Security", mobileLabel: "Secure", testId: "tab-settings-security" },
   { value: "updates", label: "Updates", mobileLabel: "Updates", testId: "tab-settings-updates" },
 ] as const;
 

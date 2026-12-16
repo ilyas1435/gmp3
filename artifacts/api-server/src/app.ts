@@ -3,6 +3,7 @@ import cors from "cors";
 import { pinoHttp } from "pino-http";
 import router from "./routes";
 import { logger } from "./lib/logger";
+import { accessAuthMiddleware } from "./lib/access-auth";
 
 const app: Express = express();
 const logHttpRequests = process.env.GMP3_LOG_REQUESTS === "1";
@@ -51,6 +52,9 @@ app.use(cors({
 }));
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
+
+// Optional site password protection (configured in Settings > Security).
+app.use("/api", accessAuthMiddleware);
 
 app.use("/api", router);
 

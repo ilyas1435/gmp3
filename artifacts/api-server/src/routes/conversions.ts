@@ -893,7 +893,9 @@ function runYtDlp(args: string[], extraArgs: string[] = []): ReturnType<typeof s
   ];
   const finalArgs = [...cookieArgs, ...uaArgs, ...geoArgs, ...perfArgs, ...jsRuntimeArgs, ...extraArgs, ...args];
   if (existsSync(YTDLP_BIN)) {
-    return spawn(getPythonPath(), [YTDLP_BIN, ...finalArgs]);
+    // Execute the yt-dlp binary directly. The bundled/uv binary has its own
+    // Python environment; running it via system python3 breaks (e.g. missing yt_dlp module).
+    return spawn(YTDLP_BIN, finalArgs);
   }
   return spawn("yt-dlp", finalArgs);
 }
@@ -1604,9 +1606,29 @@ async function downloadSingle(
     const selectedFormat = isYoutube ? formatSelection.format ?? audioFormat : "worstaudio/worst";
     const fallbackFormat = isYoutube ? buildYouTubeAudioFormat("original") : "worst";
     if (isYoutube && /requested format is not available/i.test(message)) {
-      const audioReason = selectedFormat === fallbackFormat
-        ? "YouTube did not expose a downloadable audio format for this video; the requested format is not available and it may be unavailable or blocked."
-        : "The selected YouTube audio language and the original audio are not available as audio-only formats; the requested format is not available.";
+      // For original/no specific language, retry with a maximally permissive
+      // audio-only selector (some videos expose formats our chain misses).
+      const genericAudioFormat = "ba/worstaudio/bestaudio";
+      if (selectedFormat !== genericAudioFormat) {
+        const requestedLang = (audioFormat.includes("[language^=") ? "specific" : "original");
+        if (requestedLang === "original") {
+          logger.warn({ jobId, url, err: message }, "Requested YouTube format unavailable; retrying with generic audio-only format");
+          try {
+            return await downloadSingleAttempt(
+              jobId, url, outputTemplate, onProgress, extraArgs, genericAudioFormat, false, { ...formatSelection, format: genericAudioFormat }, scope,
+            );
+          } catch (genericError) {
+            lastError = genericError;
+            message = genericError instanceof Error ? genericError.message : String(genericError);
+            if (activeJobs.get(jobId)?.cancelled || message === "Cancelled") throw genericError;
+            // fall through to error below
+          }
+        } else {
+          const audioReason = "The selected YouTube audio language and the original audio are not available as audio-only formats; the requested format is not available.";
+          throw new Error(`${audioReason} No other language was downloaded.`);
+        }
+      }
+      const audioReason = "YouTube did not expose a downloadable audio format for this video; the requested format is not available and it may be unavailable or blocked.";
       throw new Error(`${audioReason} No other language was downloaded.`);
     }
     throw lastError;
@@ -2480,15 +2502,83 @@ export async function streamYtDlpToMp3(
   scope?: string,
 ): Promise<StreamedYtDlpResult> {
   const canUseCookies = _cookiesEnabled && existsSync(COOKIES_FILE);
-  try {
-    return await streamYtDlpToMp3Attempt(jobId, url, outputMp3, job, audioFormat, onProgress, false, scope);
-  } catch (error) {
-    if (activeJobs.get(jobId)?.cancelled || (error instanceof Error && error.message === "Cancelled")) throw error;
-    if (!canUseCookies || !shouldRetryYouTubeWithCookies(error)) throw error;
-    logger.info({ jobId, err: (error as Error).message }, "Anonymous YouTube download failed, retrying with cookies");
-    return streamYtDlpToMp3Attempt(jobId, url, outputMp3, job, audioFormat, onProgress, true, scope);
+  const isLanguageSpecific = /language\^=/.test(audioFormat);
+  // Generic audio-only fallback: any audio stream (no video), smallest first.
+  const fallbackFormat = "ba/worstaudio/bestaudio";
+
+  const throwIfCancelled = (err: unknown): void => {
+    if (activeJobs.get(jobId)?.cancelled || (err instanceof Error && err.message === "Cancelled")) throw err;
+  };
+
+  const formatUnavailable = (message: string): boolean =>
+    /requested format is not available/i.test(message);
+
+  // One attempt at (format, cookies). The attempts list already contains the
+  // generic-audio fallback as a separate entry, so no internal fallback here.
+  const tryFormat = async (
+    format: string,
+    useCookies: boolean,
+  ): Promise<StreamedYtDlpResult> =>
+    streamYtDlpToMp3Attempt(jobId, url, outputMp3, job, format, onProgress, useCookies, scope);
+
+  // Ordered attempts. When cookies are configured we go straight to cookies: no
+  // wasted anonymous attempt that just hits the bot wall.
+  let attempts: Array<{ format: string; useCookies: boolean }> = canUseCookies
+    ? [
+        { format: audioFormat, useCookies: true },
+        { format: fallbackFormat, useCookies: true },
+      ]
+    : [
+        { format: audioFormat, useCookies: false },
+        { format: fallbackFormat, useCookies: false },
+      ];
+
+  let lastError: unknown;
+  let switchedToCookies = false;
+
+  for (let i = 0; i < attempts.length; i++) {
+    const { format, useCookies } = attempts[i];
+    try {
+      return await tryFormat(format, useCookies);
+    } catch (error) {
+      lastError = error;
+      throwIfCancelled(error);
+      const message = error instanceof Error ? error.message : String(error);
+
+      // Bot / age / auth wall. If cookies are available and we haven't used them
+      // yet, switch remaining attempts to cookies and continue the loop.
+      if (!useCookies && canUseCookies && !switchedToCookies && shouldRetryYouTubeWithCookies(error)) {
+        switchedToCookies = true;
+        logger.info({ jobId, err: message }, "Anonymous YouTube download failed, retrying with cookies");
+        for (let j = i; j < attempts.length; j++) {
+          attempts[j] = { format: attempts[j].format, useCookies: true };
+        }
+        // Retry the current attempt (index i) now with cookies.
+        i--;
+      }
+
+      // Cookies attempt hit a bot wall: nothing more to try.
+      if (useCookies && shouldRetryYouTubeWithCookies(error)) {
+        throw error;
+      }
+
+      // Permanent format error on the last attempt: stop.
+      if (formatUnavailable(message) && i === attempts.length - 1) {
+        throw error;
+      }
+    }
   }
+
+  throw lastError ?? new Error("YouTube download failed");
 }
+
+// ─── Archive URL detection & conversion (ZIP → audio files → MP3 ZIP) ───────
+
+// ─── Archive URL detection & conversion (ZIP → audio files → MP3 ZIP) ───────
+
+// ─── Archive URL detection & conversion (ZIP → audio files → MP3 ZIP) ───────
+
+// ─── Archive URL detection & conversion (ZIP → audio files → MP3 ZIP) ───────
 
 // ─── Archive URL detection & conversion (ZIP → audio files → MP3 ZIP) ───────
 
