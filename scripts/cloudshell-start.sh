@@ -7,7 +7,7 @@ cd "$ROOT_DIR"
 export PATH="$HOME/.local/bin:$PATH"
 
 if ! command -v ffmpeg >/dev/null 2>&1 || ! command -v aria2c >/dev/null 2>&1; then
-  echo "Preparing ffmpeg and aria2 (the first Cloud Shell start may take a moment)..."
+  echo "Preparing ffmpeg and aria2 (the first start may take a moment)..."
   bash "$SCRIPT_DIR/cloudshell-system-dependencies.sh"
 fi
 
@@ -95,18 +95,96 @@ if [[ "$ready" -ne 1 ]]; then
   exit 1
 fi
 
+detect_public_ip() {
+  local ip=""
+
+  # Explicit override
+  if [[ -n "${GMP3_PUBLIC_URL:-}" ]]; then
+    echo "${GMP3_PUBLIC_URL}"
+    return 0
+  fi
+
+  # Google Cloud Shell web preview host
+  if [[ -n "${WEB_HOST:-}" ]]; then
+    echo "https://${WEB_PORT}-${WEB_HOST}"
+    return 0
+  fi
+
+  # Oracle Cloud (IMDS v2 then v1)
+  ip="$(curl -fsS -m 1 -H "Authorization: Bearer Oracle" \
+    "http://169.254.169.254/opc/v2/vnics/" 2>/dev/null \
+    | python3 -c 'import json,sys
+try:
+  data=json.load(sys.stdin)
+  v=data[0] if isinstance(data,list) and data else data
+  print(v.get("publicIp","") or "")
+except Exception:
+  print("")' 2>/dev/null || true)"
+  if [[ -n "$ip" && "$ip" != "null" ]]; then
+    echo "http://${ip}:${WEB_PORT}"
+    return 0
+  fi
+
+  ip="$(curl -fsS -m 1 "http://169.254.169.254/opc/v1/vnics/" 2>/dev/null \
+    | python3 -c 'import json,sys
+try:
+  data=json.load(sys.stdin)
+  v=data[0] if isinstance(data,list) and data else data
+  print(v.get("publicIp","") or "")
+except Exception:
+  print("")' 2>/dev/null || true)"
+  if [[ -n "$ip" && "$ip" != "null" ]]; then
+    echo "http://${ip}:${WEB_PORT}"
+    return 0
+  fi
+
+  # Generic cloud metadata (GCE/AWS-style public IPv4 endpoints)
+  ip="$(curl -fsS -m 1 -H "Metadata-Flavor: Google" \
+    "http://169.254.169.254/computeMetadata/v1/instance/network-interfaces/0/access-configs/0/external-ip" 2>/dev/null || true)"
+  if [[ -n "$ip" && "$ip" != "null" ]]; then
+    echo "http://${ip}:${WEB_PORT}"
+    return 0
+  fi
+
+  ip="$(curl -fsS -m 1 "http://169.254.169.254/latest/meta-data/public-ipv4" 2>/dev/null || true)"
+  if [[ -n "$ip" && "$ip" != "null" && "$ip" != *"<"* ]]; then
+    echo "http://${ip}:${WEB_PORT}"
+    return 0
+  fi
+
+  # Fallback: first non-loopback local IP (useful on LAN/VPN)
+  ip="$(hostname -I 2>/dev/null | awk '{for(i=1;i<=NF;i++) if ($i !~ /^127\./ && $i !~ /^::1$/ && $i !~ /^fe80:/) {print $i; exit}}' || true)"
+  if [[ -n "$ip" ]]; then
+    echo "http://${ip}:${WEB_PORT}"
+    return 0
+  fi
+
+  return 1
+}
+
 VERSION_NUMBER="$(tr -d '[:space:]' < VERSION)"
 echo "gmp3 is ready (v${VERSION_NUMBER})."
 echo "Local URL: http://localhost:${WEB_PORT}"
-if [[ -n "${WEB_HOST:-}" ]]; then
+
+if [[ -n "${GMP3_PUBLIC_URL:-}" ]]; then
+  echo "Public URL: ${GMP3_PUBLIC_URL}"
+elif [[ -n "${WEB_HOST:-}" ]]; then
   echo "Cloud Shell temporary URL: https://${WEB_PORT}-${WEB_HOST}"
-else
   echo "Choose Web Preview > Preview on port ${WEB_PORT} in Cloud Shell."
+else
+  PUBLIC_URL="$(detect_public_ip || true)"
+  if [[ -n "$PUBLIC_URL" ]]; then
+    echo "Public/network URL: ${PUBLIC_URL}"
+    echo "If it does not open, allow inbound TCP port ${WEB_PORT} in your cloud firewall/security list and VM firewall (iptables/firewalld/ufw)."
+  else
+    echo "No public URL detected. If this is a cloud VM, set GMP3_PUBLIC_URL=http://<your-ip>:${WEB_PORT} and open port ${WEB_PORT} in your firewall/security list."
+  fi
 fi
+
 if [[ "$LOG_REQUESTS" == "1" ]]; then
   echo "HTTP request logging is on."
 else
-    echo "HTTP request logging is off. Run gmp3 logs to show GET/POST entries."
+  echo "HTTP request logging is off. Run gmp3 logs to show GET/POST entries."
 fi
 
 wait "$WEB_PID"

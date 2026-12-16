@@ -47,13 +47,14 @@ case "$command" in
     cat <<'HELP'
 Usage: gmp3 [install|start|update|update-yt-dlp|logs|version]
   install  Install prerequisites and the gmp3 command shortcut
-  start    Start gmp3 and print its local/Cloud Shell URL
+  start    Start gmp3 and print its local/public URL
   update   Update from GitHub and clean generated files
   update-yt-dlp  Install the latest yt-dlp build
   logs     Start with GET/POST request logs enabled
   version  Print the installed version
 
 Set GMP3_WEB_PORT and GMP3_API_PORT before "start" to choose ports.
+Set GMP3_PUBLIC_URL to force the printed public URL (for Oracle/VM deployments).
 Run "./gmp3 help" if the global "gmp3" command is not on your PATH yet.
 HELP
     ;;
