@@ -95,7 +95,18 @@ if [[ "$ready" -ne 1 ]]; then
   exit 1
 fi
 
-detect_public_ip() {
+is_private_ipv4() {
+  local ip="$1"
+  [[ "$ip" =~ ^10\. ]] && return 0
+  [[ "$ip" =~ ^192\.168\. ]] && return 0
+  [[ "$ip" =~ ^172\.(1[6-9]|2[0-9]|3[0-1])\. ]] && return 0
+  [[ "$ip" =~ ^100\.(6[4-9]|[7-9][0-9]|1[0-1][0-9]|12[0-7])\. ]] && return 0 # CGNAT
+  [[ "$ip" =~ ^127\. ]] && return 0
+  [[ "$ip" =~ ^169\.254\. ]] && return 0
+  return 1
+}
+
+detect_public_url() {
   local ip=""
 
   # Explicit override
@@ -117,10 +128,10 @@ detect_public_ip() {
 try:
   data=json.load(sys.stdin)
   v=data[0] if isinstance(data,list) and data else data
-  print(v.get("publicIp","") or "")
+  print((v.get("publicIp") or "").strip())
 except Exception:
   print("")' 2>/dev/null || true)"
-  if [[ -n "$ip" && "$ip" != "null" ]]; then
+  if [[ -n "$ip" && "$ip" != "null" ]] && ! is_private_ipv4 "$ip"; then
     echo "http://${ip}:${WEB_PORT}"
     return 0
   fi
@@ -130,10 +141,10 @@ except Exception:
 try:
   data=json.load(sys.stdin)
   v=data[0] if isinstance(data,list) and data else data
-  print(v.get("publicIp","") or "")
+  print((v.get("publicIp") or "").strip())
 except Exception:
   print("")' 2>/dev/null || true)"
-  if [[ -n "$ip" && "$ip" != "null" ]]; then
+  if [[ -n "$ip" && "$ip" != "null" ]] && ! is_private_ipv4 "$ip"; then
     echo "http://${ip}:${WEB_PORT}"
     return 0
   fi
@@ -141,20 +152,13 @@ except Exception:
   # Generic cloud metadata (GCE/AWS-style public IPv4 endpoints)
   ip="$(curl -fsS -m 1 -H "Metadata-Flavor: Google" \
     "http://169.254.169.254/computeMetadata/v1/instance/network-interfaces/0/access-configs/0/external-ip" 2>/dev/null || true)"
-  if [[ -n "$ip" && "$ip" != "null" ]]; then
+  if [[ -n "$ip" && "$ip" != "null" && "$ip" != *"<"* ]] && ! is_private_ipv4 "$ip"; then
     echo "http://${ip}:${WEB_PORT}"
     return 0
   fi
 
   ip="$(curl -fsS -m 1 "http://169.254.169.254/latest/meta-data/public-ipv4" 2>/dev/null || true)"
-  if [[ -n "$ip" && "$ip" != "null" && "$ip" != *"<"* ]]; then
-    echo "http://${ip}:${WEB_PORT}"
-    return 0
-  fi
-
-  # Fallback: first non-loopback local IP (useful on LAN/VPN)
-  ip="$(hostname -I 2>/dev/null | awk '{for(i=1;i<=NF;i++) if ($i !~ /^127\./ && $i !~ /^::1$/ && $i !~ /^fe80:/) {print $i; exit}}' || true)"
-  if [[ -n "$ip" ]]; then
+  if [[ -n "$ip" && "$ip" != "null" && "$ip" != *"<"* ]] && ! is_private_ipv4 "$ip"; then
     echo "http://${ip}:${WEB_PORT}"
     return 0
   fi
@@ -162,9 +166,18 @@ except Exception:
   return 1
 }
 
+detect_local_ip() {
+  hostname -I 2>/dev/null | awk '{for(i=1;i<=NF;i++) if ($i !~ /^127\./ && $i !~ /^169\.254\./ && $i !~ /^::1$/ && $i !~ /^fe80:/) {print $i; exit}}' || true
+}
+
 VERSION_NUMBER="$(tr -d '[:space:]' < VERSION)"
 echo "gmp3 is ready (v${VERSION_NUMBER})."
 echo "Local URL: http://localhost:${WEB_PORT}"
+
+LOCAL_IP="$(detect_local_ip)"
+if [[ -n "$LOCAL_IP" ]]; then
+  echo "Network URL (this machine): http://${LOCAL_IP}:${WEB_PORT}"
+fi
 
 if [[ -n "${GMP3_PUBLIC_URL:-}" ]]; then
   echo "Public URL: ${GMP3_PUBLIC_URL}"
@@ -172,12 +185,14 @@ elif [[ -n "${WEB_HOST:-}" ]]; then
   echo "Cloud Shell temporary URL: https://${WEB_PORT}-${WEB_HOST}"
   echo "Choose Web Preview > Preview on port ${WEB_PORT} in Cloud Shell."
 else
-  PUBLIC_URL="$(detect_public_ip || true)"
+  PUBLIC_URL="$(detect_public_url || true)"
   if [[ -n "$PUBLIC_URL" ]]; then
-    echo "Public/network URL: ${PUBLIC_URL}"
+    echo "Public URL: ${PUBLIC_URL}"
     echo "If it does not open, allow inbound TCP port ${WEB_PORT} in your cloud firewall/security list and VM firewall (iptables/firewalld/ufw)."
   else
-    echo "No public URL detected. If this is a cloud VM, set GMP3_PUBLIC_URL=http://<your-ip>:${WEB_PORT} and open port ${WEB_PORT} in your firewall/security list."
+    echo "No public IP detected (the VM may only have a private IP)."
+    echo "To access it over the internet: assign a public IP to the VM, open inbound TCP ${WEB_PORT} in the cloud security list/NSG and VM firewall, then use http://<public-ip>:${WEB_PORT}"
+    echo "Or set GMP3_PUBLIC_URL=http://<public-ip>:${WEB_PORT} to force the printed URL."
   fi
 fi
 
