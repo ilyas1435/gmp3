@@ -881,8 +881,15 @@ function runYtDlp(args: string[], extraArgs: string[] = []): ReturnType<typeof s
     : ["--user-agent", getRandomUserAgent()];
   // Current yt-dlp builds disable JavaScript runtimes unless one is explicitly enabled.
   // YouTube then exposes only storyboards, so select the installed Node runtime for YouTube.
-  const jsRuntimeArgs = isYoutubeRequest && !extraArgs.includes("--js-runtimes")
-    ? ["--js-runtimes", "node"]
+  // The EJS solver scripts also have to be fetched once (`ejs:github`); without
+  // them yt-dlp cannot solve the `n` signature challenge and YouTube answers
+  // with storyboards only, which surfaces as "Requested format is not available".
+  // The scripts are cached in ~/.cache/yt-dlp/challenge-solver after the first run.
+  const jsRuntimeArgs = isYoutubeRequest
+    ? [
+        ...(extraArgs.includes("--js-runtimes") ? [] : ["--js-runtimes", "node"]),
+        ...(extraArgs.includes("--remote-components") ? [] : ["--remote-components", "ejs:github"]),
+      ]
     : [];
   // Always add geo-bypass unless already present
   const geoArgs = extraArgs.includes("--geo-bypass") ? [] : ["--geo-bypass"];
@@ -2412,6 +2419,18 @@ async function streamYtDlpToMp3Attempt(
           // fragment (e.g. "T_ID:%(format_id)j' to: ...") — drop it.
           if (ytStderrTail.length >= 6000) ytLines.shift();
           const detail = lastYtDlpErrorLine(ytLines);
+          // YouTube answered with storyboards only (no media streams): it is
+          // refusing to serve this video without sign-in / bot verification
+          // for the current session or network. Surface that instead of the
+          // bare "Requested format is not available" yt-dlp reports.
+          if (detail && /requested format is not available/i.test(detail) && /only images are available|storyboard/i.test(ytStderrTail)) {
+            finish(() => reject(new Error(
+              "yt-dlp: YouTube returned only storyboards for this video (no downloadable audio). " +
+              "This usually means YouTube requires sign-in/bot verification for this network — " +
+              "add fresh YouTube cookies in Settings → Cookies and make sure \"Use cookies for YouTube\" is enabled, or retry from another network.",
+            )));
+            return;
+          }
           finish(() => reject(new Error(detail ? `yt-dlp: ${detail}` : `yt-dlp exited with code ${code ?? signal}`)));
           return;
         }
@@ -2535,6 +2554,7 @@ export async function streamYtDlpToMp3(
 
   let lastError: unknown;
   let switchedToCookies = false;
+  let switchedToAnonymous = false;
 
   for (let i = 0; i < attempts.length; i++) {
     const { format, useCookies } = attempts[i];
@@ -2545,9 +2565,21 @@ export async function streamYtDlpToMp3(
       throwIfCancelled(error);
       const message = error instanceof Error ? error.message : String(error);
 
+      // YouTube downgraded the cookie session to storyboards only (stale or
+      // flagged cookies). Retry the remaining attempts anonymously.
+      if (useCookies && !switchedToAnonymous && /returned only storyboards/i.test(message)) {
+        switchedToAnonymous = true;
+        logger.info({ jobId, err: message }, "YouTube served only storyboards with cookies; retrying anonymously");
+        for (let j = i; j < attempts.length; j++) {
+          attempts[j] = { format: attempts[j].format, useCookies: false };
+        }
+        i--;
+        continue;
+      }
+
       // Bot / age / auth wall. If cookies are available and we haven't used them
       // yet, switch remaining attempts to cookies and continue the loop.
-      if (!useCookies && canUseCookies && !switchedToCookies && shouldRetryYouTubeWithCookies(error)) {
+      if (!useCookies && canUseCookies && !switchedToCookies && !switchedToAnonymous && shouldRetryYouTubeWithCookies(error)) {
         switchedToCookies = true;
         logger.info({ jobId, err: message }, "Anonymous YouTube download failed, retrying with cookies");
         for (let j = i; j < attempts.length; j++) {
