@@ -61,7 +61,7 @@ export function PerformanceSettingsPanel() {
   const hasChanges = !!savedValues && !sameValues(values, savedValues);
   const isValid = Number.isInteger(values.ffmpegThreads) && values.ffmpegThreads >= 1 && values.ffmpegThreads <= 16
     && Number.isInteger(values.ffmpegCompressionLevel) && values.ffmpegCompressionLevel >= 0 && values.ffmpegCompressionLevel <= 9
-    && Number.isInteger(values.ffmpegConcurrency) && values.ffmpegConcurrency >= 1 && values.ffmpegConcurrency <= 4;
+    && Number.isInteger(values.ffmpegConcurrency) && values.ffmpegConcurrency >= 1 && values.ffmpegConcurrency <= 16;
 
   const updateValue = <K extends keyof PerformanceValues>(
     key: K,
@@ -105,7 +105,10 @@ export function PerformanceSettingsPanel() {
         <h2 className="text-lg font-bold tracking-tight">FFmpeg CPU limits</h2>
         <p className="text-xs leading-4 text-muted-foreground">
           The converter defaults to the lightest workload for a two-core Cloud Shell: one thread, fastest
-          compression and two conversion jobs at a time.
+          compression and two conversion jobs at a time. On a powerful server raise
+          <span className="font-mono text-xs font-medium">Concurrent conversions</span> (up to 16) to convert more
+          videos at once. On a low-CPU host keep it low (1–4) and leave Low-CPU FFmpeg mode on so downloads and the
+          API are not starved.
         </p>
       </section>
 
@@ -182,14 +185,15 @@ export function PerformanceSettingsPanel() {
                 disabled={!settingsQuery.data || saveMutation.isPending}
                 className={selectClass}
               >
-                {[1, 2, 3, 4].map((count) => (
+                {[1, 2, 3, 4, 6, 8, 12, 16].map((count) => (
                   <option key={count} value={count}>{count} at a time</option>
                 ))}
               </select>
               <ChevronDown className="pointer-events-none absolute right-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
             </span>
             <span className="block text-[10px] leading-4 text-muted-foreground">
-              Extra jobs wait in a queue instead of competing for the same cores.
+              Extra jobs wait in a queue instead of competing for the same cores. Raise on powerful hosts; keep low
+              on weak hosts so downloads and the API stay responsive.
             </span>
           </label>
 

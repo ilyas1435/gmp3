@@ -623,9 +623,9 @@ components:
         ffmpegConcurrency:
           type: integer
           minimum: 1
-          maximum: 4
+          maximum: 16
           default: 2
-          description: Maximum FFmpeg conversion jobs allowed to run at the same time.
+          description: Maximum FFmpeg conversion jobs allowed to run at the same time. Raise on powerful hosts; keep low (1–4) on weak two-core hosts so downloads and the API are not starved.
         ffmpegLowCpuMode:
           type: boolean
           default: true
@@ -704,8 +704,8 @@ components:
         ffmpegConcurrency:
           type: integer
           minimum: 1
-          maximum: 4
-          description: Maximum FFmpeg conversion jobs allowed to run at the same time.
+          maximum: 16
+          description: Maximum FFmpeg conversion jobs allowed to run at the same time. Raise on powerful hosts; keep low (1–4) on weak two-core hosts so downloads and the API are not starved.
         ffmpegLowCpuMode:
           type: boolean
           description: Suppress FFmpeg stats and log output and skip extra input analysis. Audio-only flags (-vn, -sn, -dn) are always applied.

@@ -218,7 +218,7 @@ export interface Settings {
   ffmpegCompressionLevel: number;
   /**
    * @minimum 1
-   * @maximum 4
+   * @maximum 16
    */
   ffmpegConcurrency: number;
   /** Suppress FFmpeg stats and log output and skip extra input analysis. Audio-only flags (-vn, -sn, -dn) are always applied. */
@@ -364,7 +364,7 @@ export interface SettingsUpdate {
   ffmpegCompressionLevel?: number;
   /**
    * @minimum 1
-   * @maximum 4
+   * @maximum 16
    */
   ffmpegConcurrency?: number;
   /** Suppress FFmpeg stats and log output and skip extra input analysis. Audio-only flags (-vn, -sn, -dn) are always applied. */

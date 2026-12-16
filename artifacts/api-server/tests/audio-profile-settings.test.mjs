@@ -155,7 +155,7 @@ test("FFmpeg performance defaults are low-CPU and persist valid values", async (
 test("invalid FFmpeg performance values are rejected", async () => {
   assert.equal((await request("PUT", { ffmpegThreads: 0 })).status, 400);
   assert.equal((await request("PUT", { ffmpegCompressionLevel: 10 })).status, 400);
-  assert.equal((await request("PUT", { ffmpegConcurrency: 5 })).status, 400);
+  assert.equal((await request("PUT", { ffmpegConcurrency: 17 })).status, 400);
   assert.equal((await request("PUT", { ffmpegLowCpuMode: "yes" })).status, 400);
 });
 

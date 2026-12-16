@@ -262,7 +262,7 @@ export default function Home() {
     });
   };
 
-  const { data: conversions, isLoading } = useConversions();
+  const { data: conversions, isLoading, isFetching } = useConversions();
   const { mutate: createConversion, isPending } = useCreateConversion();
   const { mutate: deleteAll, isPending: isDeleting } = useDeleteAllConversions();
   const { mutate: deleteOne, isPending: isDeletingOne, variables: deletingOneId } = useDeleteConversion();
@@ -941,6 +941,18 @@ export default function Home() {
                 >
                   v{__APP_VERSION__}
                 </span>
+                {(activeJobs.length > 0 || isFetching) && (
+                  <span
+                    className="inline-flex items-center gap-1 rounded-full border border-border/60 bg-muted/60 px-2 py-0.5 text-[10px] font-semibold text-muted-foreground"
+                    aria-label="Conversion list auto-refreshes while jobs are active"
+                    data-testid="badge-auto-refresh"
+                  >
+                    <span className="relative h-1.5 w-1.5 rounded-full bg-primary animate-pulse" aria-hidden="true">
+                      <span className="absolute inset-0 rounded-full bg-primary/40 animate-pulse" />
+                    </span>
+                    Live updates
+                  </span>
+                )}
               </div>
             </div>
             <div className="flex items-center gap-2">

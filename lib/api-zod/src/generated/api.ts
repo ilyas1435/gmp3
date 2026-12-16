@@ -303,7 +303,7 @@ export const GetSettingsResponse = zod.object({
   ffmpegConcurrency: zod
     .number()
     .min(1)
-    .max(4)
+    .max(16)
     .default(2)
     .describe(
       "Maximum FFmpeg conversion jobs allowed to run at the same time.",
@@ -488,7 +488,7 @@ export const UpdateSettingsBody = zod.object({
   ffmpegConcurrency: zod
     .number()
     .min(1)
-    .max(4)
+    .max(16)
     .optional()
     .describe(
       "Maximum FFmpeg conversion jobs allowed to run at the same time.",
@@ -676,7 +676,7 @@ export const UpdateSettingsResponse = zod.object({
   ffmpegConcurrency: zod
     .number()
     .min(1)
-    .max(4)
+    .max(16)
     .default(2)
     .describe(
       "Maximum FFmpeg conversion jobs allowed to run at the same time.",

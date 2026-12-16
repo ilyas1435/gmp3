@@ -137,7 +137,7 @@ router.put("/settings", async (req, res) => {
         : invalidFfmpegSetting[0] === "ffmpegCompressionLevel"
           ? "ffmpegCompressionLevel must be a whole number between 0 and 9"
           : invalidFfmpegSetting[0] === "ffmpegConcurrency"
-            ? "ffmpegConcurrency must be a whole number between 1 and 4"
+            ? "ffmpegConcurrency must be a whole number between 1 and 16"
             : "ffmpegLowCpuMode must be true or false",
     });
     return;
