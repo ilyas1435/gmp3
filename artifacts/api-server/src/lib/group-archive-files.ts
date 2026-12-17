@@ -1,4 +1,3 @@
-import { execFileSync } from "node:child_process";
 import {
   existsSync,
   lstatSync,
@@ -12,6 +11,7 @@ import {
 import { extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { Conversion } from "./state-store";
 import { createNamedZipAtomically } from "./zip-archive";
+import { verifyZipFile } from "./zip-integrity";
 
 export interface GroupArchiveFile {
   path: string;
@@ -146,13 +146,7 @@ export async function createGroupArchiveZip(
 }
 
 export function verifyGroupArchive(zipPath: string): boolean {
-  try {
-    if (!existsSync(zipPath) || !statSync(zipPath).isFile() || statSync(zipPath).size <= 0) return false;
-    execFileSync("unzip", ["-tq", zipPath], { stdio: "ignore", timeout: 60_000 });
-    return true;
-  } catch {
-    return false;
-  }
+  return verifyZipFile(zipPath);
 }
 
 export function removeGroupArchiveFiles(zipPath: string): void {

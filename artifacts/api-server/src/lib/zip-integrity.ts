@@ -1,0 +1,108 @@
+import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { existsSync, statSync } from "node:fs";
+
+const ZIP_TEST_TIMEOUT_MS = 60_000;
+
+function isNonEmptyFile(filePath: string): boolean {
+  try {
+    const info = statSync(filePath);
+    return info.isFile() && info.size > 0;
+  } catch {
+    return false;
+  }
+}
+
+function missingBinary(error: unknown): boolean {
+  return (error as NodeJS.ErrnoException | null)?.code === "ENOENT";
+}
+
+/**
+ * Verify that a ZIP archive is complete and passes its CRC checks.
+ *
+ * Uses the system `unzip` binary when available (fast path). On hosts without
+ * `unzip` (some minimal servers) it falls back to Python's stdlib `zipfile`,
+ * which is a declared runtime dependency. This keeps bundle/group ZIP
+ * integrity checks working even when `unzip` was never installed.
+ */
+export function verifyZipFile(zipPath: string): boolean {
+  if (!isNonEmptyFile(zipPath)) return false;
+
+  try {
+    execFileSync("unzip", ["-tq", zipPath], { stdio: "ignore", timeout: ZIP_TEST_TIMEOUT_MS });
+    return true;
+  } catch (error) {
+    // If `unzip` itself is missing, try Python instead of failing the check.
+    if (!missingBinary(error)) return false;
+  }
+
+  try {
+    const result = spawnSync(
+      "python3",
+      [
+        "-c",
+        "import sys, zipfile\n"
+          + "z = zipfile.ZipFile(sys.argv[1])\n"
+          + "sys.exit(0 if z.testzip() is None else 1)",
+        zipPath,
+      ],
+      { stdio: "ignore", timeout: ZIP_TEST_TIMEOUT_MS },
+    );
+    return result.status === 0;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Extract a ZIP archive into a destination directory. Uses `unzip` when
+ * available and falls back to Python's `zipfile.extractall`.
+ */
+export function extractZipFile(zipPath: string, destinationDir: string): Promise<void> {
+  return new Promise<void>((resolve, reject) => {
+    let settled = false;
+    const settleOk = () => {
+      if (settled) return;
+      settled = true;
+      resolve();
+    };
+    const settleErr = (error: Error) => {
+      if (settled) return;
+      settled = true;
+      reject(error);
+    };
+    const runPythonFallback = () => {
+      const result = spawnSync(
+        "python3",
+        [
+          "-c",
+          "import sys, zipfile\n"
+            + "zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])",
+          zipPath,
+          destinationDir,
+        ],
+        { stdio: "ignore", timeout: ZIP_TEST_TIMEOUT_MS },
+      );
+      if (result.error) {
+        settleErr(result.error);
+      } else if (result.status === 0) {
+        settleOk();
+      } else {
+        settleErr(new Error(`python zipfile exited with code ${result.status ?? "unknown"}`));
+      }
+    };
+
+    const proc = spawn("unzip", ["-o", zipPath, "-d", destinationDir]);
+    proc.on("error", (error: NodeJS.ErrnoException) => {
+      if (error.code === "ENOENT") {
+        runPythonFallback();
+        return;
+      }
+      settleErr(error);
+    });
+    proc.on("close", (code) => {
+      if (settled) return;
+      if (code === 0 || code === 1) settleOk();
+      else settleErr(new Error(`unzip exited with code ${code}`));
+    });
+  });
+}

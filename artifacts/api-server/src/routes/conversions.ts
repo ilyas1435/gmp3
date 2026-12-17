@@ -72,6 +72,7 @@ import {
 } from "../lib/soundcloud-metadata";
 import { getDiskSpaceMetrics, getFilesystemDiskSpaceMetrics } from "../lib/disk-space";
 import { createNamedZipAtomically } from "../lib/zip-archive";
+import { extractZipFile, verifyZipFile } from "../lib/zip-integrity";
 import { sanitizeDownloadFilename, sanitizeFilename } from "../lib/filename";
 
 const router: IRouter = Router();
@@ -1056,13 +1057,7 @@ function findYtDlpOutput(outputTemplate: string): string | undefined {
 }
 
 function isValidZip(filePath: string): boolean {
-  if (!isNonEmptyFile(filePath)) return false;
-  try {
-    execFileSync("unzip", ["-tq", filePath], { stdio: "ignore", timeout: 60_000 });
-    return true;
-  } catch {
-    return false;
-  }
+  return verifyZipFile(filePath);
 }
 
 async function downloadArchiveToFile(jobId: number, url: string, archivePath: string): Promise<void> {
@@ -2724,14 +2719,7 @@ async function runArchiveConversion(jobId: number, url: string, job: Conversion)
 
     rmSync(extractDir, { recursive: true, force: true });
     mkdirSync(extractDir, { recursive: true });
-    await new Promise<void>((resolve, reject) => {
-      const proc = spawn("unzip", ["-o", archivePath, "-d", extractDir]);
-      proc.on("close", (code) => {
-        if (code === 0 || code === 1) resolve();
-        else reject(new Error(`unzip exited with code ${code}`));
-      });
-      proc.on("error", reject);
-    });
+    await extractZipFile(archivePath, extractDir);
 
     writeFileSync(markerPath, new Date().toISOString());
     safeUnlink(archivePath);
