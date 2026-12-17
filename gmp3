@@ -27,6 +27,10 @@ case "$command" in
     ;;
   start)
     ensure_pnpm
+    exec pnpm start
+    ;;
+  dev)
+    ensure_pnpm
     exec pnpm dev
     ;;
   update)
@@ -38,19 +42,20 @@ case "$command" in
     ;;
   logs|verbose)
     ensure_pnpm
-    exec pnpm dev:verbose
+    exec pnpm start:verbose
     ;;
   version)
     exec cat VERSION
     ;;
   help|-h|--help)
     cat <<'HELP'
-Usage: gmp3 [install|start|update|update-yt-dlp|logs|version]
+Usage: gmp3 [install|start|dev|update|update-yt-dlp|logs|version]
   install  Install prerequisites and the gmp3 command shortcut
-  start    Start gmp3 and print its local/public URL
+  start    Build the UI once and serve it + the API (fast production mode)
+  dev      Start development mode (Vite dev server + API, hot reload)
   update   Update from GitHub and clean generated files
   update-yt-dlp  Install the latest yt-dlp build
-  logs     Start with GET/POST request logs enabled
+  logs     Start production mode with GET/POST request logs enabled
   version  Print the installed version
 
 Set GMP3_WEB_PORT and GMP3_API_PORT before "start" to choose ports.

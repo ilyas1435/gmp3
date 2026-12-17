@@ -7,8 +7,10 @@
 
 ## Commands (run from repo root unless noted)
 - Install/setup (Cloud Shell / Debian path): `./gmp3 install` (installs system deps via apt, ensures pnpm 10.26.1 in `~/.local`, runs `pnpm install --frozen-lockfile`, cleans generated output, configures Cloud Shell startup, symlinks `~/.local/bin/gmp3`).
-- Start: `./gmp3 start` (or `pnpm dev`). This runs `scripts/cloudshell-start.sh`: checks deps, starts API on `GMP3_API_PORT` (default 8081), waits for `/api/healthz`, then starts Vite web on `GMP3_WEB_PORT` (default 8080) with `/api` proxied to the API.
-- Request logs: `./gmp3 logs` / `GMP3_LOG_REQUESTS=1 pnpm dev`.
+- Start (production, default): `./gmp3 start` (or `pnpm start`). Builds the web UI once (`artifacts/yt-mp3/dist/public`), builds the API, then starts the API on `GMP3_WEB_PORT` (default 8080) serving both `/api` and the pre-built SPA — no Vite dev server, no proxy.
+- Dev mode (Vite dev server + API proxy): `./gmp3 dev` (`GMP3_MODE=dev ./gmp3 start` / `pnpm dev`) starts the API on `GMP3_API_PORT` (default 8081) and Vite on `GMP3_WEB_PORT` (default 8080).
+- Request logs: `./gmp3 logs` / `GMP3_LOG_REQUESTS=1 pnpm start` (or `GMP3_LOG_REQUESTS=1 pnpm dev` for dev).
+- PM2: after `pnpm build`, `pm2 start ecosystem.config.cjs` runs the single API process (cwd must be `artifacts/api-server`) serving both UI and API.
 - Build: `pnpm build` (builds `@workspace/yt-mp3` then `@workspace/api-server`).
 - Typecheck: `pnpm typecheck` (runs root `tsc --build` for libs, then api-server and yt-mp3 typechecks).
 - Update (main/origin-ilyas1435/gmp3 only, clean tree required): `./gmp3 update` / `pnpm update:cloudshell`.
@@ -22,7 +24,7 @@
 ## Runtime / architecture gotchas
 - API dev command is not watch-mode TS execution: `artifacts/api-server` `dev` runs `setup.sh` -> `pnpm build` (esbuild bundle via `build.mjs`, ESM output in `dist/`) -> `node --enable-source-maps dist/index.mjs`. `setup.sh` ensures Python 3 and a cached `bin/yt-dlp` (downloads via `update-yt-dlp.sh` unless missing or `GMP3_UPDATE_YTDLP=1`).
 - API state is a JSON file (`APP_STATE_FILE`, default `artifacts/api-server/data/app-state.json`) managed by `src/lib/state-store.ts`; runtime uploads/output live under `artifacts/api-server/uploads/`. Do not treat these as generated build output.
-- Frontend talks to the API under `/api` (Vite dev proxy configured by `API_PROXY_TARGET`; production wiring expects same-origin `/api`). API routes are composed in `artifacts/api-server/src/routes/index.ts`.
+- Frontend talks to the API under `/api` (Vite dev proxy configured by `API_PROXY_TARGET`; production builds are served by the API itself from `artifacts/yt-mp3/dist/public` via `GMP3_WEB_DIST` and same-origin `/api`). API routes are composed in `artifacts/api-server/src/routes/index.ts`.
 - `pnpm` is intentionally pinned to `10.26.1` (`packageManager`, `scripts/ensure-pnpm.sh`). Node must satisfy `^20.19.0 || >=22.12.0`.
 - `scripts/cleanup-generated.sh` is safe for generated output only; runtime cleanup is a separate app feature (`StorageCleanupPanel` / storage-cleanup route) that must respect active jobs.
 

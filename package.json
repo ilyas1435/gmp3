@@ -1,6 +1,6 @@
 {
   "name": "gmp3",
-  "version": "1.0.62",
+  "version": "1.0.63",
   "private": true,
   "packageManager": "pnpm@10.26.1",
   "engines": {
@@ -11,8 +11,10 @@
     "update:cloudshell": "bash scripts/update-cloudshell.sh",
     "version:show": "cat VERSION",
     "clean:generated": "bash scripts/cleanup-generated.sh",
-    "dev": "bash scripts/cloudshell-start.sh",
-    "dev:verbose": "GMP3_LOG_REQUESTS=1 bash scripts/cloudshell-start.sh",
+    "start": "bash scripts/cloudshell-start.sh",
+    "start:verbose": "GMP3_LOG_REQUESTS=1 bash scripts/cloudshell-start.sh",
+    "dev": "GMP3_MODE=dev bash scripts/cloudshell-start.sh",
+    "dev:verbose": "GMP3_MODE=dev GMP3_LOG_REQUESTS=1 bash scripts/cloudshell-start.sh",
     "build": "pnpm --filter @workspace/yt-mp3 run build && pnpm --filter @workspace/api-server run build",
     "typecheck:libs": "tsc --build",
     "typecheck": "pnpm run typecheck:libs && pnpm --filter @workspace/api-server run typecheck && pnpm --filter @workspace/yt-mp3 run typecheck"

@@ -1,5 +1,7 @@
 import express, { type Express } from "express";
 import cors from "cors";
+import { existsSync } from "node:fs";
+import { join, resolve } from "node:path";
 import { pinoHttp } from "pino-http";
 import router from "./routes";
 import { logger } from "./lib/logger";
@@ -58,10 +60,33 @@ app.use("/api", accessAuthMiddleware);
 
 app.use("/api", router);
 
-// Lightweight root handler for health checks / proxy keepalives so the workflow
-// doesn't return 404 on `/` and get marked unhealthy.
-app.get("/", (_req, res) => {
-  res.status(200).json({ ok: true });
-});
+// In production the API serves the pre-built web UI from the same origin, so
+// there is no Vite dev server and `/api` calls need no proxy. In development
+// the UI is served by Vite and this directory does not exist.
+const webDistDir = resolve(
+  process.env.GMP3_WEB_DIST ?? join(process.cwd(), "..", "yt-mp3", "dist", "public"),
+);
+const webIndex = join(webDistDir, "index.html");
+const hasWebBuild = existsSync(webIndex);
+
+if (hasWebBuild) {
+  app.use(express.static(webDistDir, { index: false, maxAge: "1h" }));
+  // SPA fallback: send index.html for client-side routes, but never for /api.
+  app.use((req, res, next) => {
+    if (req.method !== "GET" || req.path.startsWith("/api")) {
+      next();
+      return;
+    }
+    res.sendFile(webIndex);
+  });
+}
+
+// Lightweight root handler for health checks / proxy keepalives when the web
+// build is not present (development), so `/` does not 404.
+if (!hasWebBuild) {
+  app.get("/", (_req, res) => {
+    res.status(200).json({ ok: true });
+  });
+}
 
 export default app;

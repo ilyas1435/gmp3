@@ -32,12 +32,12 @@ if ! (cd "$ROOT_DIR/artifacts/yt-mp3" && node -e 'require.resolve("vite")') >/de
   exit 1
 fi
 
+MODE="${GMP3_MODE:-production}"
 API_PORT="${GMP3_API_PORT:-8081}"
 WEB_PORT="${GMP3_WEB_PORT:-8080}"
 LOG_REQUESTS="${GMP3_LOG_REQUESTS:-0}"
 
-GMP3_LOG_REQUESTS="$LOG_REQUESTS" PORT="$API_PORT" pnpm --filter @workspace/api-server run dev &
-API_PID=$!
+API_PID=""
 WEB_PID=""
 
 cleanup() {
@@ -45,54 +45,86 @@ cleanup() {
     kill "$WEB_PID" 2>/dev/null || true
     wait "$WEB_PID" 2>/dev/null || true
   fi
-  kill "$API_PID" 2>/dev/null || true
-  wait "$API_PID" 2>/dev/null || true
+  if [[ -n "$API_PID" ]]; then
+    kill "$API_PID" 2>/dev/null || true
+    wait "$API_PID" 2>/dev/null || true
+  fi
 }
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-ready=0
-for _ in $(seq 1 90); do
-  if ! kill -0 "$API_PID" 2>/dev/null; then
-    wait "$API_PID"
-    echo "The API server stopped before becoming ready." >&2
+wait_for_api() {
+  local port="$1"
+  local attempts="${2:-90}"
+  local ready=0
+  for _ in $(seq 1 "$attempts"); do
+    if ! kill -0 "$API_PID" 2>/dev/null; then
+      wait "$API_PID"
+      echo "The API server stopped before becoming ready." >&2
+      exit 1
+    fi
+    if curl --fail --silent "http://127.0.0.1:${port}/api/healthz" >/dev/null; then
+      ready=1
+      break
+    fi
+    sleep 1
+  done
+  if [[ "$ready" -ne 1 ]]; then
+    echo "The API server did not become ready on port ${port}." >&2
     exit 1
   fi
-  if curl --fail --silent "http://127.0.0.1:${API_PORT}/api/healthz" >/dev/null; then
-    ready=1
-    break
-  fi
-  sleep 1
-done
+}
 
-if [[ "$ready" -ne 1 ]]; then
-  echo "The API server did not become ready on port ${API_PORT}." >&2
-  exit 1
-fi
+if [[ "$MODE" == "dev" ]]; then
+  # Development: Vite serves the UI and proxies /api to the API server.
+  GMP3_LOG_REQUESTS="$LOG_REQUESTS" PORT="$API_PORT" pnpm --filter @workspace/api-server run dev &
+  API_PID=$!
 
-echo "API ready on ${API_PORT}."
-PORT="$WEB_PORT" BASE_PATH=/ API_PROXY_TARGET="http://127.0.0.1:${API_PORT}" \
-  pnpm --filter @workspace/yt-mp3 run dev &
-WEB_PID=$!
+  wait_for_api "$API_PORT"
+  echo "API ready on ${API_PORT}."
 
-ready=0
-for _ in $(seq 1 60); do
-  if ! kill -0 "$WEB_PID" 2>/dev/null; then
-    wait "$WEB_PID"
-    echo "The web server stopped before becoming ready." >&2
+  PORT="$WEB_PORT" BASE_PATH=/ API_PROXY_TARGET="http://127.0.0.1:${API_PORT}" \
+    pnpm --filter @workspace/yt-mp3 run dev &
+  WEB_PID=$!
+
+  ready=0
+  for _ in $(seq 1 60); do
+    if ! kill -0 "$WEB_PID" 2>/dev/null; then
+      wait "$WEB_PID"
+      echo "The web server stopped before becoming ready." >&2
+      exit 1
+    fi
+    if curl --fail --silent "http://127.0.0.1:${WEB_PORT}/" >/dev/null; then
+      ready=1
+      break
+    fi
+    sleep 1
+  done
+
+  if [[ "$ready" -ne 1 ]]; then
+    echo "The web server did not become ready on port ${WEB_PORT}." >&2
     exit 1
   fi
-  if curl --fail --silent "http://127.0.0.1:${WEB_PORT}/" >/dev/null; then
-    ready=1
-    break
-  fi
-  sleep 1
-done
+else
+  # Production: build the UI once, then serve it and the API from a single
+  # process on the web port. No Vite dev server, no proxy, much faster UI.
+  echo "Building web UI..."
+  pnpm --filter @workspace/yt-mp3 run build
 
-if [[ "$ready" -ne 1 ]]; then
-  echo "The web server did not become ready on port ${WEB_PORT}." >&2
-  exit 1
+  echo "Building API..."
+  ( cd "$ROOT_DIR/artifacts/api-server" && bash ./setup.sh && pnpm run build )
+
+  # Run from the API package dir so state/uploads paths and the default web
+  # dist location resolve exactly like the development server.
+  ( cd "$ROOT_DIR/artifacts/api-server" && exec env \
+      PORT="$WEB_PORT" \
+      GMP3_LOG_REQUESTS="$LOG_REQUESTS" \
+      GMP3_WEB_DIST="$ROOT_DIR/artifacts/yt-mp3/dist/public" \
+      node "$ROOT_DIR/artifacts/api-server/dist/index.mjs" ) &
+  API_PID=$!
+
+  wait_for_api "$WEB_PORT"
 fi
 
 is_private_ipv4() {
@@ -172,6 +204,11 @@ detect_local_ip() {
 
 VERSION_NUMBER="$(tr -d '[:space:]' < VERSION)"
 echo "gmp3 is ready (v${VERSION_NUMBER})."
+if [[ "$MODE" == "dev" ]]; then
+  echo "Mode: development (Vite dev server + API)."
+else
+  echo "Mode: production (fast pre-built UI served by the API)."
+fi
 echo "Local URL: http://localhost:${WEB_PORT}"
 
 LOCAL_IP="$(detect_local_ip)"
@@ -202,4 +239,8 @@ else
   echo "HTTP request logging is off. Run gmp3 logs to show GET/POST entries."
 fi
 
-wait "$WEB_PID"
+if [[ -n "$WEB_PID" ]]; then
+  wait "$WEB_PID"
+else
+  wait "$API_PID"
+fi
