@@ -91,7 +91,11 @@ export function extractZipFile(zipPath: string, destinationDir: string): Promise
       }
     };
 
-    const proc = spawn("unzip", ["-o", zipPath, "-d", destinationDir]);
+    // Always detach stdio: unzip prints one line per extracted entry and will
+    // deadlock once the ~64 KB pipe buffer fills if nobody drains the pipes.
+    const proc = spawn("unzip", ["-o", zipPath, "-d", destinationDir], {
+      stdio: "ignore",
+    });
     proc.on("error", (error: NodeJS.ErrnoException) => {
       if (error.code === "ENOENT") {
         runPythonFallback();

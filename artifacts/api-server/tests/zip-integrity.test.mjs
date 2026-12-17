@@ -5,7 +5,7 @@ import { mkdtempSync, readFileSync, writeFileSync, rmSync, mkdirSync, symlinkSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createNamedZipAtomically } from "../src/lib/zip-archive.ts";
-import { verifyZipFile } from "../src/lib/zip-integrity.ts";
+import { extractZipFile, verifyZipFile } from "../src/lib/zip-integrity.ts";
 
 test("verifyZipFile accepts a valid archive and rejects missing/corrupt archives", async () => {
   const dir = mkdtempSync(join(tmpdir(), "gmp3-zip-test-"));
@@ -39,6 +39,30 @@ test("verifyZipFile accepts a valid archive and rejects missing/corrupt archives
     } finally {
       process.env.PATH = savedPath;
     }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("extractZipFile extracts archives whose unzip output exceeds the pipe buffer", { timeout: 20_000 }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), "gmp3-zip-extract-test-"));
+  try {
+    const entries = [];
+    for (let i = 0; i < 900; i++) {
+      const name = `${String(i).padStart(4, "0")}_${"long-arabic-track-name-".repeat(4)}ملف ${i}.txt`;
+      const source = join(dir, "src", `${i}.txt`);
+      mkdirSync(join(dir, "src"), { recursive: true });
+      writeFileSync(source, `content ${i}`);
+      entries.push({ path: source, name });
+    }
+    const zipPath = join(dir, "many.zip");
+    await createNamedZipAtomically(zipPath, entries);
+    assert.equal(verifyZipFile(zipPath), true);
+
+    const destination = join(dir, "out");
+    mkdirSync(destination);
+    await extractZipFile(zipPath, destination);
+    assert.equal(readFileSync(join(destination, entries[899].name), "utf8"), "content 899");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
