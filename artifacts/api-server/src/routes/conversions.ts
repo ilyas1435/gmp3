@@ -1,8 +1,9 @@
 import { Router, type IRouter } from "express";
 import { spawn, execFile, execFileSync } from "child_process";
+import { createHash } from "node:crypto";
 import { statfs } from "node:fs/promises";
 import { promisify } from "node:util";
-import { copyFileSync, createWriteStream, existsSync, mkdirSync, statSync, unlinkSync, renameSync, readdirSync, rmSync, readFileSync, writeFileSync } from "fs";
+import { copyFileSync, createReadStream, createWriteStream, existsSync, mkdirSync, statSync, unlinkSync, renameSync, readdirSync, rmSync, readFileSync, writeFileSync } from "fs";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve } from "path";
 import { Readable } from "stream";
 import { pipeline } from "stream/promises";
@@ -74,6 +75,14 @@ import { getDiskSpaceMetrics, getFilesystemDiskSpaceMetrics } from "../lib/disk-
 import { createNamedZipAtomically } from "../lib/zip-archive";
 import { extractZipFile, verifyZipFile } from "../lib/zip-integrity";
 import { sanitizeDownloadFilename, sanitizeFilename } from "../lib/filename";
+import {
+  ARCHIVE_MEDIA_EXTS,
+  archiveOrgMemberTarget,
+  parseArchiveOrgCompressUrl,
+  selectArchiveOrgCompressFiles,
+  type ArchiveOrgCompressFile,
+  type ArchiveOrgCompressSource,
+} from "../lib/archive-org-compress";
 
 const router: IRouter = Router();
 const execFileAsync = promisify(execFile);
@@ -1079,25 +1088,20 @@ function reportArchiveDownloadProgress(jobId: number, pct: number, lastPct: { va
     .catch(() => {});
 }
 
-type ArchiveAriaOutcome = "ok" | "unavailable" | "failed";
+type AriaDownloadOutcome = "ok" | "failed";
 
-/**
- * Download an archive with aria2c's multi-connection range fetcher.
- *
- * archive.org's `/compress` and `zip_dir` endpoints serve byte ranges but
- * throttle each connection to a few hundred KB/s, so a single `fetch` stream
- * takes hours for a multi-GB item. Splitting the file across parallel
- * connections finishes the same download in minutes and resumes cleanly after
- * interruption. Returns "unavailable"/"failed" when the caller should fall
- * back to the single-stream path (the caller owns partial-file cleanup).
- */
-function downloadArchiveWithAria2c(
+interface AriaDownloadOptions {
+  checksumMd5?: string | null;
+  onSummaryLine?: (line: string) => void;
+}
+
+/** Run one aria2c download (resumable, multi-connection) to an exact path. */
+function runAria2cDownload(
   jobId: number,
   url: string,
-  partialPath: string,
-): Promise<ArchiveAriaOutcome> {
-  if (!isAria2cAvailable()) return Promise.resolve("unavailable");
-  if (activeJobs.get(jobId)?.cancelled) return Promise.reject(new Error("Cancelled"));
+  targetPath: string,
+  options: AriaDownloadOptions = {},
+): Promise<AriaDownloadOutcome> {
   const { httpConnections } = getSiteDownloadTuning(false, networkSettings);
   const args = [
     "--no-conf=true",
@@ -1108,28 +1112,25 @@ function downloadArchiveWithAria2c(
     "--file-allocation=none",
     "--auto-file-renaming=false",
     "--allow-overwrite=true",
-    "--summary-interval=1",
+    `--summary-interval=${options.onSummaryLine ? 1 : 0}`,
     "--enable-color=false",
     "--download-result=hide",
     "--console-log-level=warn",
     "--max-tries=5",
     "--retry-wait=2",
     "--connect-timeout=30",
-    "-d", dirname(partialPath),
-    "-o", basename(partialPath),
+    ...(options.checksumMd5 ? [`--checksum=md5=${options.checksumMd5}`] : []),
+    "-d", dirname(targetPath),
+    "-o", basename(targetPath),
     url,
   ];
 
-  return new Promise<ArchiveAriaOutcome>((resolve, reject) => {
+  return new Promise<AriaDownloadOutcome>((resolve, reject) => {
     const proc = registerProc(jobId, spawn("aria2c", args, { stdio: ["ignore", "pipe", "pipe"] }));
     let lineBuffer = "";
     let stderrTail = "";
-    const lastPct = { value: -1 };
 
-    const consumeLine = (line: string) => {
-      const match = line.match(/\[#\w+\s+[^)]*\((\d+)%\)/);
-      if (match) reportArchiveDownloadProgress(jobId, Number(match[1]), lastPct);
-    };
+    const consumeLine = (line: string) => options.onSummaryLine?.(line);
 
     proc.stdout?.setEncoding("utf8");
     proc.stdout?.on("data", (chunk: string) => {
@@ -1144,9 +1145,9 @@ function downloadArchiveWithAria2c(
     });
     proc.on("error", (error) => {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
-        logger.warn({ jobId, url, err: error.message }, "aria2c archive download could not start");
+        logger.warn({ jobId, url, err: error.message }, "aria2c download could not start");
       }
-      resolve("unavailable");
+      resolve("failed");
     });
     proc.on("close", (code, signal) => {
       consumeLine(lineBuffer);
@@ -1159,13 +1160,176 @@ function downloadArchiveWithAria2c(
         return;
       }
       const detail = (stderrTail.trim() || lineBuffer.trim()).split("\n").pop();
-      logger.warn(
-        { jobId, url, code, signal, detail },
-        "aria2c archive download failed; falling back to a single stream",
-      );
+      logger.warn({ jobId, url, code, signal, detail }, "aria2c download failed");
       resolve("failed");
     });
   });
+}
+
+type ArchiveAriaOutcome = "ok" | "unavailable" | "failed";
+
+/**
+ * Download a static archive with aria2c's multi-connection range fetcher.
+ *
+ * Static archives (including Archive.org `/download/` ZIPs) return the same
+ * bytes for every range and benefit hugely from parallel connections. Returns
+ * "unavailable"/"failed" when the caller should fall back to the single-stream
+ * path (the caller owns partial-file cleanup).
+ */
+function downloadArchiveWithAria2c(
+  jobId: number,
+  url: string,
+  partialPath: string,
+): Promise<ArchiveAriaOutcome> {
+  if (!isAria2cAvailable()) return Promise.resolve("unavailable");
+  if (activeJobs.get(jobId)?.cancelled) return Promise.reject(new Error("Cancelled"));
+  const lastPct = { value: -1 };
+  return runAria2cDownload(jobId, url, partialPath, {
+    onSummaryLine: (line) => {
+      const match = line.match(/\[#\w+\s+[^)]*\((\d+)%\)/);
+      if (match) reportArchiveDownloadProgress(jobId, Number(match[1]), lastPct);
+    },
+  }).then((outcome): ArchiveAriaOutcome => (outcome === "ok" ? "ok" : "failed"));
+}
+
+function fileMd5Hex(filePath: string): Promise<string> {
+  return new Promise((resolvePromise, reject) => {
+    const hash = createHash("md5");
+    const stream = createReadStream(filePath);
+    stream.on("data", (chunk) => hash.update(chunk));
+    stream.on("error", reject);
+    stream.on("end", () => resolvePromise(hash.digest("hex")));
+  });
+}
+
+async function downloadArchiveOrgFile(
+  jobId: number,
+  file: ArchiveOrgCompressFile,
+  targetPath: string,
+): Promise<void> {
+  mkdirSync(dirname(targetPath), { recursive: true });
+  const controlPath = `${targetPath}.aria2`;
+
+  // Resume: trust only a complete file with no aria2c control file, and verify
+  // its checksum when the metadata provides one.
+  if (isNonEmptyFile(targetPath) && !existsSync(controlPath)) {
+    const sizeOk = file.sizeBytes === null || statSync(targetPath).size === file.sizeBytes;
+    if (sizeOk && (!file.md5 || await fileMd5Hex(targetPath) === file.md5)) return;
+  }
+
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    throwIfCancelled(jobId);
+    const outcome = await runAria2cDownload(jobId, file.url, targetPath, { checksumMd5: file.md5 });
+    throwIfCancelled(jobId);
+    if (outcome === "ok") {
+      if (file.sizeBytes !== null && (!isNonEmptyFile(targetPath) || statSync(targetPath).size !== file.sizeBytes)) {
+        throw new Error(`Archive.org file "${file.name}" was incomplete after download; retry to resume`);
+      }
+      return;
+    }
+    // Drop a failed or checksum-mismatched attempt before retrying cleanly.
+    safeUnlink(targetPath);
+    safeUnlink(controlPath);
+  }
+  throw new Error(`Could not download "${file.name}" from Archive.org; retry to resume`);
+}
+
+/** Worker pool that stops taking new items after the first failure. */
+async function runDownloadPool<T>(
+  items: readonly T[],
+  concurrency: number,
+  fn: (item: T) => Promise<void>,
+): Promise<void> {
+  let next = 0;
+  let failure: unknown = null;
+  const worker = async () => {
+    while (!failure) {
+      const index = next;
+      next += 1;
+      if (index >= items.length) return;
+      try {
+        await fn(items[index]!);
+      } catch (error) {
+        if (!failure) failure = error;
+        return;
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(concurrency, items.length) }, () => worker()));
+  if (failure) throw failure;
+}
+
+/**
+ * Archive.org `/compress/...zip` URLs build a fresh ZIP on every request with
+ * a different entry order and timestamps, so range/parallel downloads of that
+ * ZIP produce corrupt output. Download the underlying static item files
+ * instead (parallel, checksum-verified, resumable) for `runArchiveConversion`.
+ */
+async function downloadArchiveOrgCompressToDir(
+  jobId: number,
+  source: ArchiveOrgCompressSource,
+  extractDir: string,
+): Promise<boolean> {
+  if (!isAria2cAvailable()) return false;
+  const ctrl = registerAborter(jobId);
+  let payload: unknown;
+  try {
+    const metadataUrl = `https://archive.org/metadata/${encodeURIComponent(source.identifier)}`;
+    const response = await fetch(metadataUrl, { signal: ctrl.signal });
+    if (!response.ok) {
+      logger.warn(
+        { jobId, identifier: source.identifier, status: response.status },
+        "Could not read Archive.org metadata; falling back to ZIP download",
+      );
+      return false;
+    }
+    payload = await response.json();
+  } catch (error) {
+    if (activeJobs.get(jobId)?.cancelled) throw new Error("Cancelled");
+    logger.warn(
+      { jobId, identifier: source.identifier, err: (error as Error).message },
+      "Archive.org metadata request failed; falling back to ZIP download",
+    );
+    return false;
+  } finally {
+    releaseAborter(jobId, ctrl);
+  }
+
+  const files = selectArchiveOrgCompressFiles(
+    source.identifier,
+    (payload as { files?: unknown } | null)?.files,
+    source.formats,
+  );
+  const downloads = files
+    .map((file) => ({ file, targetPath: archiveOrgMemberTarget(extractDir, file.name) }))
+    .filter((item): item is { file: ArchiveOrgCompressFile; targetPath: string } => item.targetPath !== null);
+  if (downloads.length === 0) return false;
+
+  const { httpConnections } = getSiteDownloadTuning(false, networkSettings);
+  const fileConcurrency = Math.max(1, Math.min(4, Math.ceil(httpConnections / 2)));
+  const hasAllSizes = downloads.every((item) => item.file.sizeBytes !== null);
+  const totalBytes = downloads.reduce((sum, item) => sum + (item.file.sizeBytes ?? 0), 0);
+  let completedBytes = 0;
+  let completedFiles = 0;
+  const lastPct = { value: -1 };
+
+  logger.info(
+    { jobId, identifier: source.identifier, files: downloads.length, totalBytes, fileConcurrency },
+    "Downloading Archive.org item files directly instead of the dynamic ZIP",
+  );
+
+  await runDownloadPool(downloads, fileConcurrency, async ({ file, targetPath }) => {
+    throwIfCancelled(jobId);
+    await downloadArchiveOrgFile(jobId, file, targetPath);
+    completedBytes += file.sizeBytes ?? (isNonEmptyFile(targetPath) ? statSync(targetPath).size : 0);
+    completedFiles += 1;
+    const pct = hasAllSizes && totalBytes > 0
+      ? (completedBytes / totalBytes) * 100
+      : (completedFiles / downloads.length) * 100;
+    reportArchiveDownloadProgress(jobId, pct, lastPct);
+  });
+  throwIfCancelled(jobId);
+  return true;
 }
 
 async function downloadArchiveToFile(jobId: number, url: string, archivePath: string): Promise<void> {
@@ -1179,7 +1343,12 @@ async function downloadArchiveToFile(jobId: number, url: string, archivePath: st
     return;
   }
 
-  const ariaOutcome = await downloadArchiveWithAria2c(jobId, url, partialPath);
+  // The dynamic Archive.org compress ZIP changes on every request, so parallel
+  // range pieces would not belong to the same archive. Keep it on one stream.
+  const isDynamicCompressZip = parseArchiveOrgCompressUrl(url) !== null;
+  const ariaOutcome: ArchiveAriaOutcome = isDynamicCompressZip
+    ? "unavailable"
+    : await downloadArchiveWithAria2c(jobId, url, partialPath);
   throwIfCancelled(jobId);
   if (ariaOutcome === "ok") {
     if (isValidZip(partialPath)) {
@@ -1189,7 +1358,7 @@ async function downloadArchiveToFile(jobId: number, url: string, archivePath: st
     }
     logger.warn({ jobId, url }, "aria2c archive download is incomplete; retrying with a single stream");
   }
-  if (ariaOutcome !== "unavailable") {
+  if (ariaOutcome !== "unavailable" || existsSync(ariaControlPath)) {
     // aria2c writes sparse multi-segment files, which a sequential fetch
     // cannot append to; clear them before the single-stream fallback.
     safeUnlink(partialPath);
@@ -2728,21 +2897,6 @@ export async function streamYtDlpToMp3(
 
 // ─── Archive URL detection & conversion (ZIP → audio files → MP3 ZIP) ───────
 
-// ─── Archive URL detection & conversion (ZIP → audio files → MP3 ZIP) ───────
-
-// ─── Archive URL detection & conversion (ZIP → audio files → MP3 ZIP) ───────
-
-// ─── Archive URL detection & conversion (ZIP → audio files → MP3 ZIP) ───────
-
-// ─── Archive URL detection & conversion (ZIP → audio files → MP3 ZIP) ───────
-
-const ARCHIVE_MEDIA_EXTS = new Set([
-  // Audio formats
-  ".mp3", ".flac", ".wav", ".ogg", ".m4a", ".aac", ".opus", ".wma", ".aiff", ".ape", ".wv", ".dsf", ".dts",
-  // Video formats (extracted to audio via ffmpeg)
-  ".mp4", ".m4v", ".avi", ".mkv", ".mov", ".qt", ".webm", ".flv", ".f4v", ".wmv", ".mpg", ".mpeg", ".ts", ".vob", ".3gp", ".ogv", ".divx", ".xvid", ".rm", ".rmvb", ".asf", ".dv",
-]);
-
 function isArchiveUrl(url: string): boolean {
   try {
     const p = new URL(url).pathname.toLowerCase();
@@ -2831,27 +2985,47 @@ async function runArchiveConversion(jobId: number, url: string, job: Conversion)
       })
       .where(eq(conversionsTable.id, jobId));
 
-    if (!isValidZip(archivePath)) {
-      safeUnlink(archivePath);
-      if (archiveExt !== ".zip") {
-        throw new Error(`Only ZIP archives are supported (got ${archiveExt}). RAR/7z support coming soon.`);
+    // Archive.org `/compress` ZIPs are regenerated per request, so download
+    // the underlying static files directly with resume + checksum support.
+    const compressSource = parseArchiveOrgCompressUrl(url);
+    let downloadedDirectly = false;
+    if (compressSource && isAria2cAvailable()) {
+      const directMarker = join(extractDir, ".gmp3-archive-org-direct-download");
+      if (!existsSync(directMarker)) {
+        rmSync(extractDir, { recursive: true, force: true });
+        mkdirSync(extractDir, { recursive: true });
+        writeFileSync(directMarker, new Date().toISOString());
       }
-      await downloadArchiveToFile(jobId, url, archivePath);
+      downloadedDirectly = await downloadArchiveOrgCompressToDir(jobId, compressSource, extractDir);
     }
 
     throwIfCancelled(jobId);
-    await db.update(conversionsTable)
-      .set({ statusLabel: "Extracting archive...", progress: Math.max(22, job.progress ?? 0) })
-      .where(eq(conversionsTable.id, jobId));
+    if (downloadedDirectly) {
+      writeFileSync(markerPath, new Date().toISOString());
+      audioFiles = getArchiveAudioFiles(extractDir);
+    } else {
+      if (!isValidZip(archivePath)) {
+        safeUnlink(archivePath);
+        if (archiveExt !== ".zip") {
+          throw new Error(`Only ZIP archives are supported (got ${archiveExt}). RAR/7z support coming soon.`);
+        }
+        await downloadArchiveToFile(jobId, url, archivePath);
+      }
 
-    rmSync(extractDir, { recursive: true, force: true });
-    mkdirSync(extractDir, { recursive: true });
-    await extractZipFile(archivePath, extractDir);
+      throwIfCancelled(jobId);
+      await db.update(conversionsTable)
+        .set({ statusLabel: "Extracting archive...", progress: Math.max(22, job.progress ?? 0) })
+        .where(eq(conversionsTable.id, jobId));
 
-    writeFileSync(markerPath, new Date().toISOString());
-    safeUnlink(archivePath);
-    throwIfCancelled(jobId);
-    audioFiles = getArchiveAudioFiles(extractDir);
+      rmSync(extractDir, { recursive: true, force: true });
+      mkdirSync(extractDir, { recursive: true });
+      await extractZipFile(archivePath, extractDir);
+
+      writeFileSync(markerPath, new Date().toISOString());
+      safeUnlink(archivePath);
+      throwIfCancelled(jobId);
+      audioFiles = getArchiveAudioFiles(extractDir);
+    }
   }
 
   if (audioFiles.length === 0) {

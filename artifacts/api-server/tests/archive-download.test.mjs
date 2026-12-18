@@ -10,14 +10,14 @@ test("archive downloads use aria2c with parallel range connections", () => {
   assert.match(source, /`-x\$\{httpConnections\}`/);
   assert.match(source, /`-s\$\{httpConnections\}`/);
   assert.match(source, /"--file-allocation=none"/);
-  assert.match(source, /"-d", dirname\(partialPath\)/);
-  assert.match(source, /"-o", basename\(partialPath\)/);
+  assert.match(source, /"-d", dirname\(targetPath\)/);
+  assert.match(source, /"-o", basename\(targetPath\)/);
 });
 
 test("archive downloads still fall back to the single-stream fetch path", () => {
   assert.match(source, /type ArchiveAriaOutcome = "ok" \| "unavailable" \| "failed"/);
   assert.match(source, /if \(ariaOutcome === "ok"\)/);
-  assert.match(source, /if \(ariaOutcome !== "unavailable"\)/);
+  assert.match(source, /if \(ariaOutcome !== "unavailable" \|\| existsSync\(ariaControlPath\)\)/);
   assert.match(source, /Range: `bytes=\$\{existingBytes\}-`/);
 });
 

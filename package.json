@@ -1,6 +1,6 @@
 {
   "name": "gmp3",
-  "version": "1.0.66",
+  "version": "1.0.67",
   "private": true,
   "packageManager": "pnpm@10.26.1",
   "engines": {
