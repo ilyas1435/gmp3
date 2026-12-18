@@ -1060,8 +1060,142 @@ function isValidZip(filePath: string): boolean {
   return verifyZipFile(filePath);
 }
 
+function archiveDownloadProgressValues(pct: number): { statusLabel: string; progress: number } {
+  const clamped = Math.max(0, Math.min(100, Math.round(pct)));
+  return {
+    statusLabel: `Downloading archive... ${clamped}%`,
+    progress: 3 + Math.round((clamped / 100) * 17),
+  };
+}
+
+function reportArchiveDownloadProgress(jobId: number, pct: number, lastPct: { value: number }): void {
+  const clamped = Math.max(0, Math.min(100, Math.round(pct)));
+  if (clamped === lastPct.value) return;
+  lastPct.value = clamped;
+  void db.update(conversionsTable)
+    .set(archiveDownloadProgressValues(clamped))
+    .where(eq(conversionsTable.id, jobId))
+    .coalesce(`conversion:${jobId}`)
+    .catch(() => {});
+}
+
+type ArchiveAriaOutcome = "ok" | "unavailable" | "failed";
+
+/**
+ * Download an archive with aria2c's multi-connection range fetcher.
+ *
+ * archive.org's `/compress` and `zip_dir` endpoints serve byte ranges but
+ * throttle each connection to a few hundred KB/s, so a single `fetch` stream
+ * takes hours for a multi-GB item. Splitting the file across parallel
+ * connections finishes the same download in minutes and resumes cleanly after
+ * interruption. Returns "unavailable"/"failed" when the caller should fall
+ * back to the single-stream path (the caller owns partial-file cleanup).
+ */
+function downloadArchiveWithAria2c(
+  jobId: number,
+  url: string,
+  partialPath: string,
+): Promise<ArchiveAriaOutcome> {
+  if (!isAria2cAvailable()) return Promise.resolve("unavailable");
+  if (activeJobs.get(jobId)?.cancelled) return Promise.reject(new Error("Cancelled"));
+  const { httpConnections } = getSiteDownloadTuning(false, networkSettings);
+  const args = [
+    "--no-conf=true",
+    "-c",
+    `-x${httpConnections}`,
+    `-s${httpConnections}`,
+    "-k1M",
+    "--file-allocation=none",
+    "--auto-file-renaming=false",
+    "--allow-overwrite=true",
+    "--summary-interval=1",
+    "--enable-color=false",
+    "--download-result=hide",
+    "--console-log-level=warn",
+    "--max-tries=5",
+    "--retry-wait=2",
+    "--connect-timeout=30",
+    "-d", dirname(partialPath),
+    "-o", basename(partialPath),
+    url,
+  ];
+
+  return new Promise<ArchiveAriaOutcome>((resolve, reject) => {
+    const proc = registerProc(jobId, spawn("aria2c", args, { stdio: ["ignore", "pipe", "pipe"] }));
+    let lineBuffer = "";
+    let stderrTail = "";
+    const lastPct = { value: -1 };
+
+    const consumeLine = (line: string) => {
+      const match = line.match(/\[#\w+\s+[^)]*\((\d+)%\)/);
+      if (match) reportArchiveDownloadProgress(jobId, Number(match[1]), lastPct);
+    };
+
+    proc.stdout?.setEncoding("utf8");
+    proc.stdout?.on("data", (chunk: string) => {
+      lineBuffer += chunk;
+      const lines = lineBuffer.split("\n");
+      lineBuffer = lines.pop() ?? "";
+      for (const line of lines) consumeLine(line);
+    });
+    proc.stderr?.setEncoding("utf8");
+    proc.stderr?.on("data", (chunk: string) => {
+      stderrTail = (stderrTail + chunk).slice(-2000);
+    });
+    proc.on("error", (error) => {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+        logger.warn({ jobId, url, err: error.message }, "aria2c archive download could not start");
+      }
+      resolve("unavailable");
+    });
+    proc.on("close", (code, signal) => {
+      consumeLine(lineBuffer);
+      if (activeJobs.get(jobId)?.cancelled) {
+        reject(new Error("Cancelled"));
+        return;
+      }
+      if (code === 0) {
+        resolve("ok");
+        return;
+      }
+      const detail = (stderrTail.trim() || lineBuffer.trim()).split("\n").pop();
+      logger.warn(
+        { jobId, url, code, signal, detail },
+        "aria2c archive download failed; falling back to a single stream",
+      );
+      resolve("failed");
+    });
+  });
+}
+
 async function downloadArchiveToFile(jobId: number, url: string, archivePath: string): Promise<void> {
   const partialPath = `${archivePath}.part`;
+  const ariaControlPath = `${partialPath}.aria2`;
+
+  // A previous attempt may have finished writing before the atomic rename.
+  if (isValidZip(partialPath)) {
+    safeUnlink(ariaControlPath);
+    renameSync(partialPath, archivePath);
+    return;
+  }
+
+  const ariaOutcome = await downloadArchiveWithAria2c(jobId, url, partialPath);
+  throwIfCancelled(jobId);
+  if (ariaOutcome === "ok") {
+    if (isValidZip(partialPath)) {
+      safeUnlink(ariaControlPath);
+      renameSync(partialPath, archivePath);
+      return;
+    }
+    logger.warn({ jobId, url }, "aria2c archive download is incomplete; retrying with a single stream");
+  }
+  if (ariaOutcome !== "unavailable") {
+    // aria2c writes sparse multi-segment files, which a sequential fetch
+    // cannot append to; clear them before the single-stream fallback.
+    safeUnlink(partialPath);
+    safeUnlink(ariaControlPath);
+  }
+
   const existingBytes = isNonEmptyFile(partialPath) ? statSync(partialPath).size : 0;
   const ctrl = registerAborter(jobId);
   try {
@@ -1097,19 +1231,12 @@ async function downloadArchiveToFile(jobId: number, url: string, archivePath: st
     }
 
     let received = offset;
+    const lastPct = { value: -1 };
     const nodeStream = Readable.fromWeb(response.body as any);
     nodeStream.on("data", (chunk: Buffer) => {
       received += chunk.length;
       if (expectedTotal > 0) {
-        const pct = Math.round((received / expectedTotal) * 17);
-        void db.update(conversionsTable)
-          .set({
-            statusLabel: `Downloading archive... ${Math.round((received / expectedTotal) * 100)}%`,
-            progress: 3 + pct,
-          })
-          .where(eq(conversionsTable.id, jobId))
-          .coalesce(`conversion:${jobId}`)
-          .catch(() => {});
+        reportArchiveDownloadProgress(jobId, (received / expectedTotal) * 100, lastPct);
       }
     });
     await pipeline(nodeStream, createWriteStream(partialPath, { flags }));
