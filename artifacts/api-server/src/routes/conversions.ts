@@ -20,6 +20,7 @@ import {
   DEFAULT_ARIA2C_SETTINGS,
   DEFAULT_DOWNLOAD_SETTINGS,
   DEFAULT_FFMPEG_SETTINGS,
+  DEFAULT_PLAYLIST_SETTINGS,
   getSiteDownloadTuning,
   MAX_PLAYLIST_CONCURRENCY,
   type Aria2cSettings,
@@ -207,8 +208,10 @@ export const COOKIES_FILE = join(process.cwd(), "cookies.txt");
 // Cap fan-out so a batch does not create excessive YouTube traffic. Cloud
 // Shell may only have two weak vCPUs, so downloads get limited headroom and
 // FFmpeg jobs are kept single-threaded by default.
-const PLAYLIST_CONCURRENCY = MAX_PLAYLIST_CONCURRENCY;
-const CHANNEL_CONCURRENCY = Math.min(PLAYLIST_CONCURRENCY, 2);
+const PLAYLIST_CONCURRENCY = MAX_PLAYLIST_CONCURRENCY; // hard cap for playlist items
+const CHANNEL_CONCURRENCY = 2;
+let activePlaylistConcurrency: number = DEFAULT_PLAYLIST_SETTINGS.playlistConcurrency;
+const channelConcurrency = () => Math.min(activePlaylistConcurrency, CHANNEL_CONCURRENCY);
 // Configurable through Settings → Performance. Defaults avoid saturating a
 // two-core Cloud Shell: one FFmpeg thread per job and at most two jobs.
 let ffmpegSettings: FfmpegSettings = { ...DEFAULT_FFMPEG_SETTINGS };
@@ -291,6 +294,7 @@ export function setNetworkSettings(settings: NetworkSettings): void {
 
 export function setPlaylistConcurrency(value: number): void {
   youtubePlaylistQueue.setConcurrency(value);
+  activePlaylistConcurrency = Math.min(PLAYLIST_CONCURRENCY, Math.max(1, Math.floor(value)));
 }
 
 // Per-track download + convert timeout — generous to handle slow servers
@@ -3095,7 +3099,7 @@ async function runArchiveConversion(jobId: number, url: string, job: Conversion)
   let failed = 0;
   let processingStats: ProcessingStats = job.processingStats ?? { startedAt: Date.now(), sources: {} };
 
-  await runConcurrent(audioFiles, PLAYLIST_CONCURRENCY, async (audioFile, i) => {
+  await runConcurrent(audioFiles, ffmpegSettings.ffmpegConcurrency, async (audioFile, i) => {
     throwIfCancelled(jobId);
     const rel = audioFile.replace(extractDir + "/", "").replace(/\.[^.]+$/, "");
     const safeName = sanitizeFilename(`${String(i + 1).padStart(3, "0")}_${rel}`);
@@ -3260,7 +3264,7 @@ async function runMultiUrlConversion(
   let failed = 0;
   let processingStats: ProcessingStats = job.processingStats ?? { startedAt: Date.now(), sources: {} };
 
-  await runConcurrent(urls, isChannelJob ? CHANNEL_CONCURRENCY : PLAYLIST_CONCURRENCY, async (sourceUrl, i) => {
+  await runConcurrent(urls, isChannelJob ? channelConcurrency() : activePlaylistConcurrency, async (sourceUrl, i) => {
     throwIfCancelled(jobId);
     if (mp3Files[i]) {
       logger.info({ jobId, item: i + 1 }, "Resuming: multi-URL item already complete, skipping");
@@ -3616,7 +3620,7 @@ async function runConversionNow(jobId: number, downloadServer = "auto", audioLan
         if (!isNonEmptyFile(output)) completedItems.delete(index);
       }
 
-      await runConcurrent(selected, PLAYLIST_CONCURRENCY, async (item, i) => {
+      await runConcurrent(selected, activePlaylistConcurrency, async (item, i) => {
         throwIfCancelled(jobId);
 
         const trackTitle = item.entry.title || `track_${i + 1}`;

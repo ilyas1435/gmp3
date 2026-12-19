@@ -1,4 +1,5 @@
 import { Router, type IRouter } from "express";
+import { arch, cpus, freemem, platform, totalmem } from "node:os";
 import { jsonState as db, settingsTable, upsertSettings } from "../lib/state-store";
 import {
   DEFAULT_ARIA2C_SETTINGS,
@@ -85,6 +86,24 @@ router.get("/settings", async (_req, res) => {
   } catch (err: any) {
     logger.error({ err: err?.message }, "Failed to get settings");
     res.status(500).json({ error: "Failed to load settings" });
+  }
+});
+
+router.get("/system", (_req, res) => {
+  try {
+    const cpusList = cpus();
+    res.json({
+      cpuCount: cpusList.length,
+      cpuModel: cpusList[0]?.model ?? "unknown",
+      totalMemoryMB: Math.round(totalmem() / 1024 / 1024),
+      freememMB: Math.round(freemem() / 1024 / 1024),
+      platform: platform(),
+      arch: arch(),
+      node: process.version,
+    });
+  } catch (err) {
+    logger.error({ err: err instanceof Error ? err.message : String(err) }, "Failed to read system info");
+    res.status(500).json({ error: "Failed to read system info" });
   }
 });
 

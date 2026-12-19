@@ -10,6 +10,7 @@ import {
   HardDrive,
   Loader2,
   Lock,
+  ListChecks,
   LogOut,
   Moon,
   Network,
@@ -37,6 +38,8 @@ const AdvancedSettingsPanel = lazy(() =>
   import("@/components/AdvancedSettingsPanel").then((module) => ({ default: module.AdvancedSettingsPanel })));
 const PerformanceSettingsPanel = lazy(() =>
   import("@/components/PerformanceSettingsPanel").then((module) => ({ default: module.PerformanceSettingsPanel })));
+const SettingsSummaryPanel = lazy(() =>
+  import("@/components/SettingsSummaryPanel").then((module) => ({ default: module.SettingsSummaryPanel })));
 
 function PanelLoading() {
   return (
@@ -48,6 +51,7 @@ function PanelLoading() {
 }
 
 const SETTINGS_TAB_ICONS = {
+  summary: ListChecks,
   connection: Network,
   advanced: Settings2,
   performance: Cpu,
@@ -597,6 +601,17 @@ export default function Settings() {
           </form>
         )}
 
+          </TabsContent>
+
+          <TabsContent
+            forceMount
+            value="summary"
+            className="hidden data-[state=active]:block mt-3"
+            data-testid="panel-settings-summary-tab"
+          >
+            <Suspense fallback={<PanelLoading />}>
+              <SettingsSummaryPanel />
+            </Suspense>
           </TabsContent>
 
           <TabsContent

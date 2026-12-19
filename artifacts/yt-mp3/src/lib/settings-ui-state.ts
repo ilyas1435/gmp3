@@ -1,4 +1,5 @@
 export const SETTINGS_TABS = [
+  { value: "summary", label: "Summary", mobileLabel: "Summary", testId: "tab-settings-summary" },
   { value: "connection", label: "Connection", mobileLabel: "Connect", testId: "tab-settings-connection" },
   { value: "advanced", label: "Advanced", mobileLabel: "Advanced", testId: "tab-settings-advanced" },
   { value: "performance", label: "Performance", mobileLabel: "Perf", testId: "tab-settings-performance" },
