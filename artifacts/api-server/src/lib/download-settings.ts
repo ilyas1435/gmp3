@@ -21,13 +21,13 @@ export const DEFAULT_PLAYLIST_SETTINGS = {
 export const DEFAULT_ARCHIVE_UPLOAD_MODE = "normal" as const;
 
 // Cloud Shell instances used by this app can have as few as two weak vCPUs.
-// These defaults keep a single FFmpeg thread per job, use libmp3lame's fastest
-// compression level, and allow only two FFmpeg processes at once. On a powerful
-// host the user can raise ffmpegConcurrency (up to 16) in Settings →
-// Performance; on a low-CPU host the defaults stay light so conversions never
-// starve downloads or the API.
+// MP3 encoding with libmp3lame is single-threaded, so real CPU parallelism
+// comes from running separate FFmpeg conversions at once (`ffmpegConcurrency`).
+// These defaults keep the fastest compression level and allow only two FFmpeg
+// processes at once. On a powerful host the user can raise ffmpegConcurrency
+// (up to 16) in Settings → Performance; on a low-CPU host the defaults stay
+// light so conversions never starve downloads or the API.
 export const DEFAULT_FFMPEG_SETTINGS = {
-  ffmpegThreads: 1,
   ffmpegCompressionLevel: 0,
   ffmpegConcurrency: 2,
   ffmpegLowCpuMode: true,
@@ -36,7 +36,6 @@ export const DEFAULT_FFMPEG_SETTINGS = {
 export const MAX_NETWORK_SETTING = 16;
 export const MAX_ARIA2C_SPLITS = 16;
 export const MAX_PLAYLIST_CONCURRENCY = 7;
-export const MAX_FFMPEG_THREADS = 16;
 export const MAX_FFMPEG_COMPRESSION_LEVEL = 9;
 export const MAX_FFMPEG_CONCURRENCY = 16;
 
@@ -44,7 +43,6 @@ export type PlaylistDownloadMode = "all" | "select";
 export type ArchiveUploadMode = "normal" | "playlist";
 
 export type FfmpegSettings = {
-  ffmpegThreads: number;
   ffmpegCompressionLevel: number;
   ffmpegConcurrency: number;
   ffmpegLowCpuMode: boolean;
@@ -99,13 +97,6 @@ export function isValidAria2cSplits(value: unknown): value is number {
     && value <= MAX_ARIA2C_SPLITS;
 }
 
-export function isValidFfmpegThreads(value: unknown): value is number {
-  return typeof value === "number"
-    && Number.isInteger(value)
-    && value >= 1
-    && value <= MAX_FFMPEG_THREADS;
-}
-
 export function isValidFfmpegCompressionLevel(value: unknown): value is number {
   return typeof value === "number"
     && Number.isInteger(value)
@@ -122,9 +113,6 @@ export function isValidFfmpegConcurrency(value: unknown): value is number {
 
 export function readFfmpegSettings(values: Record<string, unknown>): FfmpegSettings {
   return {
-    ffmpegThreads: isValidFfmpegThreads(values.ffmpegThreads)
-      ? values.ffmpegThreads
-      : DEFAULT_FFMPEG_SETTINGS.ffmpegThreads,
     ffmpegCompressionLevel: isValidFfmpegCompressionLevel(values.ffmpegCompressionLevel)
       ? values.ffmpegCompressionLevel
       : DEFAULT_FFMPEG_SETTINGS.ffmpegCompressionLevel,

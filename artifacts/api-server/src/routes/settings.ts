@@ -1,5 +1,5 @@
 import { Router, type IRouter } from "express";
-import { arch, cpus, freemem, platform, totalmem } from "node:os";
+import { arch, availableParallelism, cpus, freemem, platform, totalmem } from "node:os";
 import { jsonState as db, settingsTable, upsertSettings } from "../lib/state-store";
 import {
   DEFAULT_ARIA2C_SETTINGS,
@@ -13,7 +13,6 @@ import {
   isValidAria2cSplits,
   isValidFfmpegCompressionLevel,
   isValidFfmpegConcurrency,
-  isValidFfmpegThreads,
   isValidPlaylistConcurrency,
   isValidNetworkSetting,
   readAria2cSettings,
@@ -44,7 +43,6 @@ const ALLOWED_KEYS = new Set([
   "aria2cSplits",
   "playlistDownloadMode",
   "playlistConcurrency",
-  "ffmpegThreads",
   "ffmpegCompressionLevel",
   "ffmpegConcurrency",
   "ffmpegLowCpuMode",
@@ -63,8 +61,12 @@ async function getAll(): Promise<Record<string, unknown>> {
     googleShellMode: false,
   };
   for (const row of rows) {
+    // Drop the legacy setting permanently; libmp3lame is single-threaded so
+    // per-conversion thread counts never had an effect on MP3 encoding.
+    if (row.key === "ffmpegThreads") continue;
     result[row.key] = row.value;
   }
+  delete result.ffmpegThreads;
   Object.assign(result, readNetworkSettings(result));
   Object.assign(result, readPlaylistSettings(result));
   Object.assign(result, readFfmpegSettings(result));
@@ -92,7 +94,7 @@ router.get("/system", (_req, res) => {
   try {
     const cpusList = cpus();
     res.json({
-      cpuCount: cpusList.length,
+      cpuCount: availableParallelism(),
       cpuModel: cpusList[0]?.model ?? "unknown",
       totalMemoryMB: Math.round(totalmem() / 1024 / 1024),
       freememMB: Math.round(freemem() / 1024 / 1024),
@@ -107,6 +109,17 @@ router.get("/system", (_req, res) => {
 });
 
 router.put("/settings", async (req, res) => {
+  const rawBody = req.body && typeof req.body === "object" && !Array.isArray(req.body)
+    ? req.body as Record<string, unknown>
+    : null;
+  if (rawBody
+    && Object.prototype.hasOwnProperty.call(rawBody, "ffmpegThreads")
+    && Object.keys(rawBody).every((key) => key === "ffmpegThreads")) {
+    res.status(400).json({
+      error: "ffmpegThreads was removed: MP3 encoding (libmp3lame) is single-threaded, so threads per conversion have no effect. Use ffmpegConcurrency to run more conversions at once.",
+    });
+    return;
+  }
   const parsed = UpdateSettingsBody.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: parsed.error.message });
@@ -151,20 +164,17 @@ router.put("/settings", async (req, res) => {
     return;
   }
   const invalidFfmpegSetting = updates.find(([key, value]) =>
-    (key === "ffmpegThreads" && !isValidFfmpegThreads(value))
-    || (key === "ffmpegCompressionLevel" && !isValidFfmpegCompressionLevel(value))
+    (key === "ffmpegCompressionLevel" && !isValidFfmpegCompressionLevel(value))
     || (key === "ffmpegConcurrency" && !isValidFfmpegConcurrency(value))
     || (key === "ffmpegLowCpuMode" && typeof value !== "boolean"),
   );
   if (invalidFfmpegSetting) {
     res.status(400).json({
-      error: invalidFfmpegSetting[0] === "ffmpegThreads"
-        ? "ffmpegThreads must be a whole number between 1 and 16"
-        : invalidFfmpegSetting[0] === "ffmpegCompressionLevel"
-          ? "ffmpegCompressionLevel must be a whole number between 0 and 9"
-          : invalidFfmpegSetting[0] === "ffmpegConcurrency"
-            ? "ffmpegConcurrency must be a whole number between 1 and 16"
-            : "ffmpegLowCpuMode must be true or false",
+      error: invalidFfmpegSetting[0] === "ffmpegCompressionLevel"
+        ? "ffmpegCompressionLevel must be a whole number between 0 and 9"
+        : invalidFfmpegSetting[0] === "ffmpegConcurrency"
+          ? "ffmpegConcurrency must be a whole number between 1 and 16"
+          : "ffmpegLowCpuMode must be true or false",
     });
     return;
   }

@@ -125,38 +125,73 @@ test("audio profile colors are accepted, stored and returned after a fresh route
   }
 });
 
-test("FFmpeg performance defaults are low-CPU and persist valid values", async () => {
+test("FFmpeg performance defaults are low-CPU, exclude removed threads and persist valid values", async () => {
   const defaults = await request("GET");
   assert.equal(defaults.status, 200);
-  assert.equal(defaults.body.ffmpegThreads, 1);
+  assert.equal("ffmpegThreads" in defaults.body, false);
   assert.equal(defaults.body.ffmpegCompressionLevel, 0);
   assert.equal(defaults.body.ffmpegConcurrency, 2);
   assert.equal(defaults.body.ffmpegLowCpuMode, true);
 
   const saved = await request("PUT", {
-    ffmpegThreads: 2,
     ffmpegCompressionLevel: 4,
     ffmpegConcurrency: 1,
     ffmpegLowCpuMode: false,
   });
   assert.equal(saved.status, 200);
-  assert.equal(saved.body.ffmpegThreads, 2);
+  assert.equal("ffmpegThreads" in saved.body, false);
   assert.equal(saved.body.ffmpegCompressionLevel, 4);
   assert.equal(saved.body.ffmpegConcurrency, 1);
   assert.equal(saved.body.ffmpegLowCpuMode, false);
 
   const reloaded = await request("GET");
-  assert.equal(reloaded.body.ffmpegThreads, 2);
+  assert.equal("ffmpegThreads" in reloaded.body, false);
   assert.equal(reloaded.body.ffmpegCompressionLevel, 4);
   assert.equal(reloaded.body.ffmpegConcurrency, 1);
   assert.equal(reloaded.body.ffmpegLowCpuMode, false);
 });
 
 test("invalid FFmpeg performance values are rejected", async () => {
-  assert.equal((await request("PUT", { ffmpegThreads: 0 })).status, 400);
   assert.equal((await request("PUT", { ffmpegCompressionLevel: 10 })).status, 400);
   assert.equal((await request("PUT", { ffmpegConcurrency: 17 })).status, 400);
   assert.equal((await request("PUT", { ffmpegLowCpuMode: "yes" })).status, 400);
+});
+
+test("removed ffmpegThreads is rejected alone and ignored in mixed updates", async () => {
+  const only = await request("PUT", { ffmpegThreads: 2 });
+  assert.equal(only.status, 400);
+  assert.match(only.body.error, /ffmpegThreads.*removed|removed.*ffmpegThreads/i);
+  assert.match(only.body.error, /single-threaded/i);
+
+  const mixed = await request("PUT", {
+    ffmpegThreads: 2,
+    ffmpegCompressionLevel: 3,
+    ffmpegConcurrency: 3,
+  });
+  assert.equal(mixed.status, 200);
+  assert.equal(mixed.body.ffmpegCompressionLevel, 3);
+  assert.equal(mixed.body.ffmpegConcurrency, 3);
+  assert.equal("ffmpegThreads" in mixed.body, false);
+
+  const persisted = JSON.parse(await readFile(stateFile, "utf8"));
+  assert.equal(persisted.settings.some((row) => row.key === "ffmpegThreads"), false);
+});
+
+test("a stale stored ffmpegThreads row is stripped from the settings response", async () => {
+  const current = JSON.parse(await readFile(stateFile, "utf8"));
+  const settings = current.settings.filter((row) => row.key !== "ffmpegThreads");
+  settings.push({ key: "ffmpegThreads", value: 8, updatedAt: new Date().toISOString() });
+  await writeFile(stateFile, JSON.stringify({ ...current, settings }));
+
+  const freshServer = await startServer(loadRouter());
+  try {
+    const response = await fetch(`http://127.0.0.1:${freshServer.address().port}/settings`);
+    assert.equal(response.status, 200);
+    const body = await response.json();
+    assert.equal("ffmpegThreads" in body, false);
+  } finally {
+    await new Promise((resolve) => freshServer.close(resolve));
+  }
 });
 
 test("the YouTube cookies toggle is stored independently and survives a reload", async () => {

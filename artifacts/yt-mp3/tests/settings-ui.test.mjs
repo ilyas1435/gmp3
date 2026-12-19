@@ -22,6 +22,7 @@ const archiveDialogSource = await readFile(new URL("../src/components/ArchivePla
 const archiveResultsSource = await readFile(new URL("../src/components/ArchiveUploadResults.tsx", import.meta.url), "utf8");
 const cookiesManagerSource = await readFile(new URL("../src/components/CookiesManager.tsx", import.meta.url), "utf8");
 const homeSource = await readFile(new URL("../src/pages/home.tsx", import.meta.url), "utf8");
+const summaryPanelSource = await readFile(new URL("../src/components/SettingsSummaryPanel.tsx", import.meta.url), "utf8");
 
 test("conversion titles truncate on the left and remain right-aligned", () => {
   assert.match(conversionCardSource, /<h3 dir="rtl" className=\{`[^`]*min-w-0 flex-1 text-right[^`]*truncate`\}/);
@@ -37,20 +38,22 @@ test("active progress updates are restrained and runtime writes cannot reload th
   assert.doesNotMatch(homeSource, /conversions\?\.filter\(\(child\) => child\.retryOfConversionId === job\.id\)/);
 });
 
-test("settings tabs expose connection, advanced, performance, Archive.org, cookies and updates destinations", () => {
+test("settings tabs expose summary, connection, advanced, performance, Archive.org, cookies, security and updates destinations", () => {
   assert.deepEqual(SETTINGS_TABS.map(({ value, label, mobileLabel }) => [value, label, mobileLabel]), [
+    ["summary", "Summary", "Summary"],
     ["connection", "Connection", "Connect"],
     ["advanced", "Advanced", "Advanced"],
     ["performance", "Performance", "Perf"],
     ["archive", "Archive.org", "Archive"],
     ["cookies", "Cookies", "Cookies"],
+    ["security", "Security", "Secure"],
     ["updates", "Updates", "Updates"],
   ]);
-  assert.equal(new Set(SETTINGS_TABS.map(({ testId }) => testId)).size, 6);
+  assert.equal(new Set(SETTINGS_TABS.map(({ testId }) => testId)).size, 8);
 });
 
 test("the updates panel is contained in its own compact settings tab", () => {
-  assert.match(settingsSource, /grid-cols-6/);
+  assert.match(settingsSource, /grid-cols-4 sm:grid-cols-7/);
   assert.match(settingsSource, /aria-label=\{tab\.label\}[\s\S]*tab\.mobileLabel/);
   assert.match(settingsSource, /<TabsContent[\s\S]*?value="updates"[\s\S]*?data-testid="panel-settings-updates"\s*>[\s\S]*?<UpdatePanel \/>[\s\S]*?<\/TabsContent>/);
   assert.doesNotMatch(settingsSource, /<\/Tabs>\s*<div[^>]*>\s*<UpdatePanel \/>/);
@@ -207,15 +210,21 @@ test("playlist and YouTube preferences live in Advanced settings, not the conver
   assert.match(homeSource, /playlistDownloadMode === "all"[\s\S]*?startConversion\(trimmed,[\s\S]*?true\)/);
 });
 
-test("FFmpeg CPU limits live in their own Performance tab", () => {
+test("FFmpeg CPU limits live in their own Performance tab without the removed threads control", () => {
   assert.match(settingsSource, /value="performance"[\s\S]*?data-testid="panel-settings-performance-tab"/);
   assert.match(settingsSource, /<PerformanceSettingsPanel \/>/);
-  assert.match(performanceSettingsSource, /data-testid="select-ffmpeg-threads"/);
+  assert.doesNotMatch(performanceSettingsSource, /select-ffmpeg-threads|ffmpegThreads|Threads per conversion/);
   assert.match(performanceSettingsSource, /data-testid="select-ffmpeg-compression-level"/);
   assert.match(performanceSettingsSource, /data-testid="select-ffmpeg-concurrency"/);
   assert.match(performanceSettingsSource, /data-testid="switch-ffmpeg-low-cpu-mode"/);
-  assert.match(performanceSettingsSource, /const DEFAULT_VALUES[\s\S]*?ffmpegThreads: 1[\s\S]*?ffmpegCompressionLevel: 0/);
+  assert.match(performanceSettingsSource, /const DEFAULT_VALUES[\s\S]*?ffmpegCompressionLevel: 0[\s\S]*?ffmpegConcurrency: 2/);
+  assert.match(performanceSettingsSource, /single-threaded/i);
   assert.match(performanceSettingsSource, /saveMutation\.mutate\([\s\S]*?data: submitted/);
+});
+
+test("the settings summary omits the removed FFmpeg threads row", () => {
+  assert.doesNotMatch(summaryPanelSource, /FFmpeg threads|ffmpegThreads/);
+  assert.match(summaryPanelSource, /Concurrent conversions/);
 });
 
 test("Google Shell Mode adds a saved settings toggle, an ephemeral meter and a move action", () => {

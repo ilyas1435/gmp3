@@ -207,13 +207,14 @@ export const COOKIES_FILE = join(process.cwd(), "cookies.txt");
 
 // Cap fan-out so a batch does not create excessive YouTube traffic. Cloud
 // Shell may only have two weak vCPUs, so downloads get limited headroom and
-// FFmpeg jobs are kept single-threaded by default.
+// FFmpeg conversion jobs are capped at two by default.
 const PLAYLIST_CONCURRENCY = MAX_PLAYLIST_CONCURRENCY; // hard cap for playlist items
 const CHANNEL_CONCURRENCY = 2;
 let activePlaylistConcurrency: number = DEFAULT_PLAYLIST_SETTINGS.playlistConcurrency;
 const channelConcurrency = () => Math.min(activePlaylistConcurrency, CHANNEL_CONCURRENCY);
 // Configurable through Settings → Performance. Defaults avoid saturating a
-// two-core Cloud Shell: one FFmpeg thread per job and at most two jobs.
+// two-core Cloud Shell: at most two FFmpeg conversion jobs (libmp3lame is
+// single-threaded, so this concurrency is the real CPU parallelism).
 let ffmpegSettings: FfmpegSettings = { ...DEFAULT_FFMPEG_SETTINGS };
 const YOUTUBE_INTER_TRACK_DELAY_MS = 300;
 let aria2cAvailable: boolean | undefined;
@@ -260,11 +261,11 @@ function ffmpegOutputArgs(): string[] {
   return ["-vn", "-sn", "-dn"];
 }
 
-// Encoder options: one thread is enough for libmp3lame on a weak two-core box.
+// Encoder options: libmp3lame is single-threaded, so only the codec and
+// compression level are configurable; concurrent jobs provide CPU parallelism.
 function ffmpegEncoderArgs(): string[] {
   return [
     "-codec:a", "libmp3lame",
-    "-threads", String(ffmpegSettings.ffmpegThreads),
     "-compression_level", String(ffmpegSettings.ffmpegCompressionLevel),
   ];
 }

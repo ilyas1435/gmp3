@@ -615,12 +615,6 @@ components:
           type: boolean
           default: false
           description: Route new downloads to the ephemeral /tmp filesystem instead of persistent storage.
-        ffmpegThreads:
-          type: integer
-          minimum: 1
-          maximum: 16
-          default: 1
-          description: Threads used by each FFmpeg conversion job. Keep at 1 on low-core hosts.
         ffmpegCompressionLevel:
           type: integer
           minimum: 0
@@ -703,11 +697,6 @@ components:
         googleShellMode:
           type: boolean
           description: Route new downloads to the ephemeral /tmp filesystem instead of persistent storage.
-        ffmpegThreads:
-          type: integer
-          minimum: 1
-          maximum: 16
-          description: Threads used by each FFmpeg conversion job. Keep at 1 on low-core hosts.
         ffmpegCompressionLevel:
           type: integer
           minimum: 0

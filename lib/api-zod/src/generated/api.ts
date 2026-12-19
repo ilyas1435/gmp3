@@ -294,14 +294,6 @@ export const GetSettingsResponse = zod.object({
     .describe(
       "Route new downloads to the ephemeral /tmp filesystem instead of persistent storage.",
     ),
-  ffmpegThreads: zod
-    .number()
-    .min(1)
-    .max(16)
-    .default(1)
-    .describe(
-      "Threads used by each FFmpeg conversion job. Keep at 1 on low-core hosts.",
-    ),
   ffmpegCompressionLevel: zod
     .number()
     .min(0)
@@ -475,14 +467,6 @@ export const UpdateSettingsBody = zod.object({
     .optional()
     .describe(
       "Route new downloads to the ephemeral /tmp filesystem instead of persistent storage.",
-    ),
-  ffmpegThreads: zod
-    .number()
-    .min(1)
-    .max(16)
-    .optional()
-    .describe(
-      "Threads used by each FFmpeg conversion job. Keep at 1 on low-core hosts.",
     ),
   ffmpegCompressionLevel: zod
     .number()
@@ -673,14 +657,6 @@ export const UpdateSettingsResponse = zod.object({
     .default(false)
     .describe(
       "Route new downloads to the ephemeral /tmp filesystem instead of persistent storage.",
-    ),
-  ffmpegThreads: zod
-    .number()
-    .min(1)
-    .max(16)
-    .default(1)
-    .describe(
-      "Threads used by each FFmpeg conversion job. Keep at 1 on low-core hosts.",
     ),
   ffmpegCompressionLevel: zod
     .number()

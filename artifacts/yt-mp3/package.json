@@ -13,7 +13,7 @@
     "test:disk-space": "node --experimental-strip-types --test tests/disk-space-display.test.mjs",
     "test:brand": "node --test tests/brand-identity.test.mjs",
     "test:conversion-urls": "node --experimental-strip-types --test tests/conversion-urls.test.mjs",
-    "test:settings-ui": "node --experimental-strip-types --test tests/settings-ui.test.mjs tests/audio-profile-colors.test.mjs"
+    "test:settings-ui": "node --experimental-strip-types --test tests/settings-ui.test.mjs tests/audio-profile-colors.test.mjs tests/settings-recommendation.test.mjs"
   },
   "devDependencies": {
     "@radix-ui/react-alert-dialog": "^1.1.7",

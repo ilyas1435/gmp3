@@ -54,11 +54,6 @@ export interface Settings {
   /** Route new downloads to the ephemeral /tmp filesystem instead of persistent storage. */
   googleShellMode: boolean;
   /**
-   * @minimum 1
-   * @maximum 16
-   */
-  ffmpegThreads: number;
-  /**
    * @minimum 0
    * @maximum 9
    */

@@ -4,7 +4,6 @@ import { Check, ChevronDown, Cpu, Loader2, Save, Zap } from "lucide-react";
 import { useSaveSettings, useSettings } from "@/hooks/use-conversions";
 
 type PerformanceValues = {
-  ffmpegThreads: number;
   ffmpegCompressionLevel: number;
   ffmpegConcurrency: number;
   ffmpegLowCpuMode: boolean;
@@ -14,7 +13,6 @@ type PerformanceValues = {
 type SettingsSnapshot = NonNullable<ReturnType<typeof useSettings>["data"]>;
 
 const DEFAULT_VALUES: PerformanceValues = {
-  ffmpegThreads: 1,
   ffmpegCompressionLevel: 0,
   ffmpegConcurrency: 2,
   ffmpegLowCpuMode: true,
@@ -24,7 +22,6 @@ const DEFAULT_VALUES: PerformanceValues = {
 
 function getPerformanceValues(settings: SettingsSnapshot): PerformanceValues {
   return {
-    ffmpegThreads: settings.ffmpegThreads ?? DEFAULT_VALUES.ffmpegThreads,
     ffmpegCompressionLevel: settings.ffmpegCompressionLevel ?? DEFAULT_VALUES.ffmpegCompressionLevel,
     ffmpegConcurrency: settings.ffmpegConcurrency ?? DEFAULT_VALUES.ffmpegConcurrency,
     ffmpegLowCpuMode: settings.ffmpegLowCpuMode ?? DEFAULT_VALUES.ffmpegLowCpuMode,
@@ -34,8 +31,7 @@ function getPerformanceValues(settings: SettingsSnapshot): PerformanceValues {
 }
 
 function sameValues(left: PerformanceValues, right: PerformanceValues) {
-  return left.ffmpegThreads === right.ffmpegThreads
-    && left.ffmpegCompressionLevel === right.ffmpegCompressionLevel
+  return left.ffmpegCompressionLevel === right.ffmpegCompressionLevel
     && left.ffmpegConcurrency === right.ffmpegConcurrency
     && left.ffmpegLowCpuMode === right.ffmpegLowCpuMode
     && left.aria2cEnabled === right.aria2cEnabled
@@ -83,8 +79,7 @@ export function PerformanceSettingsPanel() {
   }, [settingsQuery.data]);
 
   const hasChanges = !!savedValues && !sameValues(values, savedValues);
-  const isValid = Number.isInteger(values.ffmpegThreads) && values.ffmpegThreads >= 1 && values.ffmpegThreads <= 16
-    && Number.isInteger(values.ffmpegCompressionLevel) && values.ffmpegCompressionLevel >= 0 && values.ffmpegCompressionLevel <= 9
+  const isValid = Number.isInteger(values.ffmpegCompressionLevel) && values.ffmpegCompressionLevel >= 0 && values.ffmpegCompressionLevel <= 9
     && Number.isInteger(values.ffmpegConcurrency) && values.ffmpegConcurrency >= 1 && values.ffmpegConcurrency <= 16
     && Number.isInteger(values.aria2cSplits) && values.aria2cSplits >= 1 && values.aria2cSplits <= 16;
 
@@ -135,11 +130,11 @@ export function PerformanceSettingsPanel() {
         </div>
         <h2 className="text-lg font-bold tracking-tight">FFmpeg CPU limits</h2>
         <p className="text-xs leading-4 text-muted-foreground">
-          The converter defaults to the lightest workload for a two-core Cloud Shell: one thread, fastest
-          compression and two conversion jobs at a time. On a powerful server raise
-          <span className="font-mono text-xs font-medium">Concurrent conversions</span> (up to 16) to convert more
-          videos at once. On a low-CPU host keep it low (1–4) and leave Low-CPU FFmpeg mode on so downloads and the
-          API are not starved.
+          The converter defaults to the lightest workload for a two-core Cloud Shell: fastest compression and
+          two conversion jobs at a time. MP3 encoding with libmp3lame is single-threaded, so
+          <span className="font-mono text-xs font-medium">Concurrent conversions</span> (up to 16) is where extra CPU
+          cores are actually used. On a low-CPU host keep it low (1–4) and leave Low-CPU FFmpeg mode on so downloads
+          and the API are not starved.
         </p>
       </section>
 
@@ -159,28 +154,6 @@ export function PerformanceSettingsPanel() {
 
       <form onSubmit={handleSubmit} className="space-y-3" data-testid="form-performance-settings">
         <div className="grid gap-2 sm:grid-cols-2">
-          <label className="block min-w-0 space-y-1.5">
-            <span className="text-xs font-semibold">Threads per conversion</span>
-            <span className="relative block">
-              <select
-                aria-label="FFmpeg threads per conversion"
-                data-testid="select-ffmpeg-threads"
-                value={values.ffmpegThreads}
-                onChange={(event) => updateValue("ffmpegThreads", Number(event.target.value))}
-                disabled={!settingsQuery.data || saveMutation.isPending}
-                className={selectClass}
-              >
-                {[1, 2, 3, 4, 6, 8, 12, 16].map((count) => (
-                  <option key={count} value={count}>{count} thread{count === 1 ? "" : "s"}</option>
-                ))}
-              </select>
-              <ChevronDown className="pointer-events-none absolute right-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
-            </span>
-            <span className="block text-[10px] leading-4 text-muted-foreground">
-              Keep at 1 on a two-core host. Higher values can starve downloads and the API.
-            </span>
-          </label>
-
           <label className="block min-w-0 space-y-1.5">
             <span className="text-xs font-semibold">MP3 compression level</span>
             <span className="relative block">
@@ -223,8 +196,9 @@ export function PerformanceSettingsPanel() {
               <ChevronDown className="pointer-events-none absolute right-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
             </span>
             <span className="block text-[10px] leading-4 text-muted-foreground">
-              Extra jobs wait in a queue instead of competing for the same cores. Raise on powerful hosts; keep low
-              on weak hosts so downloads and the API stay responsive.
+              MP3 encoding is single-threaded, so this is the real CPU parallelism: extra jobs wait in a queue
+              instead of competing for the same cores. Raise on powerful hosts; keep low on weak hosts so downloads
+              and the API stay responsive.
             </span>
           </label>
 
