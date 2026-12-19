@@ -14,20 +14,20 @@ function buildRows(settings: Settings): Row[] {
     { label: "Sample rate", value: `${settings.sampleRate ?? 11025} Hz`, range: "8000–48000 Hz", note: "Sampling frequency of the output." },
     { label: "Channels", value: settings.channels === 1 ? "Mono" : settings.channels === 2 ? "Stereo" : "Default", range: "1 (mono) / 2 (stereo)", note: "Output channel layout." },
     { label: "Playback speed", value: `${settings.speed ?? 1}x`, range: "1–3x", note: "Output playback speed (not download speed)." },
-    { label: "Player server", value: settings.downloadServer ?? "best", range: "best / android / ios / tv / mweb / direct", note: "yt-dlp player client used to extract the stream." },
+    { label: "YouTube mode", value: "Automatic (best)", range: "Automatic", note: "yt-dlp picks the best player client; the app does not force one." },
     { label: "Use cookies", value: onOff(settings.cookiesEnabled), range: "On / Off", note: "Use saved YouTube cookies (may require sign-in)." },
     { label: "Audio language", value: settings.audioLanguage || "default/original", range: "language tag or default", note: "Preferred audio language." },
     { label: "Google Shell Mode", value: onOff(settings.googleShellMode), range: "On / Off", note: "Store new downloads in ephemeral /tmp; move completed files later." },
     { label: "Playlist mode", value: settings.playlistDownloadMode ?? "all", range: "all / select", note: "Download all tracks or let the user choose." },
     { label: "Parallel items/tracks", value: String(settings.playlistConcurrency ?? 7), range: "1–7", note: "How many playlist items/tracks download at once. Not connections per file." },
-    { label: "YouTube fragments/HTTP", value: `${settings.youtubeFragmentConcurrency ?? 6} / ${settings.youtubeHttpConnections ?? 6}`, range: "1–16 each", note: "Connections per single YouTube download. Higher can throttle/403; not how many videos." },
-    { label: "Other-site fragments/HTTP", value: `${settings.otherFragmentConcurrency ?? 8} / ${settings.otherHttpConnections ?? 8}`, range: "1–16 each", note: "Same per-file connection tuning for non-YouTube sources." },
+    { label: "YouTube fragments", value: String(settings.youtubeFragmentConcurrency ?? 6), range: "1–16", note: "yt-dlp -N fragments for one YouTube download, not videos. Higher can throttle/403." },
+    { label: "Other-site fragments/HTTP", value: `${settings.otherFragmentConcurrency ?? 8} / ${settings.otherHttpConnections ?? 8}`, range: "1–16 each", note: "yt-dlp fragments per download plus aria2c splits for Archive.org/direct non-YouTube downloads. Not the number of videos." },
     { label: "FFmpeg threads", value: String(settings.ffmpegThreads ?? 1), range: "1–16", note: "Threads per FFmpeg conversion." },
     { label: "MP3 compression", value: String(settings.ffmpegCompressionLevel ?? 0), range: "0–9", note: "0 = fastest/larger, 9 = slowest/smaller." },
     { label: "Concurrent conversions", value: String(settings.ffmpegConcurrency ?? 2), range: "1–16", note: "How many FFmpeg conversions run at once." },
     { label: "Low-CPU FFmpeg mode", value: onOff(settings.ffmpegLowCpuMode), range: "On / Off", note: "Reduces CPU/log overhead; keep on for weak hosts." },
-    { label: "aria2c downloader", value: onOff(settings.aria2cEnabled), range: "On / Off", note: "Use aria2c for YouTube. Off by default; 403 risk when enabled." },
-    { label: "aria2c splits", value: String(settings.aria2cSplits ?? 4), range: "1–16 (useful ≤4)", note: "aria2c connections per download. >4: no speed gain, more 403 risk." },
+    { label: "aria2c downloader", value: onOff(settings.aria2cEnabled), range: "On / Off", note: "Toggle applies to YouTube. Archive.org/direct use the other-site HTTP setting for aria2c. Off by default; 403 risk when enabled." },
+    { label: "aria2c splits", value: String(settings.aria2cSplits ?? 4), range: "1–16 (useful ≤4)", note: "Splits per YouTube download. Archive.org/direct use the other-site HTTP setting. >4: no speed gain, more 403 risk." },
     { label: "Archive upload mode", value: settings.archiveUploadMode ?? "normal", range: "normal / playlist", note: "How completed files are uploaded to Archive.org." },
   ];
 }
@@ -170,7 +170,7 @@ export function SettingsSummaryPanel() {
         </div>
         <p className="text-[10px] leading-4 text-muted-foreground">
           Three different “concurrency” ideas: <strong>parallel items/tracks</strong> = playlist concurrency;
-          <strong> per-file connections</strong> = YouTube/other fragment & HTTP (max 16, not item count);
+          <strong> per-file fragments/connections</strong> = YouTube/other fragment concurrency and aria2c splits (max 16, not item count);
           <strong> parallel conversions</strong> = FFmpeg concurrency. Changing one does not change the others.
         </p>
       </section>

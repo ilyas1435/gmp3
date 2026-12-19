@@ -1,7 +1,6 @@
 export const DEFAULT_DOWNLOAD_SETTINGS = {
   // Lower fragment concurrency reduces YouTube throttling on shared Cloud Shell egress.
   youtubeFragmentConcurrency: 6,
-  youtubeHttpConnections: 6,
   otherFragmentConcurrency: 8,
   otherHttpConnections: 8,
 } as const;
@@ -166,13 +165,9 @@ export function readPlaylistSettings(values: Record<string, unknown>): PlaylistS
 }
 
 export function getSiteDownloadTuning(isYoutube: boolean, settings: NetworkSettings) {
-  return isYoutube
-    ? {
-        fragmentConcurrency: settings.youtubeFragmentConcurrency,
-        httpConnections: settings.youtubeHttpConnections,
-      }
-    : {
-        fragmentConcurrency: settings.otherFragmentConcurrency,
-        httpConnections: settings.otherHttpConnections,
-      };
+  return {
+    fragmentConcurrency: isYoutube
+      ? settings.youtubeFragmentConcurrency
+      : settings.otherFragmentConcurrency,
+  };
 }

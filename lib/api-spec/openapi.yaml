@@ -541,7 +541,6 @@ components:
       additionalProperties: false
       required:
         - youtubeFragmentConcurrency
-        - youtubeHttpConnections
         - otherFragmentConcurrency
         - otherHttpConnections
         - aria2cEnabled
@@ -578,10 +577,6 @@ components:
           items:
             $ref: "#/components/schemas/AudioProfile"
         youtubeFragmentConcurrency:
-          type: integer
-          minimum: 1
-          maximum: 16
-        youtubeHttpConnections:
           type: integer
           minimum: 1
           maximum: 16
@@ -675,10 +670,6 @@ components:
           items:
             $ref: "#/components/schemas/AudioProfile"
         youtubeFragmentConcurrency:
-          type: integer
-          minimum: 1
-          maximum: 16
-        youtubeHttpConnections:
           type: integer
           minimum: 1
           maximum: 16

@@ -53,9 +53,9 @@ type PerformancePreset = {
 };
 
 const PERFORMANCE_PRESETS: PerformancePreset[] = [
-  { id: "safe", label: "Safe / Anti-Ban", note: "Concurrency 1–2, aria2c Off", ffmpegConcurrency: 2, aria2cEnabled: false, aria2cSplits: 4 },
-  { id: "balanced", label: "Balanced (Recommended)", note: "Concurrency 3, aria2c On (4)", ffmpegConcurrency: 3, aria2cEnabled: true, aria2cSplits: 4, recommended: true },
-  { id: "fast", label: "Fast (Large Audio/Podcasts)", note: "Concurrency 3–4, aria2c On (4)", ffmpegConcurrency: 4, aria2cEnabled: true, aria2cSplits: 4 },
+  { id: "safe", label: "Safe / Anti-Ban", note: "FFmpeg conversions 1–2, aria2c Off", ffmpegConcurrency: 2, aria2cEnabled: false, aria2cSplits: 4 },
+  { id: "balanced", label: "Balanced (Recommended)", note: "FFmpeg conversions 3, aria2c On (4)", ffmpegConcurrency: 3, aria2cEnabled: true, aria2cSplits: 4, recommended: true },
+  { id: "fast", label: "Fast (Large Audio/Podcasts)", note: "FFmpeg conversions 3–4, aria2c On (4)", ffmpegConcurrency: 4, aria2cEnabled: true, aria2cSplits: 4 },
 ];
 
 function errorText(error: unknown) {
@@ -264,6 +264,8 @@ export function PerformanceSettingsPanel() {
               <p className="mt-0.5 text-[10px] leading-4 text-muted-foreground">
                 Use aria2c for YouTube with multiple connections. Off by default — it can be faster on some
                 networks, but YouTube may return 403 bot checks when many connections come from one IP.
+                The toggle is YouTube-only; Archive.org/direct downloads use aria2c with the
+                Other-site HTTP connections setting.
               </p>
             </div>
             <button

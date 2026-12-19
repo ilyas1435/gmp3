@@ -64,7 +64,6 @@ const SETTINGS_TAB_ICONS = {
 const THEME_KEY = "mp3conv-theme";
 const SETTING_KEYS = [
   "youtubeFragmentConcurrency",
-  "youtubeHttpConnections",
   "otherFragmentConcurrency",
   "otherHttpConnections",
 ] as const;
@@ -76,25 +75,19 @@ const fields: { key: SettingKey; label: string; detail: string; testId: string }
   {
     key: "youtubeFragmentConcurrency",
     label: "Fragment concurrency",
-    detail: "Parallel fragments for YouTube streams",
+    detail: "Parallel fragments (-N) for YouTube streams",
     testId: "input-youtube-fragment-concurrency",
-  },
-  {
-    key: "youtubeHttpConnections",
-    label: "HTTP connections",
-    detail: "Connections used by aria2c for HTTP/FTP",
-    testId: "input-youtube-http-connections",
   },
   {
     key: "otherFragmentConcurrency",
     label: "Fragment concurrency",
-    detail: "Parallel fragments for other sites",
+    detail: "Parallel fragments (-N) for other sites",
     testId: "input-other-fragment-concurrency",
   },
   {
     key: "otherHttpConnections",
-    label: "HTTP connections",
-    detail: "Connections used by aria2c for HTTP/FTP",
+    label: "HTTP connections (aria2c)",
+    detail: "Splits for Archive.org/direct downloads (aria2c -x/-s)",
     testId: "input-other-http-connections",
   },
 ];
@@ -133,7 +126,6 @@ export default function Settings() {
   const googleShellMode = settingsQuery.data?.googleShellMode ?? false;
   const [values, setValues] = useState<Values>({
     youtubeFragmentConcurrency: "",
-    youtubeHttpConnections: "",
     otherFragmentConcurrency: "",
     otherHttpConnections: "",
   });
@@ -174,7 +166,6 @@ export default function Settings() {
     if (!settings || initialized.current) return;
     const next = {
       youtubeFragmentConcurrency: String(settings.youtubeFragmentConcurrency),
-      youtubeHttpConnections: String(settings.youtubeHttpConnections),
       otherFragmentConcurrency: String(settings.otherFragmentConcurrency),
       otherHttpConnections: String(settings.otherHttpConnections),
     };
@@ -216,7 +207,6 @@ export default function Settings() {
       {
         data: {
           youtubeFragmentConcurrency: Number(values.youtubeFragmentConcurrency),
-          youtubeHttpConnections: Number(values.youtubeHttpConnections),
           otherFragmentConcurrency: Number(values.otherFragmentConcurrency),
           otherHttpConnections: Number(values.otherHttpConnections),
         },
@@ -225,7 +215,6 @@ export default function Settings() {
         onSuccess: (settings) => {
           const next = {
             youtubeFragmentConcurrency: String(settings.youtubeFragmentConcurrency),
-            youtubeHttpConnections: String(settings.youtubeHttpConnections),
             otherFragmentConcurrency: String(settings.otherFragmentConcurrency),
             otherHttpConnections: String(settings.otherHttpConnections),
           };
@@ -520,7 +509,7 @@ export default function Settings() {
                 </span>
               </div>
               <div className="grid gap-x-3 sm:grid-cols-2 sm:px-3">
-                {fields.slice(0, 2).map((field, index) => (
+                {fields.slice(0, 1).map((field, index) => (
                   <NumberField
                     key={field.key}
                     field={field}
@@ -550,7 +539,7 @@ export default function Settings() {
                 </span>
               </div>
               <div className="grid gap-x-3 sm:grid-cols-2 sm:px-3">
-                {fields.slice(2).map((field, index) => (
+                {fields.slice(1).map((field, index) => (
                   <NumberField
                     key={field.key}
                     field={field}
@@ -568,7 +557,7 @@ export default function Settings() {
                 <CircleAlert className="h-3.5 w-3.5" aria-hidden="true" />
               </span>
               <div className="space-y-0.5 text-[11px] leading-4 text-muted-foreground" data-testid="text-connection-guidance">
-                <p>Defaults stay at 8. Try 12 if needed; higher values can trigger throttling, especially on YouTube. These affect each download, not how many videos run at once. Maximum: 16.</p>
+                <p>Defaults: YouTube 6 and other sites 8 fragments per download. Try 12 if needed; higher values can trigger throttling, especially on YouTube. These affect each download, not how many videos run at once. Maximum: 16. Archive.org/direct downloads also use the Other-site HTTP setting for aria2c splits.</p>
               </div>
             </div>
 

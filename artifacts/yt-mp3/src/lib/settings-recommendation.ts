@@ -23,7 +23,7 @@ const clamp = (value: number, min: number, max: number) => Math.min(max, Math.ma
  * the API's valid ranges and avoid the known traps:
  * - playlistConcurrency = how many playlist items/tracks run at once (1–7).
  * - ffmpegConcurrency = how many FFmpeg conversions run at once (1–16).
- * - youtube/other fragment/http = connections per single file (1–16), not item count.
+ * - fragment/aria2c splits = connections per single download (1–16), not item count.
  * - aria2c splits > 4 add no speed and raise 403 risk, so we cap at 4.
  */
 export function recommendSettings(machine: MachineInfo): RecommendedSettings {
@@ -51,7 +51,6 @@ export function recommendSettings(machine: MachineInfo): RecommendedSettings {
     ffmpegConcurrency,
     ffmpegLowCpuMode: cores <= 2 || ramMB < 2048,
     youtubeFragmentConcurrency: perDownload,
-    youtubeHttpConnections: perDownload,
     otherFragmentConcurrency: perDownload,
     otherHttpConnections: perDownload,
     playlistConcurrency,

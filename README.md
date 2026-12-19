@@ -29,7 +29,7 @@ Useful commands:
 2. Click **Convert to MP3**. For a playlist, pick tracks; for a channel, pick latest/popular and a count.
 3. Watch **Progress**, then download the MP3 or ZIP from **History** when done.
 
-Settings (Show settings) cover audio format/bitrate/sample rate/channels/speed/language plus performance: FFmpeg threads, compression, concurrent conversions, low-CPU mode, and the aria2c downloader (toggle + splits 1–16, default 4). Presets: Safe/Anti-Ban (concurrency 2, aria2c off), Balanced (3, aria2c on/4, recommended), Fast (4, aria2c on/4). Note: aria2c values above 4 give no speed gain and increase 403 risk; it is off by default.
+Settings (Show settings) cover audio format/bitrate/sample rate/channels/speed/language, connection fragments per download, and performance: FFmpeg threads, compression, concurrent conversions, low-CPU mode, and the aria2c downloader (toggle + splits 1–16, default 4). Connection settings set fragments per download (YouTube and other sites) and aria2c splits for Archive.org/direct downloads; they affect each download, not how many videos run at once. Presets: Safe/Anti-Ban (FFmpeg conversions 2, aria2c off), Balanced (3, aria2c on/4, recommended), Fast (4, aria2c on/4). Note: aria2c values above 4 give no speed gain and increase 403 risk; it is off by default.
 
 ## Update and dependencies
 

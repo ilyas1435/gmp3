@@ -38,7 +38,6 @@ const ALLOWED_KEYS = new Set([
   "audioLanguage",
   "audioProfiles",
   "youtubeFragmentConcurrency",
-  "youtubeHttpConnections",
   "otherFragmentConcurrency",
   "otherHttpConnections",
   "aria2cEnabled",

@@ -255,10 +255,6 @@ export const GetSettingsResponse = zod.object({
     .number()
     .min(1)
     .max(getSettingsResponseYoutubeFragmentConcurrencyMax),
-  youtubeHttpConnections: zod
-    .number()
-    .min(1)
-    .max(getSettingsResponseYoutubeHttpConnectionsMax),
   otherFragmentConcurrency: zod
     .number()
     .min(1)
@@ -455,11 +451,6 @@ export const UpdateSettingsBody = zod.object({
     .min(1)
     .max(updateSettingsBodyYoutubeFragmentConcurrencyMax)
     .optional(),
-  youtubeHttpConnections: zod
-    .number()
-    .min(1)
-    .max(updateSettingsBodyYoutubeHttpConnectionsMax)
-    .optional(),
   otherFragmentConcurrency: zod
     .number()
     .min(1)
@@ -644,10 +635,6 @@ export const UpdateSettingsResponse = zod.object({
     .number()
     .min(1)
     .max(updateSettingsResponseYoutubeFragmentConcurrencyMax),
-  youtubeHttpConnections: zod
-    .number()
-    .min(1)
-    .max(updateSettingsResponseYoutubeHttpConnectionsMax),
   otherFragmentConcurrency: zod
     .number()
     .min(1)

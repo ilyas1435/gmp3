@@ -182,15 +182,6 @@ export interface Settings {
    * @maximum 16
    */
   youtubeFragmentConcurrency: number;
-  /**
-   * @minimum 1
-   * @maximum 16
-   */
-  youtubeHttpConnections: number;
-  /**
-   * @minimum 1
-   * @maximum 16
-   */
   otherFragmentConcurrency: number;
   /**
    * @minimum 1
@@ -335,15 +326,6 @@ export interface SettingsUpdate {
    * @maximum 16
    */
   youtubeFragmentConcurrency?: number;
-  /**
-   * @minimum 1
-   * @maximum 16
-   */
-  youtubeHttpConnections?: number;
-  /**
-   * @minimum 1
-   * @maximum 16
-   */
   otherFragmentConcurrency?: number;
   /**
    * @minimum 1

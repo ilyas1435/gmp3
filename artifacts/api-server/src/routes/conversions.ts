@@ -1116,7 +1116,7 @@ function runAria2cDownload(
   targetPath: string,
   options: AriaDownloadOptions = {},
 ): Promise<AriaDownloadOutcome> {
-  const { httpConnections } = getSiteDownloadTuning(false, networkSettings);
+  const httpConnections = networkSettings.otherHttpConnections;
   const args = [
     "--no-conf=true",
     "-c",
@@ -1319,7 +1319,7 @@ async function downloadArchiveOrgCompressToDir(
     .filter((item): item is { file: ArchiveOrgCompressFile; targetPath: string } => item.targetPath !== null);
   if (downloads.length === 0) return false;
 
-  const { httpConnections } = getSiteDownloadTuning(false, networkSettings);
+  const httpConnections = networkSettings.otherHttpConnections;
   const fileConcurrency = Math.max(1, Math.min(4, Math.ceil(httpConnections / 2)));
   const hasAllSizes = downloads.every((item) => item.file.sizeBytes !== null);
   const totalBytes = downloads.reduce((sum, item) => sum + (item.file.sizeBytes ?? 0), 0);
