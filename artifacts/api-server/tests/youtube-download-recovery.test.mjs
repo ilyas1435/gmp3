@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import {
   isYtDlpRecoverableNetworkError,
@@ -77,6 +78,27 @@ test("recognizes a remote disconnect as a recoverable download failure", () => {
     true,
   );
   assert.equal(isYtDlpRecoverableNetworkError("This video is unavailable"), false);
+});
+
+test("recognizes transient DNS failures as recoverable network errors", () => {
+  for (const message of [
+    "yt-dlp: Got error: [Errno -2] Name or service not known. Giving up after 5 retries",
+    "Temporary failure in name resolution",
+    "getaddrinfo failed",
+    "Could not resolve host: www.youtube.com",
+  ]) {
+    assert.equal(isYtDlpRecoverableNetworkError(message), true, message);
+  }
+});
+
+test("streaming retries transient network failures before falling back to another format", () => {
+  const source = readFileSync(new URL("../src/routes/conversions.ts", import.meta.url), "utf8");
+  const start = source.indexOf("export async function streamYtDlpToMp3(");
+  const end = source.indexOf("// ─── Archive URL detection", start);
+  const block = source.slice(start, end);
+  assert.match(block, /STREAM_NETWORK_ATTEMPTS/);
+  assert.match(block, /isYtDlpRecoverableNetworkError\(message\)/);
+  assert.match(block, /setTimeout\(resolve, delayMs\)/);
 });
 
 test("parses only yt-dlp progress lines and rejects impossible percentages", () => {

@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# Update gmp3 from its Git remote on any Linux/branch, refresh dependencies and
+# yt-dlp, clean generated files, and rebuild. Works from forks and any branch.
 set -euo pipefail
 
 ROOT_DIR="$(git rev-parse --show-toplevel 2>/dev/null)" || {
@@ -8,25 +10,24 @@ ROOT_DIR="$(git rev-parse --show-toplevel 2>/dev/null)" || {
 cd "$ROOT_DIR"
 
 branch="$(git branch --show-current)"
-if [[ "$branch" != "main" ]]; then
-  echo "The updater only updates the main branch; current branch is '$branch'." >&2
+if [[ -z "$branch" ]]; then
+  echo "Detached HEAD; check out a branch (e.g. main) before updating." >&2
   exit 1
 fi
 
-origin_url="$(git config --get remote.origin.url)"
-case "$origin_url" in
-  *github.com:ilyas1435/gmp3|*github.com:ilyas1435/gmp3.git|*github.com/ilyas1435/gmp3|*github.com/ilyas1435/gmp3.git)
-    ;;
-  *)
-    echo "The origin remote is not ilyas1435/gmp3; refusing to update the wrong repository." >&2
-    exit 1
-    ;;
-esac
+origin_url="$(git config --get remote.origin.url || true)"
+if [[ -z "$origin_url" ]]; then
+  echo "No origin remote configured. Add one with: git remote add origin <url>" >&2
+  exit 1
+fi
+if [[ "$origin_url" != *ilyas1435/gmp3* ]]; then
+  echo "Note: origin is '$origin_url' (not ilyas1435/gmp3). Updating from your configured remote." >&2
+fi
 
-# Permission-only changes (for example a manual chmod +x) are ignored so they
-# never block an update; tracked content changes still stop the update.
+# Permission-only changes (e.g. a manual chmod +x) are ignored so they never
+# block an update; tracked content changes still stop the update.
 if ! git -c core.fileMode=false diff --quiet || ! git diff --cached --quiet || [[ -n "$(git ls-files --others --exclude-standard)" ]]; then
-  echo "There are local source changes. Commit or save them before updating." >&2
+  echo "There are local source changes. Commit or stash them before updating." >&2
   exit 1
 fi
 
@@ -39,12 +40,10 @@ if ! command -v pnpm >/dev/null 2>&1; then
   echo "pnpm is missing. Run ./gmp3 install first." >&2
   exit 1
 fi
-
 if ! command -v node >/dev/null 2>&1; then
   echo "Node.js is missing. Install Node.js 20.19+ or 22.12+, then run ./gmp3 install." >&2
   exit 1
 fi
-
 if ! node -e 'const [major, minor] = process.versions.node.split(".").map(Number); const supported = (major === 20 && minor >= 19) || (major >= 22 && (major !== 22 || minor >= 12)); process.exit(supported ? 0 : 1)'; then
   echo "Node.js 20.19+ or 22.12+ is required; found $(node --version). Upgrade Node.js before updating." >&2
   exit 1
@@ -55,7 +54,6 @@ if [[ ! "$current_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
   echo "The local VERSION file is invalid: '${current_version}'." >&2
   exit 1
 fi
-
 package_version="$(node -p "require('./package.json').version")"
 if [[ "$package_version" != "$current_version" ]]; then
   echo "Local version mismatch: VERSION=${current_version}, package.json=${package_version}." >&2
@@ -63,32 +61,38 @@ if [[ "$package_version" != "$current_version" ]]; then
 fi
 
 current_commit="$(git rev-parse HEAD)"
-
-echo "Installed version: ${current_version}"
-git fetch --prune origin main
-remote_commit="$(git rev-parse origin/main)"
+echo "Installed version: ${current_version} (branch ${branch})"
+git fetch --prune origin "$branch"
+remote_commit="$(git rev-parse "origin/$branch")"
 
 if [[ "$current_commit" == "$remote_commit" ]]; then
   echo "Already up to date (version ${current_version})."
   exit 0
 fi
 
-remote_version="$(git show origin/main:VERSION | tr -d '[:space:]')"
+remote_version="$(git show "origin/$branch:VERSION" | tr -d '[:space:]')"
 if [[ ! "$remote_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-  echo "The GitHub VERSION file is missing or invalid: '${remote_version}'." >&2
+  echo "The remote VERSION file is missing or invalid: '${remote_version}'." >&2
   exit 1
 fi
 
 echo "Updating to version ${remote_version}..."
-git -c core.fileMode=false pull --ff-only origin main
+git -c core.fileMode=false pull --ff-only origin "$branch"
+
+# Refresh dependencies, the bundled yt-dlp, generated output and the build.
 pnpm install --frozen-lockfile
+if [[ -x "$ROOT_DIR/artifacts/api-server/update-yt-dlp.sh" || -f "$ROOT_DIR/artifacts/api-server/update-yt-dlp.sh" ]]; then
+  bash "$ROOT_DIR/artifacts/api-server/update-yt-dlp.sh" || echo "Warning: yt-dlp update failed; continuing." >&2
+fi
 bash scripts/cleanup-generated.sh
 bash scripts/configure-cloudshell-startup.sh
+ln -sfn "$ROOT_DIR/gmp3" "$HOME/.local/bin/gmp3"
+pnpm build
 
 installed_version="$(tr -d '[:space:]' < VERSION)"
 package_version="$(node -p "require('./package.json').version")"
 if [[ "$installed_version" != "$remote_version" || "$package_version" != "$installed_version" ]]; then
-  echo "Version check failed: VERSION=${installed_version}, package.json=${package_version}, GitHub=${remote_version}." >&2
+  echo "Version check failed: VERSION=${installed_version}, package.json=${package_version}, remote=${remote_version}." >&2
   exit 1
 fi
 

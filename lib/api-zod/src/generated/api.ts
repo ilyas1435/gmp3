@@ -267,6 +267,20 @@ export const GetSettingsResponse = zod.object({
     .number()
     .min(1)
     .max(getSettingsResponseOtherHttpConnectionsMax),
+  aria2cEnabled: zod
+    .boolean()
+    .default(false)
+    .describe(
+      "Use aria2c as the yt-dlp downloader for YouTube. Off by default; when on, YouTube downloads use multiple connections and can trigger 403 bot checks.",
+    ),
+  aria2cSplits: zod
+    .number()
+    .min(1)
+    .max(16)
+    .default(4)
+    .describe(
+      "aria2c connections/splits per download (1–16, default 4). Values above 4 give no measured speed gain and increase 403 risk.",
+    ),
   playlistDownloadMode: zod
     .enum(["all", "select"])
     .default(getSettingsResponsePlaylistDownloadModeDefault),
@@ -456,6 +470,8 @@ export const UpdateSettingsBody = zod.object({
     .min(1)
     .max(updateSettingsBodyOtherHttpConnectionsMax)
     .optional(),
+  aria2cEnabled: zod.boolean().optional(),
+  aria2cSplits: zod.number().min(1).max(16).optional(),
   playlistDownloadMode: zod.enum(["all", "select"]).optional(),
   playlistConcurrency: zod
     .number()
@@ -640,6 +656,20 @@ export const UpdateSettingsResponse = zod.object({
     .number()
     .min(1)
     .max(updateSettingsResponseOtherHttpConnectionsMax),
+  aria2cEnabled: zod
+    .boolean()
+    .default(false)
+    .describe(
+      "Use aria2c as the yt-dlp downloader for YouTube. Off by default; when on, YouTube downloads use multiple connections and can trigger 403 bot checks.",
+    ),
+  aria2cSplits: zod
+    .number()
+    .min(1)
+    .max(16)
+    .default(4)
+    .describe(
+      "aria2c connections/splits per download (1–16, default 4). Values above 4 give no measured speed gain and increase 403 risk.",
+    ),
   playlistDownloadMode: zod
     .enum(["all", "select"])
     .default(updateSettingsResponsePlaylistDownloadModeDefault),

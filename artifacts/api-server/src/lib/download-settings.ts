@@ -6,6 +6,14 @@ export const DEFAULT_DOWNLOAD_SETTINGS = {
   otherHttpConnections: 8,
 } as const;
 
+// aria2c is off by default: it is a faster optional accelerator, but YouTube
+// returns 403 when a single IP pulls too many connections. The toggle lets the
+// user opt in explicitly with a split count of 1–16 (4 by default).
+export const DEFAULT_ARIA2C_SETTINGS = {
+  aria2cEnabled: false,
+  aria2cSplits: 4,
+} as const;
+
 export const DEFAULT_PLAYLIST_SETTINGS = {
   playlistDownloadMode: "all",
   playlistConcurrency: 7,
@@ -27,6 +35,7 @@ export const DEFAULT_FFMPEG_SETTINGS = {
 } as const;
 
 export const MAX_NETWORK_SETTING = 16;
+export const MAX_ARIA2C_SPLITS = 16;
 export const MAX_PLAYLIST_CONCURRENCY = 7;
 export const MAX_FFMPEG_THREADS = 16;
 export const MAX_FFMPEG_COMPRESSION_LEVEL = 9;
@@ -44,6 +53,11 @@ export type FfmpegSettings = {
 
 export type NetworkSettings = {
   -readonly [Key in keyof typeof DEFAULT_DOWNLOAD_SETTINGS]: number;
+};
+
+export type Aria2cSettings = {
+  aria2cEnabled: boolean;
+  aria2cSplits: number;
 };
 
 export type PlaylistSettings = {
@@ -77,6 +91,13 @@ export function isValidNetworkSetting(value: unknown): value is number {
     && Number.isInteger(value)
     && value >= 1
     && value <= MAX_NETWORK_SETTING;
+}
+
+export function isValidAria2cSplits(value: unknown): value is number {
+  return typeof value === "number"
+    && Number.isInteger(value)
+    && value >= 1
+    && value <= MAX_ARIA2C_SPLITS;
 }
 
 export function isValidFfmpegThreads(value: unknown): value is number {
@@ -124,6 +145,13 @@ export function readNetworkSettings(values: Record<string, unknown>): NetworkSet
     if (isValidNetworkSetting(value)) settings[key] = value;
   }
   return settings;
+}
+
+export function readAria2cSettings(values: Record<string, unknown>): Aria2cSettings {
+  return {
+    aria2cEnabled: typeof values.aria2cEnabled === "boolean" ? values.aria2cEnabled : DEFAULT_ARIA2C_SETTINGS.aria2cEnabled,
+    aria2cSplits: isValidAria2cSplits(values.aria2cSplits) ? values.aria2cSplits : DEFAULT_ARIA2C_SETTINGS.aria2cSplits,
+  };
 }
 
 export function readPlaylistSettings(values: Record<string, unknown>): PlaylistSettings {

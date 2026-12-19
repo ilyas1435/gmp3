@@ -544,6 +544,8 @@ components:
         - youtubeHttpConnections
         - otherFragmentConcurrency
         - otherHttpConnections
+        - aria2cEnabled
+        - aria2cSplits
         - playlistDownloadMode
         - playlistConcurrency
         - archiveUploadMode
@@ -591,6 +593,16 @@ components:
           type: integer
           minimum: 1
           maximum: 16
+        aria2cEnabled:
+          type: boolean
+          default: false
+          description: Use aria2c as the yt-dlp downloader for YouTube. Off by default; when on, YouTube downloads use multiple connections and can trigger 403 bot checks.
+        aria2cSplits:
+          type: integer
+          minimum: 1
+          maximum: 16
+          default: 4
+          description: aria2c connections/splits per download (1–16, default 4). Values above 4 give no measured speed gain and increase 403 risk.
         playlistDownloadMode:
           type: string
           enum: [all, select]
@@ -678,6 +690,15 @@ components:
           type: integer
           minimum: 1
           maximum: 16
+        aria2cEnabled:
+          type: boolean
+          description: Use aria2c as the yt-dlp downloader for YouTube. Off by default; when on, YouTube downloads use multiple connections and can trigger 403 bot checks.
+        aria2cSplits:
+          type: integer
+          minimum: 1
+          maximum: 16
+          default: 4
+          description: aria2c connections/splits per download (1–16, default 4). Values above 4 give no measured speed gain and increase 403 risk.
         playlistDownloadMode:
           type: string
           enum: [all, select]

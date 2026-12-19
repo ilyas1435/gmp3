@@ -1,32 +1,10 @@
-# mp3Coffee — دليل استخدام مبسّط
+# gmp3 — YouTube/video to MP3
 
-إصدار 1.0.51: إلغاء إضافة Android VR من طلبات YouTube مع cookies، وترك اختيار العملاء الافتراضي لـyt-dlp مثل نسخة Replit. يحتفظ هذا التحديث بتحسينات العناوين العربية والتحديث الهادئ واختيار أصغر صوت مؤهل.
+Paste a YouTube video, playlist, channel, or several links and get MP3 files (or a ZIP). A small self-hosted web app (API + UI) for personal use.
 
-إصدار 1.0.52: يرفض خلط روابط قوائم التشغيل أو القنوات مع دفعة روابط الفيديو برسالة واضحة، حتى لا تُعامل المجموعة كرابط فيديو واحد وتبقى عالقة دون تقدم.
+## Quick start (any Linux)
 
-إصدار 1.0.50: عناوين العمليات والملفات من اليمين مع اقتطاع الزائد من اليسار. تحديث حالة العمليات النشطة كل 15 ثانية بدل 8، دون تحديث دوري عند الخمول أو في الخلفية، وتقليل البحث المتكرر داخل السجل. يبقى اختيار YouTube لأصغر صوت مؤهل دون انتقال تلقائي لجودة أعلى.
-
-إصدار 1.0.48: تبسيط تنزيل YouTube إلى اختيار أصغر صوت مؤهل وفق الحجم المتاح ثم معدل البت، بجلب معلومات واحد واحترام اللغة وإعداد cookies الحالي. لا محاولات مستقلة لأرقام صيغ ثابتة، ولا تبديل تلقائي لـcookies، ولا انتقال تلقائي لجودة أعلى أو فيديو. إذا تعذر الصوت المختار يظهر الخطأ بدل تنزيل مصدر أكبر.
-
-إصدار 1.0.47: تنزيل YouTube يجرب 139 ثم 233 في محاولتين مستقلتين، ثم الصوتيات البديلة، دون فحص اتصال مسبق أو aria2 لهذه التنزيلات. إذا أخفت cookies صيغة صغيرة أو ظهر خطأ 403، يعيد محاولة الصيغة نفسها دون cookies قبل زيادة الحجم، دون حذف ملف cookies أو تعطيله عمومًا. تسجَّل أسباب فشل كل صيغة؛ Node يحل تحديات JavaScript، ولا تتغير إعدادات تحويل MP3.
-
-إصدار 1.0.46: تفضيل صيغ YouTube الصوتية 139 ثم 233 قبل الاختيار الديناميكي، تشغيل تحديات YouTube عبر Node الموجود في Cloud Shell دون الحاجة إلى Deno، إصلاح تطابق رقم الإصدار الذي يتحقق منه `gmp3 update`، وإزالة مكتبة أيقونات غير مستخدمة من التثبيت.
-
-إصدار 1.0.43: يبدأ YouTube بـ `worstaudio` مع ترتيب حجم متوافق لاختيار أصغر صوت متاح دون تفضيل الحاوية؛ `bestaudio` للاسترداد فقط.
-
-إصدار 1.0.42: عند غياب صيغة الصوت، يجرب التطبيق مشغلات YouTube بديلة للصوت فقط قبل اللجوء إلى الفيديو.
-
-إصدار 1.0.41: اختيار YouTube يقتصر على الصوت فقط أولًا؛ لا يُستخدم فيديو مع صوت إلا في مسار استرداد منفصل بعد فشل محاولات الصوت.
-
-إصدار 1.0.40: نافذة الإحصاءات تعرض حجم وصيغة وجودة أول مصدر صوتي مكتمل كعينة.
-
-إصدار 1.0.39: تفضيل أصغر حجم مصدر معروف أولًا في YouTube، مع زيادة الحجم فقط عند تعذر التنزيل. نافذة الإحصاءات بلا حركة أو نص إضافي.
-
-إصدار 1.0.38: أيقونة الإحصاءات داخل بطاقة الملف تعرض حجم المصدر والحجم النهائي والوقت عند توفر القياسات. يبدأ التسجيل مع العمليات الجديدة. تنظيف المساحة يعرض عدد الملفات والحجم المحذوف، ويحافظ على الملفات المكتملة والنشطة. لا يعيد تشغيل الصفحة تلقائيًا عند تغير ملفات التحميل؛ أعد تشغيل `gmp3 start` بعد التحديث.
-
-## التشغيل السهل في Google Cloud Shell
-
-ثبّت الأداة مرة واحدة:
+Requirements: a Linux with a supported package manager (apt/dnf/pacman/zypper/apk), Node.js 20.19+ or 22.12+, and sudo/root (the installer uses it for system packages). `gmp3 install` installs ffmpeg, aria2, Python 3, unzip and curl automatically. It does not upgrade Node.js — use nvm/fnm if yours is older.
 
 ```bash
 git clone https://github.com/ilyas1435/gmp3.git
@@ -36,105 +14,43 @@ source ~/.bashrc
 gmp3 start
 ```
 
-بعد إعادة تشغيل Cloud Shell، افتح الطرفية واكتب `gmp3 start` فقط. يبقى pnpm والاختصار `gmp3` في مجلد المنزل الدائم، ويعيد Cloud Shell تثبيت `ffmpeg` و`aria2` تلقائيًا عند بدء البيئة. لتحديث الأداة استخدم `gmp3 update`.
+Open the URL it prints (default `http://localhost:8080`). If `gmp3` isn't found, run `source ~/.bashrc` or use `./gmp3`.
 
-إذا كان لديك استنساخ قديم لم يعد يجد `pnpm`، أو ظهرت رسالة `Permission denied` عند استدعاء `gmp3`، نفّذ التحديث لمرة واحدة من الطرفية:
+Useful commands:
+
+- `gmp3 doctor` — check Node/pnpm/ffmpeg/aria2/Python/unzip and report problems
+- `gmp3 update` — pull the latest, refresh deps + yt-dlp, clean and rebuild
+- `gmp3 update-yt-dlp` — update only yt-dlp
+- `gmp3 version` — print the version
+
+## How to use
+
+1. Paste a video, playlist, channel, or several links (comma/newline separated; up to 150 per job).
+2. Click **Convert to MP3**. For a playlist, pick tracks; for a channel, pick latest/popular and a count.
+3. Watch **Progress**, then download the MP3 or ZIP from **History** when done.
+
+Settings (Show settings) cover audio format/bitrate/sample rate/channels/speed/language plus performance: FFmpeg threads, compression, concurrent conversions, low-CPU mode, and the aria2c downloader (toggle + splits 1–16, default 4). Presets: Safe/Anti-Ban (concurrency 2, aria2c off), Balanced (3, aria2c on/4, recommended), Fast (4, aria2c on/4). Note: aria2c values above 4 give no speed gain and increase 403 risk; it is off by default.
+
+## Update and dependencies
+
+- `gmp3 update` — pulls the current branch, runs `pnpm install`, updates yt-dlp, cleans generated files, rebuilds, and verifies versions. Commit or stash local changes first (a dirty tree blocks the pull).
+- `gmp3 doctor` — verify required tools and versions.
+- System packages (ffmpeg, aria2, python3, unzip, curl) are auto-detected and installed via apt/dnf/pacman/zypper/apk.
+
+## YouTube cookies (only if needed)
+
+YouTube may require sign-in or bot checks. If needed, export `cookies.txt` (e.g. the "Get cookies.txt LOCALLY" extension), put it where the app expects, and enable YouTube cookies in Settings. Treat the file as a secret — never share it. See the yt-dlp docs for export instructions. Only download content you have the right to use.
+
+## Data and notes
+
+Settings and logs are stored locally; output files live in the project's data/uploads folders. This is a personal, single-user app — don't expose it publicly without adding protection. Speed depends on your connection, the source, and the number of items.
+
+## Development
 
 ```bash
-cd ~/gmp3
-git config core.fileMode false
-git pull --ff-only origin main
-mkdir -p ~/.local/bin
-if [ -x ~/.local/node_modules/.bin/pnpm ]; then ln -sf ~/.local/node_modules/.bin/pnpm ~/.local/bin/pnpm; fi
-export PATH="$HOME/.local/bin:$PATH"
-./gmp3 install
-source ~/.bashrc
-gmp3 start
+pnpm install
+pnpm dev        # API on 8081 + Vite on 8080 (hot reload)
+pnpm build      # production build
+pnpm typecheck  # TypeScript checks
+pnpm start      # production (builds once, serves UI + API)
 ```
-
-يعرض شريط التخزين استخدام مساحة المنزل من أصل 5 GB في Cloud Shell، بدل مساحة القرص العامة التي قد تكون أكبر من الحصة الفعلية. وللعثور على المجلدات التي تستهلك المساحة:
-
-```bash
-du -h -d 1 "$HOME" 2>/dev/null | sort -h
-du -sh "$HOME/gmp3/node_modules" "$HOME/.local" "$HOME/.cache" "$HOME/gmp3/artifacts/api-server/uploads" 2>/dev/null
-```
-
-## ما هو الموقع؟
-
-mp3Coffee أداة شخصية لتحويل الصوت من رابط إلى MP3. الصق رابطًا، اختر الإعدادات التي تناسبك، ثم نزّل الملف عند اكتمال التحويل.
-
-## طريقة الاستخدام
-
-1. الصق رابط فيديو أو قائمة تشغيل أو قناة.
-2. اضغط **Convert to MP3**.
-3. إذا كان الرابط لقائمة تشغيل، اختر المقاطع التي تريدها. وإذا كان لقناة، اختر الأحدث أو الأكثر شعبية وحدد عدد الفيديوهات.
-4. تابع التقدم من قسم **Processing**.
-5. عند اكتمال التحويل، نزّل MP3 أو ملف ZIP من **History**.
-
-يمكن أيضًا لصق عدة روابط مفصولة بفواصل أو أسطر جديدة. لا تُعامل الفواصل داخل الرابط نفسه، مثل مسارات بث HLS، كفواصل بين روابط. تُعالج الروابط في مهمة واحدة وتُجمع النتائج في ZIP، بحد أقصى 150 رابطًا.
-
-## الميزات
-
-- تحويل فيديو واحد أو قائمة تشغيل أو عدة روابط إلى صوت MP3.
-- اختيار مقاطع محددة من قائمة التشغيل قبل التحويل.
-- اختيار أحدث فيديوهات القناة أو الأكثر شعبية، من 1 إلى 500 فيديو.
-- عرض تقدم التنزيل والتحويل، وإيقاف المهمة أو إعادة محاولة المهمة المتعثرة.
-- إعادة متابعة العمل بعد إعادة تشغيل الخادم، مع الاحتفاظ بالمقاطع المكتملة.
-- تنزيل ملف منفرد، أو جمع الملفات المكتملة في ZIP.
-- إعادة تسمية الملفات، وحذف الملفات أو سجلاتها من سجل التحويل.
-- رفع الملفات المكتملة إلى Archive.org ومتابعة تقدم الرفع وإلغائه دون إعادة محاولة تلقائية.
-- عرض المساحة المتاحة والمساحة المستخدمة للملفات المحوّلة.
-- اختيار الوضع الداكن أو الفاتح.
-
-## إعدادات الصوت
-
-الإعدادات الافتراضية صغيرة الحجم:
-
-| الإعداد | القيمة الافتراضية |
-| --- | --- |
-| الصيغة | MP3 |
-| معدل البت | 24 kbps |
-| طريقة معدل البت | متغيّر (VBR) |
-| القنوات | أحادي (Mono) |
-| معدل العينة | 11,025 Hz |
-
-يمكن تغيير الجودة ومعدل العينة وعدد القنوات من **Show settings**. وتتيح الإعدادات أيضًا اختيار سرعة تشغيل الصوت بعد التحويل واللغة الصوتية المفضلة.
-
-في YouTube، يحاول الموقع اختيار أصغر جودة صوت متاحة، مع تفضيل M4A ثم WebM. يختلف ما يمكن اختياره بحسب ما يتيحه الفيديو.
-
-## السرعة والجودة
-
-- يستخدم الموقع aria2c عندما يكون مناسبًا لنوع رابط التنزيل، ويحوّل المقاطع المستقلة بالتوازي لتقليل وقت الانتظار.
-- سرعة الإنترنت ومصدر الفيديو وعدد المقاطع تؤثر في مدة المهمة؛ لذلك لا يمكن ضمان سرعة ثابتة.
-- اختيار 24 kbps وMono يقلل حجم الملف، لكنه يعطي جودة صوت أقل من الإعدادات الأعلى.
-- خيار **Speed** يغيّر سرعة تشغيل الصوت الناتج، وليس سرعة الإنترنت أو التنزيل.
-
-## عند ظهور خطأ من YouTube
-
-قد تمنع YouTube أحيانًا تنزيل فيديو أو تخفي بعض الصيغ. جرّب وضع **Automatic** من الإعدادات، ثم أعد المحاولة. إذا ظهر خطأ 403، يمكن إعداد ملف Cookies صالح من قسم **YouTube cookies** ثم تفعيل استخدامه.
-
-ملف Cookies قد يحتوي على جلسة دخولك إلى YouTube. لا تشاركه مع أحد، ولا تستخدمه إلا على نسخة خاصة وموثوقة من الموقع. للحصول عليه بالطريقة التي توصي بها إرشادات yt-dlp، افتح نافذة خاصة جديدة، سجّل الدخول إلى YouTube، ثم افتح `https://www.youtube.com/robots.txt` في التبويب نفسه وصدّر Cookies باستخدام إضافة **Get cookies.txt LOCALLY**؛ أغلق النافذة بعد التصدير ولا تستخدم الجلسة مجددًا. راجع [دليل yt-dlp](https://github.com/yt-dlp/yt-dlp/wiki/extractors#exporting-youtube-cookies) و[الأسئلة الشائعة](https://github.com/yt-dlp/yt-dlp/wiki/FAQ#how-do-i-pass-cookies-to-yt-dlp). استخدام حسابك مع yt-dlp يحمل خطر إيقافه مؤقتًا أو دائمًا، لذلك استخدم Cookies عند الحاجة فقط وبمعدل طلبات معتدل.
-
-## النسخ الاحتياطي إلى Archive.org
-
-1. افتح **Settings → Archive → Archive.org backup**.
-2. أدخل مفاتيح Archive.org الخاصة بحسابك واحفظها.
-3. اختر **Upload mode**: الوضع **Normal** يرفع MP3 أو ZIP كما هو. الوضع **Playlist** يرفع ملفات MP3 داخل ZIP واحد بالترتيب إلى صفحة واحدة في Archive.org.
-4. في وضع **Playlist** حدّد ملف ZIP مكتملًا واحدًا من السجل، واضغط **Archive.org**، ثم راجع اسم القائمة والوصف واسم المُنشئ الاختياري. تُستخدم مجموعة الصوتيات العامة `opensource_audio` ونوع `audio` تلقائيًا. لا يُطلب رابط مصدر. تدعم الأسماء والبيانات العربية.
-5. تابع التقدم أو اضغط **Cancel upload** للإيقاف. لا توجد إعادة محاولة أو استكمال للرفع الفاشل. تبقى الملفات الناجحة في Archive.org.
-
-يستخرج وضع القائمة ملفًا واحدًا كل مرة، ويرفعه باسم مرقّم ثم يحذف النسخة المؤقتة. يبقى ZIP الأصلي دون تغيير. تُحذف الملفات المؤقتة أيضًا عند الفشل أو الإلغاء وعند تشغيل الخادم بعد توقف غير متوقع. يُرفض ZIP ذو المسارات غير الآمنة أو المكررة أو الروابط الرمزية أو بدون ملفات MP3؛ الحد الأقصى 1000 مقطع و2 GB من البيانات المستخرجة، ضمن المساحة المتاحة. يستخدم هذا الوضع مكتبة ZIP القياسية في Python 3، وهي من متطلبات تشغيل الأداة وتتوفر في Cloud Shell دون حزم Python إضافية.
-
-تعتمد السرعة على اتصالك وخوادم Archive.org. تُرفع المقاطع بالتسلسل مع استخدام جزأين متوازيين للملف الكبير. يحترم البرنامج حدود الخدمة؛ إذا أعادت الخدمة تقييدًا للطلبات، تتوقف المقاطع المتبقية دون التحايل على القيود أو تكرار الرفع.
-
-يعرض الرفع نسبة الملف الجاري ومرحلة انتظار تأكيد Archive.org، وليس عدد الملفات المكتملة فقط. تتوقف اتصالات الشبكة الخاملة أو انتظار التأكيد بعد 90 ثانية برسالة خطأ؛ لا تُعاد محاولة الملفات تلقائيًا. تُطلب معالجة الصوتيات عند رفع آخر مقطع بدل طلب معالجة مكلفة بعد كل ملف.
-
-قبل فك ZIP تُفحص حدود حساب Archive.org باستخدام خدمة `check_limit` الرسمية. إذا كانت قائمة مهام الحساب ممتلئة، تظهر رسالة SlowDown دون إرسال الملفات؛ لا يمكن للبرنامج تجاوز تقييد الخدمة.
-
-مفاتيح Archive.org سرّية؛ لا تضفها إلى هذا الملف ولا تشاركها.
-
-## السجل والبيانات
-
-تظهر المهام الجارية في **Processing**، وتظهر المهام المكتملة أو المتعثرة في **History**. تبقى الإعدادات والسجلات محفوظة محليًا في ملف JSON على الخادم، وتُحفظ الملفات الناتجة في مساحة المشروع. حذف سجل أو ملف من الموقع قد يجعل رابط تنزيله غير متاح.
-
-الموقع مصمم للاستخدام الشخصي ولمستخدم واحد. لا تعرضه للعموم من دون إضافة حماية مناسبة. استخدمه فقط لتنزيل محتوى تملك حق استخدامه، مع الالتزام بشروط الموقع الذي تستقبل منه الروابط.

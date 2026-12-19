@@ -1,6 +1,7 @@
 import { Router, type IRouter } from "express";
 import { jsonState as db, settingsTable, upsertSettings } from "../lib/state-store";
 import {
+  DEFAULT_ARIA2C_SETTINGS,
   DEFAULT_PLAYLIST_SETTINGS,
   DEFAULT_ARCHIVE_UPLOAD_MODE,
   DEFAULT_FFMPEG_SETTINGS,
@@ -8,18 +9,20 @@ import {
   DEFAULT_DOWNLOAD_SETTINGS,
   isNetworkSettingKey,
   isPlaylistDownloadMode,
+  isValidAria2cSplits,
   isValidFfmpegCompressionLevel,
   isValidFfmpegConcurrency,
   isValidFfmpegThreads,
   isValidPlaylistConcurrency,
   isValidNetworkSetting,
+  readAria2cSettings,
   readPlaylistSettings,
   readNetworkSettings,
   readFfmpegSettings,
 } from "../lib/download-settings";
 import { GetSettingsResponse, UpdateSettingsBody, UpdateSettingsResponse } from "@workspace/api-zod";
 import { logger } from "../lib/logger";
-import { setCookiesEnabled, setFfmpegSettings, setNetworkSettings, setPlaylistConcurrency } from "./conversions";
+import { setAria2cSettings, setCookiesEnabled, setFfmpegSettings, setNetworkSettings, setPlaylistConcurrency } from "./conversions";
 
 const router: IRouter = Router();
 
@@ -37,6 +40,8 @@ const ALLOWED_KEYS = new Set([
   "youtubeHttpConnections",
   "otherFragmentConcurrency",
   "otherHttpConnections",
+  "aria2cEnabled",
+  "aria2cSplits",
   "playlistDownloadMode",
   "playlistConcurrency",
   "ffmpegThreads",
@@ -53,6 +58,7 @@ async function getAll(): Promise<Record<string, unknown>> {
     ...DEFAULT_DOWNLOAD_SETTINGS,
     ...DEFAULT_PLAYLIST_SETTINGS,
     ...DEFAULT_FFMPEG_SETTINGS,
+    ...DEFAULT_ARIA2C_SETTINGS,
     archiveUploadMode: DEFAULT_ARCHIVE_UPLOAD_MODE,
     googleShellMode: false,
   };
@@ -62,11 +68,13 @@ async function getAll(): Promise<Record<string, unknown>> {
   Object.assign(result, readNetworkSettings(result));
   Object.assign(result, readPlaylistSettings(result));
   Object.assign(result, readFfmpegSettings(result));
+  Object.assign(result, readAria2cSettings(result));
   if (!isArchiveUploadMode(result.archiveUploadMode)) {
     result.archiveUploadMode = DEFAULT_ARCHIVE_UPLOAD_MODE;
   }
   setPlaylistConcurrency((result.playlistConcurrency as number) ?? DEFAULT_PLAYLIST_SETTINGS.playlistConcurrency);
   setFfmpegSettings(readFfmpegSettings(result));
+  setAria2cSettings(readAria2cSettings(result));
   return result;
 }
 
@@ -142,6 +150,18 @@ router.put("/settings", async (req, res) => {
     });
     return;
   }
+  const invalidAria2cSetting = updates.find(([key, value]) =>
+    (key === "aria2cEnabled" && typeof value !== "boolean")
+    || (key === "aria2cSplits" && !isValidAria2cSplits(value)),
+  );
+  if (invalidAria2cSetting) {
+    res.status(400).json({
+      error: invalidAria2cSetting[0] === "aria2cSplits"
+        ? "aria2cSplits must be a whole number between 1 and 16"
+        : "aria2cEnabled must be true or false",
+    });
+    return;
+  }
   const invalidArchiveUploadMode = updates.find(
     ([key, value]) => key === "archiveUploadMode" && !isArchiveUploadMode(value),
   );
@@ -175,6 +195,7 @@ router.put("/settings", async (req, res) => {
     const settings = await getAll();
     setNetworkSettings(readNetworkSettings(settings));
     setFfmpegSettings(readFfmpegSettings(settings));
+    setAria2cSettings(readAria2cSettings(settings));
     res.json(UpdateSettingsResponse.parse(settings));
   } catch (err: any) {
     logger.error({ err: err?.message }, "Failed to save settings");

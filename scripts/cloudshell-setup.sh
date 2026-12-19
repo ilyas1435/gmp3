@@ -1,37 +1,28 @@
 #!/usr/bin/env bash
+# Install gmp3 and its prerequisites on any Linux distribution.
+# Usage: ./gmp3 install  (or: bash scripts/cloudshell-setup.sh)
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 cd "$ROOT_DIR"
 
-if ! command -v apt-get >/dev/null 2>&1; then
-  echo "This setup script requires an Ubuntu/Debian environment with apt-get." >&2
-  exit 1
-fi
-
-if ! command -v curl >/dev/null 2>&1 || ! command -v python3 >/dev/null 2>&1; then
-  if [[ "$(id -u)" -eq 0 ]]; then
-    APT=(apt-get)
-  elif command -v sudo >/dev/null 2>&1; then
-    APT=(sudo apt-get)
-  else
-    echo "Run this setup in Google Cloud Shell or use an account with sudo." >&2
-    exit 1
-  fi
-  "${APT[@]}" update
-  "${APT[@]}" install -y curl python3
-fi
-
+# Install any missing prerequisites (ffmpeg, aria2, python3, unzip, curl) using
+# the detected package manager. Exits if none is available or a dependency
+# cannot be installed.
 bash "$SCRIPT_DIR/cloudshell-system-dependencies.sh"
 
 if ! command -v node >/dev/null 2>&1; then
   echo "Node.js 20.19+ or 22.12+ is required. Install a supported version, then rerun this script." >&2
+  echo "  Debian/Ubuntu: sudo apt install nodejs npm   (or use nvm/fnm)" >&2
+  echo "  Fedora:        sudo dnf install nodejs npm" >&2
+  echo "  Arch:          sudo pacman -S nodejs npm" >&2
+  echo "  Alpine:        sudo apk add nodejs npm" >&2
   exit 1
 fi
 
 if ! node -e 'const [major, minor] = process.versions.node.split(".").map(Number); const supported = (major === 20 && minor >= 19) || (major >= 22 && (major !== 22 || minor >= 12)); process.exit(supported ? 0 : 1)'; then
-  echo "Node.js 20.19+ or 22.12+ is required; found $(node --version)." >&2
+  echo "Node.js 20.19+ or 22.12+ is required; found $(node --version). Use a supported Node version (nvm/fnm recommended). Re-run this script after upgrading." >&2
   exit 1
 fi
 
@@ -56,4 +47,5 @@ echo "gmp3 $(pnpm version:show) is installed."
 echo "The command shortcut is: $LOCAL_BIN/gmp3"
 echo "For this terminal, run: source ~/.bashrc"
 echo "Then start with: gmp3 start"
-echo "On the next Cloud Shell boot, ffmpeg and aria2 are reinstalled automatically."
+echo
+bash "$SCRIPT_DIR/doctor.sh" || true

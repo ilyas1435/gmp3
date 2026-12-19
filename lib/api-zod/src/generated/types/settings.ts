@@ -46,10 +46,17 @@ export interface Settings {
    * @maximum 16
    */
   otherHttpConnections: number;
+  /**
+   * @minimum 1
+   * @maximum 16
+   */
+  aria2cSplits: number;
+  /** Use aria2c as the yt-dlp downloader for YouTube. Off by default. */
+  aria2cEnabled: boolean;
   playlistDownloadMode: SettingsPlaylistDownloadMode;
   /**
    * @minimum 1
-   * @maximum 4
+   * @maximum 7
    */
   playlistConcurrency: number;
   archiveUploadMode: SettingsArchiveUploadMode;

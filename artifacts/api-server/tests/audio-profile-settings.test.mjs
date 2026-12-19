@@ -41,7 +41,7 @@ const compiled = await build({
       });
       builder.onLoad({ filter: /.*/, namespace: "settings-test-stub" }, (args) => ({
         contents: args.path === "./conversions"
-          ? "export const setCookiesEnabled = () => {}; export const setNetworkSettings = () => {}; export const setPlaylistConcurrency = () => {}; export const setFfmpegSettings = () => {};"
+          ? "export const setCookiesEnabled = () => {}; export const setNetworkSettings = () => {}; export const setPlaylistConcurrency = () => {}; export const setFfmpegSettings = () => {}; export const setAria2cSettings = () => {};"
           : "export const logger = { error: () => {} };",
         loader: "js",
       }));

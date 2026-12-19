@@ -7,7 +7,10 @@ export function isYtDlpIncompleteReadError(message: string): boolean {
 
 export function isYtDlpRecoverableNetworkError(message: string): boolean {
   return isYtDlpIncompleteReadError(message)
-    || /RemoteDisconnected|remote end closed connection|Connection aborted|Connection reset by peer|timed?\s*out|temporary failure|network is unreachable|HTTP Error 5\d\d/i.test(message);
+    || /RemoteDisconnected|remote end closed connection|Connection aborted|Connection reset by peer|timed?\s*out|temporary failure|network is unreachable|HTTP Error 5\d\d/i.test(message)
+    // Transient DNS resolver failures (systemd-resolved/glibc occasionally
+    // return EAI_NONAME for a moment, especially under concurrent downloads).
+    || /Name or service not known|Temporary failure in name resolution|nodename nor servname provided|No address associated with hostname|getaddrinfo failed|Could not resolve host|EAI_AGAIN|ENOTFOUND/i.test(message);
 }
 
 export function parseYtDlpDownloadProgress(line: string): number | null {

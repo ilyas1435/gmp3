@@ -17,10 +17,12 @@ import {
   type StorageMode,
 } from "../lib/storage-mode";
 import {
+  DEFAULT_ARIA2C_SETTINGS,
   DEFAULT_DOWNLOAD_SETTINGS,
   DEFAULT_FFMPEG_SETTINGS,
   getSiteDownloadTuning,
   MAX_PLAYLIST_CONCURRENCY,
+  type Aria2cSettings,
   type FfmpegSettings,
   type NetworkSettings,
 } from "../lib/download-settings";
@@ -213,6 +215,7 @@ let ffmpegSettings: FfmpegSettings = { ...DEFAULT_FFMPEG_SETTINGS };
 const YOUTUBE_INTER_TRACK_DELAY_MS = 300;
 let aria2cAvailable: boolean | undefined;
 let networkSettings: NetworkSettings = { ...DEFAULT_DOWNLOAD_SETTINGS };
+let aria2cSettings: Aria2cSettings = { ...DEFAULT_ARIA2C_SETTINGS };
 
 export function setFfmpegSettings(settings: FfmpegSettings): void {
   ffmpegSettings = { ...settings };
@@ -228,6 +231,10 @@ export function setFfmpegSettings(settings: FfmpegSettings): void {
     activeFfmpegProcesses++;
     next.resolve();
   }
+}
+
+export function setAria2cSettings(settings: Aria2cSettings): void {
+  aria2cSettings = { ...settings };
 }
 
 // Input-side flags that reduce CPU and log churn. `-analyzeduration` must
@@ -604,13 +611,16 @@ function isAria2cAvailable(): boolean {
 }
 
 function getAria2cArgs(isYoutube: boolean): string[] {
-  if (!isAria2cAvailable()) return [];
-  const { httpConnections } = getSiteDownloadTuning(isYoutube, networkSettings);
+  if (!aria2cSettings.aria2cEnabled || !isAria2cAvailable()) return [];
+  // Split count comes from the user setting (1–16, default 4). Above 4 there
+  // is no measured speed gain and raises the 403 risk on YouTube, so the UI
+  // warns about it; we still honour an explicit higher value.
+  const splits = aria2cSettings.aria2cSplits;
   return [
     "--downloader", "aria2c",
     "--downloader", "dash,m3u8:native",
     "--downloader-args",
-    `aria2c:-c -x${httpConnections} -s${httpConnections} -k1M --file-allocation=none --auto-file-renaming=false --allow-overwrite=true`,
+    `aria2c:-c -x${splits} -s${splits} -k1M --file-allocation=none --auto-file-renaming=false --allow-overwrite=true`,
   ];
 }
 
@@ -1874,8 +1884,9 @@ async function downloadSingle(
   formatSelection: YtDlpFormatSelection = {},
   scope?: string,
 ): Promise<string> {
-  // Match yt-dlp's native YouTube transfer behavior; keep aria2 for other sites.
-  let useAria2c = !isYouTubeUrl(url) && isAria2cAvailable();
+  // Use aria2c for YouTube only when the user explicitly enabled it; by default
+  // yt-dlp's native downloader is used (safest against 403s).
+  let useAria2c = aria2cSettings.aria2cEnabled && isAria2cAvailable();
   let lastError: unknown;
   try {
     return await downloadSingleAttempt(
@@ -2609,11 +2620,14 @@ async function streamYtDlpToMp3Attempt(
 ): Promise<StreamedYtDlpResult> {
   const partialOutput = outputMp3.replace(/\.mp3$/i, ".part.mp3");
   const metaPath = `${partialOutput}.meta`;
+  const rawTemplate = `${partialOutput}.src.%(ext)s`;
   const tuning = getSiteDownloadTuning(true, networkSettings);
   const atempo = buildAtempoChain(job.speed);
-  const ffArgs = [
-    ...ffmpegInputArgs(null),
-    "-i", "pipe:0",
+  // Everything about the encode except the input path is fixed up front. The
+  // input is supplied after yt-dlp finishes so the FFmpeg permit is NOT held
+  // for the whole transfer (that previously capped parallel downloads at
+  // ffmpegConcurrency instead of playlistConcurrency).
+  const ffEncodeArgs = [
     ...ffmpegOutputArgs(),
     ...(atempo ? ["-filter:a", atempo] : []),
     "-ar", job.sampleRate.toString(),
@@ -2639,13 +2653,15 @@ async function streamYtDlpToMp3Attempt(
     "--print-to-file", "before_dl:CODEC:%(acodec)j", metaPath,
     "--print-to-file", "before_dl:ABR:%(abr)j", metaPath,
     "--print-to-file", "before_dl:ASR:%(asr)j", metaPath,
+    // Report the resolved source path so the encode can start without a glob.
+    "--print", "after_move:filepath",
     "-N", String(tuning.fragmentConcurrency),
     "--buffer-size", "1M",
     "--socket-timeout", "15",
     "--retries", "5",
     "--fragment-retries", "5",
     "--newline", "--progress",
-    "-o", "-",
+    "-o", rawTemplate,
     url,
   ];
 
@@ -2653,49 +2669,35 @@ async function streamYtDlpToMp3Attempt(
   safeUnlink(metaPath);
 
   const startedAt = performance.now();
-  let downloadedBytes = 0;
   let ytStderrTail = "";
-  let ffStderrTail = "";
-  let ff: ReturnType<typeof spawn> | undefined;
-  let ytdlp: ReturnType<typeof spawn> | undefined;
-  let transfer: Promise<void> = Promise.resolve();
+  let rawFile = "";
+  let downloadedBytes = 0;
+  let yt: ReturnType<typeof spawn> | undefined;
+
+  const handleLine = (line: string) => {
+    const t = line.trim();
+    if (!t) return;
+    const dest = t.match(/^\[download\]\s+Destination:\s*(.+)$/);
+    if (dest) rawFile = dest[1].trim();
+    const progress = parseYtDlpDownloadProgress(t);
+    if (progress !== null) onProgress?.(progress);
+  };
 
   try {
-    // Acquire the FFmpeg permit before starting the download, so a queued
-    // conversion cannot stall yt-dlp on a full stdout pipe.
-    ff = await spawnFfmpegLimited(jobId, ffArgs, scope);
-    ytdlp = registerProc(jobId, runYtDlp(ytArgs, useCookies ? [] : ["--no-cookies"]), scope);
-    if (!ff.stdin || !ytdlp.stdout) {
-      throw new Error("Streaming pipes are unavailable");
-    }
-    // FFmpeg writes the MP3 to partialOutput itself now; drain (discard)
-    // its stdout so an unexpected write there can never block it.
-    ff.stdout?.resume();
-
-    ytdlp.stdout.on("data", (chunk: Buffer) => { downloadedBytes += chunk.length; });
-    ytdlp.stderr?.on("data", (chunk: Buffer) => {
-      const text = chunk.toString();
-      ytStderrTail = (ytStderrTail + text).slice(-6000);
-      for (const line of text.split(/\r?\n/)) {
-        const progress = parseYtDlpDownloadProgress(line);
-        if (progress !== null) onProgress?.(progress);
-      }
-    });
-    ff.stderr?.on("data", (chunk: Buffer) => {
-      ffStderrTail = (ffStderrTail + chunk.toString()).slice(-4000);
-    });
-
-    const waitForProcess = (
-      proc: ReturnType<typeof spawn>,
-      label: "yt-dlp" | "ffmpeg",
-    ): Promise<void> => new Promise<void>((resolve, reject) => {
+    // Download to a temp source file WITHOUT holding an FFmpeg permit, so the
+    // runConcurrent worker pool can run several downloads in parallel up to
+    // playlistConcurrency. The FFmpeg permit is taken only for the encode.
+    yt = registerProc(jobId, runYtDlp(ytArgs, [...(useCookies ? [] : ["--no-cookies"]), ...getAria2cArgs(true)]), scope);
+    yt.stdout?.on("data", (c: Buffer) => c.toString().split(/\r?\n/).forEach(handleLine));
+    yt.stderr?.on("data", (c: Buffer) => c.toString().split(/\r?\n/).forEach(handleLine));
+    await new Promise<void>((resolve, reject) => {
       let settled = false;
       const finish = (callback: () => void) => {
         if (settled) return;
         settled = true;
         callback();
       };
-      proc.once("close", (code, signal) => {
+      yt!.once("close", (code, signal) => {
         if (activeJobs.get(jobId)?.cancelled) {
           finish(() => reject(new Error("Cancelled")));
           return;
@@ -2704,59 +2706,70 @@ async function streamYtDlpToMp3Attempt(
           finish(resolve);
           return;
         }
-        if (label === "yt-dlp") {
-          const ytLines = ytStderrTail.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
-          // The tail buffer is capped, so its first line may be a mid-line
-          // fragment (e.g. "T_ID:%(format_id)j' to: ...") — drop it.
-          if (ytStderrTail.length >= 6000) ytLines.shift();
-          const detail = lastYtDlpErrorLine(ytLines);
-          // YouTube answered with storyboards only (no media streams): it is
-          // refusing to serve this video without sign-in / bot verification
-          // for the current session or network. Surface that instead of the
-          // bare "Requested format is not available" yt-dlp reports.
-          if (detail && /requested format is not available/i.test(detail) && /only images are available|storyboard/i.test(ytStderrTail)) {
-            finish(() => reject(new Error(
-              "yt-dlp: YouTube returned only storyboards for this video (no downloadable audio). " +
-              "This usually means YouTube requires sign-in/bot verification for this network — " +
-              "add fresh YouTube cookies in Settings → Cookies and make sure \"Use cookies for YouTube\" is enabled, or retry from another network.",
-            )));
-            return;
-          }
-          finish(() => reject(new Error(detail ? `yt-dlp: ${detail}` : `yt-dlp exited with code ${code ?? signal}`)));
+        if (signal) {
+          finish(() => reject(new Error(`yt-dlp terminated by ${signal}`)));
           return;
         }
-        const detail = lastFfmpegErrorLine(ffStderrTail);
-        if (/does not contain any stream|matches no streams|no audio/i.test(ffStderrTail)) {
-          finish(() => reject(new Error("This file has no audio track, so there is nothing to convert to MP3.")));
+        const ytLines = ytStderrTail.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+        // The tail buffer is capped, so its first line may be a mid-line
+        // fragment (e.g. "T_ID:%(format_id)j' to: ...") — drop it.
+        if (ytStderrTail.length >= 6000) ytLines.shift();
+        const detail = lastYtDlpErrorLine(ytLines);
+        // YouTube answered with storyboards only (no media streams): it is
+        // refusing to serve this video without sign-in / bot verification
+        // for the current session or network. Surface that instead of the
+        // bare "Requested format is not available" yt-dlp reports.
+        if (detail && /requested format is not available/i.test(detail) && /only images are available|storyboard/i.test(ytStderrTail)) {
+          finish(() => reject(new Error(
+            "yt-dlp: YouTube returned only storyboards for this video (no downloadable audio). " +
+            "This usually means YouTube requires sign-in/bot verification for this network — " +
+            "add fresh YouTube cookies in Settings → Cookies and make sure \"Use cookies for YouTube\" is enabled, or retry from another network.",
+          )));
           return;
         }
-        // ffmpeg exits 255 with an empty stderr when it receives SIGTERM;
-        // say so instead of leaving a bare, mysterious code.
-        const bare = code === 255 && !detail
-          ? "ffmpeg exited with code 255 (terminated — killed or input ended early)"
-          : `ffmpeg exited with code ${code ?? signal}`;
-        finish(() => reject(new Error(detail ? `ffmpeg exited with code ${code ?? signal}: ${detail}` : bare)));
+        finish(() => reject(new Error(detail ? `yt-dlp: ${detail}` : `yt-dlp exited with code ${code ?? signal}`)));
       });
-      proc.once("error", (error) => finish(() => reject(error)));
+      yt!.once("error", (error) => finish(() => reject(error)));
     });
 
-    let pipelineError: unknown;
-    transfer = pipeline(ytdlp.stdout, ff.stdin).catch((error) => { pipelineError ??= error; });
+    if (!rawFile || !existsSync(rawFile)) throw new Error("yt-dlp produced no source file for conversion");
+    downloadedBytes = statSync(rawFile).size;
 
-    let processError: unknown;
+    // Encode now; the FFmpeg permit is held for the conversion only, not the
+    // download, so several tracks can download at once.
+    const ffArgs = [
+      ...ffmpegInputArgs(null),
+      "-i", rawFile,
+      ...ffEncodeArgs,
+    ];
+    const ff = await spawnFfmpegLimited(jobId, ffArgs, scope);
     try {
-      await Promise.all([waitForProcess(ytdlp, "yt-dlp"), waitForProcess(ff, "ffmpeg")]);
-    } catch (error) {
-      processError = error;
+      await new Promise<void>((resolve, reject) => {
+        let ffStderrTail = "";
+        ff.stderr?.on("data", (chunk: Buffer) => {
+          ffStderrTail = (ffStderrTail + chunk.toString()).slice(-4000);
+        });
+        ff.on("close", (code, signal) => {
+          if (activeJobs.get(jobId)?.cancelled) { reject(new Error("Cancelled")); return; }
+          if (code === 0) { resolve(); return; }
+          const detail = lastFfmpegErrorLine(ffStderrTail);
+          if (/does not contain any stream|matches no streams|no audio/i.test(ffStderrTail)) {
+            reject(new Error("This file has no audio track, so there is nothing to convert to MP3."));
+            return;
+          }
+          // ffmpeg exits 255 with an empty stderr when it receives SIGTERM;
+          // say so instead of leaving a bare, mysterious code.
+          const bare = code === 255 && !detail
+            ? "ffmpeg exited with code 255 (terminated — killed or input ended early)"
+            : `ffmpeg exited with code ${code ?? signal}`;
+          reject(new Error(detail ? `${bare}: ${detail}` : bare));
+        });
+        ff.on("error", reject);
+      });
+    } finally {
+      // spawnFfmpegLimited releases the permit when ffmpeg closes.
     }
-    if (processError) {
-      try { ytdlp.kill("SIGTERM"); } catch { /* already gone */ }
-      try { ff.kill("SIGTERM"); } catch { /* already gone */ }
-      await Promise.allSettled([transfer]);
-      throw processError;
-    }
-    await transfer;
-    if (pipelineError) throw pipelineError;
+
     if (!isNonEmptyFile(partialOutput)) throw new Error("FFmpeg produced an empty MP3 stream");
 
     const metadata = parseStreamMetadata(metaPath);
@@ -2765,10 +2778,11 @@ async function streamYtDlpToMp3Attempt(
       sourceFormat.bitrateKbps = toKbps((downloadedBytes * 8) / metadata.duration / 1000);
     }
     renameSync(partialOutput, outputMp3);
+    safeUnlink(rawFile);
 
     // eslint-disable-next-line no-console
     console.log(
-      `[timing] yt-dlp stream to ffmpeg job=${jobId} seconds=${((performance.now() - startedAt) / 1000).toFixed(3)} inputBytes=${downloadedBytes} outputPath=${outputMp3}`,
+      `[timing] yt-dlp download then ffmpeg job=${jobId} seconds=${((performance.now() - startedAt) / 1000).toFixed(3)} inputBytes=${downloadedBytes} outputPath=${outputMp3}`,
     );
     return {
       title: metadata.title,
@@ -2776,14 +2790,12 @@ async function streamYtDlpToMp3Attempt(
       ...(Object.keys(sourceFormat).length > 0 ? { sourceFormat } : {}),
     };
   } catch (error) {
-    try { ytdlp?.kill("SIGTERM"); } catch { /* already gone */ }
-    try { ff?.kill("SIGTERM"); } catch { /* already gone */ }
-    // Let the pipe close before a cookie retry reuses the same paths.
-    await Promise.allSettled([transfer]);
+    try { yt?.kill("SIGTERM"); } catch { /* already gone */ }
     safeUnlink(partialOutput);
+    safeUnlink(rawFile);
     // eslint-disable-next-line no-console
     console.log(
-      `[timing] yt-dlp stream to ffmpeg failed job=${jobId} seconds=${((performance.now() - startedAt) / 1000).toFixed(3)} error=${error instanceof Error ? error.message : String(error)}`,
+      `[timing] yt-dlp download then ffmpeg failed job=${jobId} seconds=${((performance.now() - startedAt) / 1000).toFixed(3)} error=${error instanceof Error ? error.message : String(error)}`,
     );
     throw error;
   } finally {
@@ -2824,12 +2836,40 @@ export async function streamYtDlpToMp3(
     /requested format is not available/i.test(message);
 
   // One attempt at (format, cookies). The attempts list already contains the
-  // generic-audio fallback as a separate entry, so no internal fallback here.
+  // generic-audio fallback as a separate entry, so no internal format fallback
+  // here. Transient network/DNS failures are retried with backoff because a
+  // resolver blip (e.g. "Name or service not known") can hit every concurrent
+  // playlist track at once and otherwise fail the whole track immediately.
+  const STREAM_NETWORK_ATTEMPTS = 4;
   const tryFormat = async (
     format: string,
     useCookies: boolean,
-  ): Promise<StreamedYtDlpResult> =>
-    streamYtDlpToMp3Attempt(jobId, url, outputMp3, job, format, onProgress, useCookies, scope);
+  ): Promise<StreamedYtDlpResult> => {
+    let lastError: unknown;
+    for (let attempt = 1; attempt <= STREAM_NETWORK_ATTEMPTS; attempt++) {
+      try {
+        return await streamYtDlpToMp3Attempt(
+          jobId, url, outputMp3, job, format, onProgress, useCookies, scope,
+        );
+      } catch (error) {
+        lastError = error;
+        throwIfCancelled(error);
+        const message = error instanceof Error ? error.message : String(error);
+        if (activeJobs.get(jobId)?.cancelled) throw new Error("Cancelled");
+        if (attempt === STREAM_NETWORK_ATTEMPTS || !isYtDlpRecoverableNetworkError(message)) {
+          throw error;
+        }
+        const delayMs = Math.min(2000 * attempt, 8000);
+        logger.warn(
+          { jobId, format, useCookies, attempt, retries: STREAM_NETWORK_ATTEMPTS, delayMs, err: message },
+          "YouTube stream hit a transient network error; retrying",
+        );
+        await new Promise((resolve) => setTimeout(resolve, delayMs));
+        if (activeJobs.get(jobId)?.cancelled) throw new Error("Cancelled");
+      }
+    }
+    throw lastError;
+  };
 
   // Ordered attempts. When cookies are configured we go straight to cookies: no
   // wasted anonymous attempt that just hits the bot wall.

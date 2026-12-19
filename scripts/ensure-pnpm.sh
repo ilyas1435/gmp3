@@ -29,7 +29,7 @@ find_pnpm() {
 PNPM_SOURCE="$(find_pnpm || true)"
 if [[ -z "$PNPM_SOURCE" ]]; then
   if ! command -v npm >/dev/null 2>&1; then
-    echo "npm is required to install pnpm 10.26.1 into persistent Cloud Shell storage." >&2
+    echo "npm is required to install pnpm 10.26.1 into ~/.local." >&2
     exit 1
   fi
   if [[ -L "$PNPM_BIN" ]] && ! pnpm_is_10_26_1 "$PNPM_BIN"; then

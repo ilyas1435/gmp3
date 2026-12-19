@@ -40,6 +40,9 @@ case "$command" in
   update-yt-dlp)
     exec bash artifacts/api-server/update-yt-dlp.sh
     ;;
+  doctor)
+    exec bash "$SCRIPT_DIR/scripts/doctor.sh"
+    ;;
   logs|verbose)
     ensure_pnpm
     exec pnpm start:verbose
@@ -49,12 +52,13 @@ case "$command" in
     ;;
   help|-h|--help)
     cat <<'HELP'
-Usage: gmp3 [install|start|dev|update|update-yt-dlp|logs|version]
+Usage: gmp3 [install|start|dev|update|update-yt-dlp|doctor|logs|version]
   install  Install prerequisites and the gmp3 command shortcut
   start    Build the UI once and serve it + the API (fast production mode)
   dev      Start development mode (Vite dev server + API, hot reload)
   update   Update from GitHub and clean generated files
   update-yt-dlp  Install the latest yt-dlp build
+  doctor    Check Node/pnpm/ffmpeg/aria2/Python/unzip and report problems
   logs     Start production mode with GET/POST request logs enabled
   version  Print the installed version
 
