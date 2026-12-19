@@ -2682,7 +2682,15 @@ async function streamYtDlpToMp3Attempt(
     const t = line.trim();
     if (!t) return;
     const dest = t.match(/^\[download\]\s+Destination:\s*(.+)$/);
-    if (dest) rawFile = dest[1].trim();
+    if (dest) {
+      rawFile = dest[1].trim();
+    } else if (!rawFile && t.startsWith("/") && (existsSync(t) || /\.[a-z0-9]{1,5}$/i.test(t))) {
+      // yt-dlp's `--print after_move:filepath` prints the resolved source path
+      // as a bare absolute line. aria2c does not print a `[download]
+      // Destination:` line, so without this the app would think a successful
+      // aria2c download produced no file and abort the conversion.
+      rawFile = t;
+    }
     const progress = parseYtDlpDownloadProgress(t);
     if (progress !== null) onProgress?.(progress);
   };
@@ -2736,7 +2744,10 @@ async function streamYtDlpToMp3Attempt(
       yt!.once("error", (error) => finish(() => reject(error)));
     });
 
-    if (!rawFile || !existsSync(rawFile)) throw new Error("yt-dlp produced no source file for conversion");
+    if (!rawFile || !existsSync(rawFile)) {
+      const tail = ytStderrTail.trim().split(/\r?\n/).filter(Boolean).slice(-3).join(" ");
+      throw new Error(`yt-dlp produced no source file for conversion${tail ? ` (${tail})` : ""}`);
+    }
     downloadedBytes = statSync(rawFile).size;
 
     // Encode now; the FFmpeg permit is held for the conversion only, not the
