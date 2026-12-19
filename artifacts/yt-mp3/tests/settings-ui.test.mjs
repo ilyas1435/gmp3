@@ -217,7 +217,11 @@ test("FFmpeg CPU limits live in their own Performance tab without the removed th
   assert.match(performanceSettingsSource, /data-testid="select-ffmpeg-compression-level"/);
   assert.match(performanceSettingsSource, /data-testid="select-ffmpeg-concurrency"/);
   assert.match(performanceSettingsSource, /data-testid="switch-ffmpeg-low-cpu-mode"/);
-  assert.match(performanceSettingsSource, /const DEFAULT_VALUES[\s\S]*?ffmpegCompressionLevel: 0[\s\S]*?ffmpegConcurrency: 2/);
+  assert.match(performanceSettingsSource, /const DEFAULT_VALUES[\s\S]*?ffmpegCompressionLevel: 9[\s\S]*?ffmpegConcurrency: 2/);
+  assert.match(performanceSettingsSource, /level === 9 \? "fastest" : level === 0 \? "slowest \/ best quality"/);
+  assert.match(performanceSettingsSource, /0 = slowest \/ best quality, 9 = fastest/);
+  assert.match(summaryPanelSource, /0 = slowest\/best quality, 9 = fastest/);
+  assert.match(summaryPanelSource, /ffmpegCompressionLevel \?\? 9/);
   assert.match(performanceSettingsSource, /single-threaded/i);
   assert.match(performanceSettingsSource, /saveMutation\.mutate\([\s\S]*?data: submitted/);
 });

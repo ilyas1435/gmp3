@@ -10,7 +10,11 @@ export function isYtDlpRecoverableNetworkError(message: string): boolean {
     || /RemoteDisconnected|remote end closed connection|Connection aborted|Connection reset by peer|timed?\s*out|temporary failure|network is unreachable|HTTP Error 5\d\d/i.test(message)
     // Transient DNS resolver failures (systemd-resolved/glibc occasionally
     // return EAI_NONAME for a moment, especially under concurrent downloads).
-    || /Name or service not known|Temporary failure in name resolution|nodename nor servname provided|No address associated with hostname|getaddrinfo failed|Could not resolve host|EAI_AGAIN|ENOTFOUND/i.test(message);
+    || /Name or service not known|Temporary failure in name resolution|nodename nor servname provided|No address associated with hostname|getaddrinfo failed|Could not resolve host|EAI_AGAIN|ENOTFOUND/i.test(message)
+    // aria2c's c-ares resolver can fail transiently under parallel downloads
+    // (observed exit 19 / "Domain name not found" while system DNS works).
+    || /aria2c exited with code (?:19|6|2|29)\b/i.test(message)
+    || /Name resolution\b.*failed|Domain name not found/i.test(message);
 }
 
 export function parseYtDlpDownloadProgress(line: string): number | null {

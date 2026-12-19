@@ -47,7 +47,7 @@ export function recommendSettings(machine: MachineInfo): RecommendedSettings {
 
   const playlistConcurrency = clamp(Math.min(byCores, byRamTracks), 1, MAX_PLAYLIST_CONCURRENCY);
   const ffmpegConcurrency = clamp(Math.min(byCores, byRamConversions), 1, MAX_FFMPEG_CONCURRENCY);
-  const ffmpegCompressionLevel = 0;
+  const ffmpegCompressionLevel = 9; // Fastest libmp3lame algorithm quality
   const ffmpegLowCpuMode = cores <= 2 || ramMB < 2048;
   const aria2cEnabled = cores >= 2 && ramMB >= 2048;
   const aria2cSplits = 4;
@@ -68,7 +68,7 @@ export function recommendSettings(machine: MachineInfo): RecommendedSettings {
   const conversionBudget = ffmpegConcurrency >= byCores
     ? "one per core"
     : `RAM-limited to ${ffmpegConcurrency} (${CONVERSION_RAM_MB} MB each)`;
-  const rationale = `${cores} CPU core(s) and ${ramGB.toFixed(1)} GB RAM → ${playlistConcurrency} parallel playlist downloads, ${ffmpegConcurrency} concurrent MP3 conversions (${conversionBudget}; libmp3lame is single-threaded), compression level ${ffmpegCompressionLevel}, Low-CPU mode ${ffmpegLowCpuMode ? "on" : "off"}.`;
+  const rationale = `${cores} CPU core(s) and ${ramGB.toFixed(1)} GB RAM → ${playlistConcurrency} parallel playlist downloads, ${ffmpegConcurrency} concurrent MP3 conversions (${conversionBudget}; libmp3lame is single-threaded), compression level ${ffmpegCompressionLevel} (fastest), Low-CPU mode ${ffmpegLowCpuMode ? "on" : "off"}.`;
 
   const notes: string[] = [];
   if (aria2cEnabled) notes.push("aria2c on with 4 splits — the useful maximum; more adds no speed and raises 403 risk.");

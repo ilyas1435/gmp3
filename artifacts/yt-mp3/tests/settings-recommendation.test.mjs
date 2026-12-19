@@ -6,7 +6,7 @@ test("16-core / 12 GB host recommendation maximizes CPU and RAM safely", () => {
   const { values, rationale, notes } = recommendSettings({ cpuCount: 16, totalMemoryMB: 11951 });
   assert.equal(values.ffmpegConcurrency, 16);
   assert.equal(values.playlistConcurrency, 7);
-  assert.equal(values.ffmpegCompressionLevel, 0);
+  assert.equal(values.ffmpegCompressionLevel, 9);
   assert.equal(values.ffmpegLowCpuMode, false);
   assert.equal(values.aria2cEnabled, true);
   assert.equal(values.aria2cSplits, 4);
@@ -35,7 +35,7 @@ test("two-core / 2 GB host stays low-CPU with limited parallelism", () => {
   const { values } = recommendSettings({ cpuCount: 2, totalMemoryMB: 2048 });
   assert.equal(values.ffmpegConcurrency, 2);
   assert.equal(values.playlistConcurrency, 2);
-  assert.equal(values.ffmpegCompressionLevel, 0);
+  assert.equal(values.ffmpegCompressionLevel, 9);
   assert.equal(values.ffmpegLowCpuMode, true);
   assert.equal(values.aria2cEnabled, true);
   assert.equal(values.aria2cSplits, 4);
@@ -49,7 +49,7 @@ test("single-core / 1 GB host disables aria2c and stays single-job", () => {
   const { values } = recommendSettings({ cpuCount: 1, totalMemoryMB: 1024 });
   assert.equal(values.ffmpegConcurrency, 1);
   assert.equal(values.playlistConcurrency, 1);
-  assert.equal(values.ffmpegCompressionLevel, 0);
+  assert.equal(values.ffmpegCompressionLevel, 9);
   assert.equal(values.ffmpegLowCpuMode, true);
   assert.equal(values.aria2cEnabled, false);
   assert.equal(values.aria2cSplits, 4);
@@ -69,7 +69,7 @@ test("missing or invalid machine values fall back safely", () => {
     assert.equal(Number.isFinite(values.playlistConcurrency), true);
     assert.ok(values.ffmpegConcurrency >= 1 && values.ffmpegConcurrency <= 16);
     assert.ok(values.playlistConcurrency >= 1 && values.playlistConcurrency <= 7);
-    assert.equal(values.ffmpegCompressionLevel, 0);
+    assert.equal(values.ffmpegCompressionLevel, 9);
     assert.equal("ffmpegThreads" in values, false);
     assert.doesNotMatch(rationale, /NaN|undefined/);
   }

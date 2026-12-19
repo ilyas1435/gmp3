@@ -75,19 +75,19 @@ const fields: { key: SettingKey; label: string; detail: string; testId: string }
   {
     key: "youtubeFragmentConcurrency",
     label: "Fragment concurrency",
-    detail: "Parallel fragments (-N) for YouTube streams",
+    detail: "Parallel fragments (-N) for fragmented/HLS/live YouTube streams; normal audio is one file",
     testId: "input-youtube-fragment-concurrency",
   },
   {
     key: "otherFragmentConcurrency",
     label: "Fragment concurrency",
-    detail: "Parallel fragments (-N) for other sites",
+    detail: "Parallel fragments (-N) for fragmented/HLS streams on other sites",
     testId: "input-other-fragment-concurrency",
   },
   {
     key: "otherHttpConnections",
     label: "HTTP connections (aria2c)",
-    detail: "Splits for Archive.org/direct downloads (aria2c -x/-s)",
+    detail: "aria2c -x/-s splits for Archive.org and direct downloads (not YouTube)",
     testId: "input-other-http-connections",
   },
 ];

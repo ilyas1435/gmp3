@@ -5,8 +5,8 @@ import { readFileSync } from "node:fs";
 const source = readFileSync(new URL("../src/routes/conversions.ts", import.meta.url), "utf8");
 
 test("archive downloads use aria2c with parallel range connections", () => {
-  assert.match(source, /function downloadArchiveWithAria2c\(/);
-  assert.match(source, /getSiteDownloadTuning\(false, networkSettings\)/);
+  assert.match(source, /function runAria2cDownload\(/);
+  assert.match(source, /const httpConnections = networkSettings\.otherHttpConnections;/);
   assert.match(source, /`-x\$\{httpConnections\}`/);
   assert.match(source, /`-s\$\{httpConnections\}`/);
   assert.match(source, /"--file-allocation=none"/);

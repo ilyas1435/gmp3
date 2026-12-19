@@ -13,7 +13,7 @@ type PerformanceValues = {
 type SettingsSnapshot = NonNullable<ReturnType<typeof useSettings>["data"]>;
 
 const DEFAULT_VALUES: PerformanceValues = {
-  ffmpegCompressionLevel: 0,
+  ffmpegCompressionLevel: 9,
   ffmpegConcurrency: 2,
   ffmpegLowCpuMode: true,
   aria2cEnabled: false,
@@ -130,8 +130,8 @@ export function PerformanceSettingsPanel() {
         </div>
         <h2 className="text-lg font-bold tracking-tight">FFmpeg CPU limits</h2>
         <p className="text-xs leading-4 text-muted-foreground">
-          The converter defaults to the lightest workload for a two-core Cloud Shell: fastest compression and
-          two conversion jobs at a time. MP3 encoding with libmp3lame is single-threaded, so
+          The converter defaults to the lightest workload for a two-core Cloud Shell: fastest compression (level 9)
+          and two conversion jobs at a time. MP3 encoding with libmp3lame is single-threaded, so
           <span className="font-mono text-xs font-medium">Concurrent conversions</span> (up to 16) is where extra CPU
           cores are actually used. On a low-CPU host keep it low (1–4) and leave Low-CPU FFmpeg mode on so downloads
           and the API are not starved.
@@ -167,14 +167,15 @@ export function PerformanceSettingsPanel() {
               >
                 {Array.from({ length: 10 }, (_, level) => (
                   <option key={level} value={level}>
-                    {level} — {level === 0 ? "fastest" : level === 9 ? "smallest" : "balanced"}
+                    {level} — {level === 9 ? "fastest" : level === 0 ? "slowest / best quality" : "balanced"}
                   </option>
                 ))}
               </select>
               <ChevronDown className="pointer-events-none absolute right-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
             </span>
             <span className="block text-[10px] leading-4 text-muted-foreground">
-              Level 0 encodes fastest and produces slightly larger files. The bitrate still controls quality.
+              LAME compression level: 0 = slowest / best quality, 9 = fastest. Bitrate and VBR quality
+              control file size and perceived audio quality more than this level.
             </span>
           </label>
 
@@ -206,9 +207,9 @@ export function PerformanceSettingsPanel() {
             <span className="block text-xs font-semibold">Low-CPU FFmpeg mode</span>
             <div className="flex items-center justify-between gap-3 rounded-lg border border-border/60 bg-muted/30 px-3 py-2">
               <p className="min-w-0 text-[10px] leading-4 text-muted-foreground">
-                Adds <code className="font-mono">-nostats</code>, <code className="font-mono">-loglevel error</code>,{" "}
-                <code className="font-mono">-analyzeduration 1000000</code>, <code className="font-mono">-vn</code>,{" "}
-                <code className="font-mono">-sn</code> and <code className="font-mono">-dn</code>.
+                Adds <code className="font-mono">-nostats</code>, <code className="font-mono">-loglevel error</code> and{" "}
+                <code className="font-mono">-analyzeduration 1000000</code>. Audio-only{" "}
+                <code className="font-mono">-vn -sn -dn</code> are always applied.
               </p>
               <button
                 type="button"

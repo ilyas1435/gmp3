@@ -49,26 +49,32 @@ test("YouTube uses one native smallest-audio attempt without guest or larger-sou
   assert.match(buildYouTubeAudioFormat("original"), /^139\/140\//);
 });
 
-test("YouTube audio streams from yt-dlp into ffmpeg without a source temp file", () => {
+test("YouTube audio downloads to a temp source, then encodes from a seekable file", () => {
   const source = readFileSync(new URL("../src/routes/conversions.ts", import.meta.url), "utf8");
   const start = source.indexOf("async function streamYtDlpToMp3Attempt(");
-  const end = source.indexOf("const ARCHIVE_MEDIA_EXTS", start);
+  const end = source.indexOf("// ─── Archive URL detection", start);
   assert.ok(start >= 0 && end > start);
   const block = source.slice(start, end);
-  assert.match(block, /"-o", "-"/);
-  assert.match(block, /"-i", "pipe:0"/);
+  assert.match(block, /const rawTemplate = `\$\{partialOutput\}\.src\.%\(ext\)s`/);
+  assert.match(block, /"-o", rawTemplate/);
+  assert.match(block, /"-i", rawFile/);
   // The MP3 must go to the seekable .part file, never to a pipe: a pipe
   // can't seek back, so the muxer never writes the Xing header and
   // players that don't rescan the file (stock phone players) can't seek.
   assert.match(block, /"-y", partialOutput/);
   assert.doesNotMatch(block, /"pipe:1"/);
+  assert.doesNotMatch(block, /"pipe:0"/);
+  assert.doesNotMatch(block, /"-o", "-"/);
   assert.doesNotMatch(block, /pipeline\(ff\.stdout/);
+  assert.match(block, /spawnFfmpegLimited\(jobId, ffArgs, scope\)/);
+  assert.match(block, /safeUnlink\(rawFile\)/);
   // Try anonymously first (139 is hidden when an account session is used),
   // then retry with cookies only when the video needs a signed-in session.
   assert.match(block, /"--no-cookies"/);
   assert.match(block, /shouldRetryYouTubeWithCookies/);
-  assert.match(block, /onProgress, false, scope\)/);
-  assert.match(block, /onProgress, true, scope\)/);
+  assert.match(block, /canUseCookies[\s\S]*?\{ format: audioFormat, useCookies: true \}[\s\S]*?\{ format: fallbackFormat, useCookies: true \}/);
+  assert.match(block, /:\s*\[[\s\S]*?\{ format: audioFormat, useCookies: false \}[\s\S]*?\{ format: fallbackFormat, useCookies: false \}/);
+  assert.match(block, /onProgress, useCookies, scope/);
 });
 
 test("size-first sorting picks tiny audio rather than a larger high-quality stream", () => {

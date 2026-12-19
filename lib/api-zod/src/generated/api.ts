@@ -298,9 +298,9 @@ export const GetSettingsResponse = zod.object({
     .number()
     .min(0)
     .max(9)
-    .default(0)
+    .default(9)
     .describe(
-      "libmp3lame compression level. 0 is fastest, 9 is slowest and smallest.",
+      "libmp3lame algorithm quality/compression level. 0 is slowest and best quality; 9 is fastest. Bitrate/VBR controls size and perceptual quality.",
     ),
   ffmpegConcurrency: zod
     .number()
@@ -474,7 +474,7 @@ export const UpdateSettingsBody = zod.object({
     .max(9)
     .optional()
     .describe(
-      "libmp3lame compression level. 0 is fastest, 9 is slowest and smallest.",
+      "libmp3lame algorithm quality/compression level. 0 is slowest and best quality; 9 is fastest. Bitrate/VBR controls size and perceptual quality.",
     ),
   ffmpegConcurrency: zod
     .number()
@@ -662,9 +662,9 @@ export const UpdateSettingsResponse = zod.object({
     .number()
     .min(0)
     .max(9)
-    .default(0)
+    .default(9)
     .describe(
-      "libmp3lame compression level. 0 is fastest, 9 is slowest and smallest.",
+      "libmp3lame algorithm quality/compression level. 0 is slowest and best quality; 9 is fastest. Bitrate/VBR controls size and perceptual quality.",
     ),
   ffmpegConcurrency: zod
     .number()

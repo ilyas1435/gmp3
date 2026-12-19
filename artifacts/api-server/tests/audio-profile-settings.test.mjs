@@ -129,7 +129,7 @@ test("FFmpeg performance defaults are low-CPU, exclude removed threads and persi
   const defaults = await request("GET");
   assert.equal(defaults.status, 200);
   assert.equal("ffmpegThreads" in defaults.body, false);
-  assert.equal(defaults.body.ffmpegCompressionLevel, 0);
+  assert.equal(defaults.body.ffmpegCompressionLevel, 9);
   assert.equal(defaults.body.ffmpegConcurrency, 2);
   assert.equal(defaults.body.ffmpegLowCpuMode, true);
 

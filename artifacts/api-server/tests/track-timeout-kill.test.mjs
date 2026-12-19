@@ -20,7 +20,7 @@ test("the streaming download registers both children under the track scope", () 
   assert.ok(start >= 0 && end > start);
   const block = source.slice(start, end);
   assert.match(block, /spawnFfmpegLimited\(jobId, ffArgs, scope\)/);
-  assert.match(block, /registerProc\(jobId, runYtDlp\(ytArgs,[^)]*\), scope\)/);
+  assert.match(block, /yt = registerProc\(jobId, runYtDlp\(ytArgs,[\s\S]*?\), scope\);/);
 });
 
 test("timeouts wrap each attempt individually so a stalled attempt can be retried", () => {

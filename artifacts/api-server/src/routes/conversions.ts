@@ -625,7 +625,10 @@ function getAria2cArgs(isYoutube: boolean): string[] {
     "--downloader", "aria2c",
     "--downloader", "dash,m3u8:native",
     "--downloader-args",
-    `aria2c:-c -x${splits} -s${splits} -k1M --file-allocation=none --auto-file-renaming=false --allow-overwrite=true`,
+    // aria2c's c-ares async resolver intermittently rejects googlevideo
+    // hostnames under parallel downloads (exit 19 / "Domain name not found");
+    // the system resolver is reliable here.
+    `aria2c:-c -x${splits} -s${splits} -k1M --async-dns=false --file-allocation=none --auto-file-renaming=false --allow-overwrite=true`,
   ];
 }
 
@@ -1134,6 +1137,8 @@ function runAria2cDownload(
     "--max-tries=5",
     "--retry-wait=2",
     "--connect-timeout=30",
+    // Avoid aria2c's flaky async c-ares lookup under concurrent downloads.
+    "--async-dns=false",
     ...(options.checksumMd5 ? [`--checksum=md5=${options.checksumMd5}`] : []),
     "-d", dirname(targetPath),
     "-o", basename(targetPath),
@@ -2606,12 +2611,13 @@ function lastFfmpegErrorLine(stderrTail: string): string {
 }
 
 /**
- * Download a single YouTube audio stream and encode it at the same time:
- * yt-dlp stdout -> ffmpeg stdin, with ffmpeg writing `.part.mp3` itself.
- * No intermediate source media file is ever written, so the download and
- * the MP3 encoder overlap instead of competing for disk I/O. The output
- * must be a seekable file (never a pipe) so the MP3 muxer can seek back
- * at the trailer and write the Xing header — see the ffArgs comment.
+ * Download a single YouTube audio source with yt-dlp to a temporary file,
+ * then encode that file to MP3 with FFmpeg. This is not a live pipe: the
+ * download and encode are separate stages, which lets the FFmpeg permit be
+ * acquired only for the encode so downloads can run up to playlistConcurrency.
+ * The final MP3 output must be a seekable file (never a pipe) so the MP3 muxer
+ * can seek back at the trailer and write the Xing header — see ffEncodeArgs.
+ * The temporary source file is deleted after encoding.
  */
 async function streamYtDlpToMp3Attempt(
   jobId: number,
@@ -2702,7 +2708,11 @@ async function streamYtDlpToMp3Attempt(
     // playlistConcurrency. The FFmpeg permit is taken only for the encode.
     yt = registerProc(jobId, runYtDlp(ytArgs, [...(useCookies ? [] : ["--no-cookies"]), ...getAria2cArgs(true)]), scope);
     yt.stdout?.on("data", (c: Buffer) => c.toString().split(/\r?\n/).forEach(handleLine));
-    yt.stderr?.on("data", (c: Buffer) => c.toString().split(/\r?\n/).forEach(handleLine));
+    yt.stderr?.on("data", (c: Buffer) => {
+      const text = c.toString();
+      ytStderrTail = (ytStderrTail + text).slice(-6000);
+      text.split(/\r?\n/).forEach(handleLine);
+    });
     await new Promise<void>((resolve, reject) => {
       let settled = false;
       const finish = (callback: () => void) => {
@@ -2740,6 +2750,10 @@ async function streamYtDlpToMp3Attempt(
           )));
           return;
         }
+        logger.warn(
+          { jobId, url, code, signal, detail, stderrTail: ytStderrTail.slice(-500) },
+          "yt-dlp stream attempt failed",
+        );
         finish(() => reject(new Error(detail ? `yt-dlp: ${detail}` : `yt-dlp exited with code ${code ?? signal}`)));
       });
       yt!.once("error", (error) => finish(() => reject(error)));
@@ -3849,7 +3863,7 @@ async function runConversionNow(jobId: number, downloadServer = "auto", audioLan
 
       // Fallback / direct path: yt-dlp
       await db.update(conversionsTable)
-        .set({ statusLabel: isYouTubeUrl(sourceUrl) ? "Streaming & converting..." : "Fetching video info..." })
+        .set({ statusLabel: isYouTubeUrl(sourceUrl) ? "Downloading & converting..." : "Fetching video info..." })
         .where(eq(conversionsTable.id, jobId));
 
       let finalMp3: string;
@@ -3857,7 +3871,8 @@ async function runConversionNow(jobId: number, downloadServer = "auto", audioLan
       let fetchedTitle = "";
       let rawFile = "";
       if (isYouTubeUrl(sourceUrl)) {
-        // Download and encode in one pipe; the source never touches disk.
+        // yt-dlp downloads a temporary source file first, then FFmpeg encodes
+        // it and the temp source is removed.
         const streamTemp = join(jobUploadsDir(job), `${jobId}_stream.mp3`);
         const streamed = await streamYtDlpToMp3(
           jobId,
@@ -3867,7 +3882,7 @@ async function runConversionNow(jobId: number, downloadServer = "auto", audioLan
           buildYouTubeAudioFormat(audioLanguage ?? "original"),
           (pct) => {
             db.update(conversionsTable)
-              .set({ statusLabel: `Streaming & converting... ${Math.round(pct)}%`, progress: Math.round(5 + pct * 0.9) })
+              .set({ statusLabel: `Downloading & converting... ${Math.round(pct)}%`, progress: Math.round(5 + pct * 0.9) })
               .where(eq(conversionsTable.id, jobId))
               .coalesce(`conversion:${jobId}`)
               .catch(() => {});

@@ -23,12 +23,14 @@ export const DEFAULT_ARCHIVE_UPLOAD_MODE = "normal" as const;
 // Cloud Shell instances used by this app can have as few as two weak vCPUs.
 // MP3 encoding with libmp3lame is single-threaded, so real CPU parallelism
 // comes from running separate FFmpeg conversions at once (`ffmpegConcurrency`).
-// These defaults keep the fastest compression level and allow only two FFmpeg
-// processes at once. On a powerful host the user can raise ffmpegConcurrency
-// (up to 16) in Settings → Performance; on a low-CPU host the defaults stay
-// light so conversions never starve downloads or the API.
+// LAME's compression level 9 is fastest (0 is slowest/best algorithm quality;
+// bitrate/VBR controls file size and perceived quality). These defaults keep
+// the fastest compression level and allow only two FFmpeg processes at once.
+// On a powerful host the user can raise ffmpegConcurrency (up to 16) in
+// Settings → Performance; on a low-CPU host the defaults stay light so
+// conversions never starve downloads or the API.
 export const DEFAULT_FFMPEG_SETTINGS = {
-  ffmpegCompressionLevel: 0,
+  ffmpegCompressionLevel: 9,
   ffmpegConcurrency: 2,
   ffmpegLowCpuMode: true,
 } as const;

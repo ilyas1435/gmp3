@@ -86,9 +86,53 @@ test("recognizes transient DNS failures as recoverable network errors", () => {
     "Temporary failure in name resolution",
     "getaddrinfo failed",
     "Could not resolve host: www.youtube.com",
+    // aria2c exits 19 (and a few related codes) on transient name resolution
+    // failures under parallel downloads.
+    "ERROR: aria2c exited with code 19",
+    "ERROR: aria2c exited with code 6",
+    "ERROR: aria2c exited with code 2",
+    "ERROR: aria2c exited with code 29",
+    "Name resolution for rr4---sn-2oh0j5-5w.googlevideo.com failed: Domain name not found",
   ]) {
     assert.equal(isYtDlpRecoverableNetworkError(message), true, message);
   }
+  for (const message of [
+    "ERROR: aria2c exited with code 1",
+    "HTTP Error 403: Forbidden",
+    "Requested format is not available",
+  ]) {
+    assert.equal(isYtDlpRecoverableNetworkError(message), false, message);
+  }
+});
+
+test("aria2c args disable its flaky async resolver for both download paths", () => {
+  const source = readFileSync(new URL("../src/routes/conversions.ts", import.meta.url), "utf8");
+  const getArgsStart = source.indexOf("function getAria2cArgs(");
+  const getArgsEnd = source.indexOf("// Older saved settings", getArgsStart);
+  const getArgsBlock = source.slice(getArgsStart, getArgsEnd);
+  assert.match(getArgsBlock, /--async-dns=false/);
+
+  const runStart = source.indexOf("function runAria2cDownload(");
+  const runEnd = source.indexOf("async function downloadArchiveOrgFile(", runStart);
+  const runBlock = source.slice(runStart, runEnd);
+  assert.match(runBlock, /"--async-dns=false"/);
+});
+
+test("streaming attempt keeps yt-dlp stderr detail so network retries can work", () => {
+  const source = readFileSync(new URL("../src/routes/conversions.ts", import.meta.url), "utf8");
+  const start = source.indexOf("async function streamYtDlpToMp3Attempt(");
+  const end = source.indexOf("function shouldRetryYouTubeWithCookies(", start);
+  const block = source.slice(start, end);
+  assert.match(block, /yt\.stderr\?\.on\("data",[\s\S]*?ytStderrTail\s*=\s*\(ytStderrTail\s*\+\s*text\)\.slice\(-6000\)/);
+  assert.match(block, /logger\.warn\([\s\S]*?yt-dlp stream attempt failed/);
+  assert.match(block, /detail \? `yt-dlp: \$\{detail\}`/);
+});
+
+test("yt-dlp fallback status and comments do not claim a diskless pipe", () => {
+  const source = readFileSync(new URL("../src/routes/conversions.ts", import.meta.url), "utf8");
+  assert.match(source, /isYouTubeUrl\(sourceUrl\) \? "Downloading & converting\.\.\." : "Fetching video info\.\.\."/);
+  assert.match(source, /statusLabel: `Downloading & converting\.\.\. \$\{Math\.round\(pct\)\}%`/);
+  assert.doesNotMatch(source, /Download and encode in one pipe; the source never touches disk\./);
 });
 
 test("streaming retries transient network failures before falling back to another format", () => {

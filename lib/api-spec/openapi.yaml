@@ -619,8 +619,8 @@ components:
           type: integer
           minimum: 0
           maximum: 9
-          default: 0
-          description: libmp3lame compression level. 0 is fastest, 9 is slowest and smallest.
+          default: 9
+          description: libmp3lame algorithm quality/compression level. 0 is slowest and best quality; 9 is fastest. Bitrate/VBR controls size and perceptual quality.
         ffmpegConcurrency:
           type: integer
           minimum: 1
@@ -701,7 +701,7 @@ components:
           type: integer
           minimum: 0
           maximum: 9
-          description: libmp3lame compression level. 0 is fastest, 9 is slowest and smallest.
+          description: libmp3lame algorithm quality/compression level. 0 is slowest and best quality; 9 is fastest. Bitrate/VBR controls size and perceptual quality.
         ffmpegConcurrency:
           type: integer
           minimum: 1
