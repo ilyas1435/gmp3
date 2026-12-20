@@ -7,31 +7,59 @@ import {
   HardDrive,
   Loader2,
   Network,
+  RefreshCw,
+  Terminal,
 } from "lucide-react";
-import { useSettings, useSaveSettings } from "@/hooks/use-conversions";
-import { Button } from "@/components/ui/button";
+import { useSettings } from "@/hooks/use-conversions";
 import { useToast } from "@/hooks/use-toast";
+
+interface SystemNetworkStats {
+  rxBps: number | null;
+  txBps: number | null;
+  rxTotalBytes: number;
+  txTotalBytes: number;
+}
+
+interface AppRuntimeStats {
+  memoryMB: number;
+  threads: number;
+  pid: number;
+}
 
 interface SystemStats {
   cpuCount: number;
   cpuModel: string;
+  cpuUsagePercent: number | null;
   totalMemoryMB: number;
   freeMemoryMB: number;
+  usedMemoryMB: number;
+  memoryUsagePercent: number;
   platform: string;
   arch: string;
   node: string;
+  loadAverage: number[];
+  uptimeSeconds: number;
+  network: SystemNetworkStats;
+  app: AppRuntimeStats;
 }
 
 interface MonitoringDownload {
   id: number;
   title: string | null;
   status: string;
+  statusLabel: string | null;
   progress: number | null;
-  speed: number | null;
+  speedBps: number | null;
+  downloadedBytes: number | null;
+  totalBytes: number | null;
+  etaSeconds: number | null;
+  stage: "download" | "convert" | null;
+  encodingSpeed: number | null;
   fileSizeBytes: number | null;
   isPlaylist: boolean;
   itemCount: number | null;
   completedItems: number[] | null;
+  updatedAt: string | null;
 }
 
 interface MonitoringProcess {
@@ -39,9 +67,18 @@ interface MonitoringProcess {
   name: string;
   cpuPercent: number | null;
   memoryMB: number | null;
+  threads: number | null;
+  elapsedSeconds: number | null;
   cmdline: string;
   conversionTitle: string | null;
   jobId: number | null;
+}
+
+interface ProcessSummary {
+  processCount: number;
+  threadCount: number;
+  totalCpuPercent: number;
+  totalMemoryMB: number;
 }
 
 interface RecentError {
@@ -57,12 +94,18 @@ interface MonitoringOverview {
   system: SystemStats;
   downloads: MonitoringDownload[];
   archiveJobs: Array<unknown>;
-  diskSpace: { freeBytes: number; totalBytes: number; usedBytes: number; uploadsDirBytes: number; storageScope: string } | null;
+  diskSpace: {
+    freeBytes: number;
+    totalBytes: number;
+    usedBytes: number;
+    uploadsDirBytes: number;
+    storageScope: string;
+  } | null;
   recentErrors: RecentError[];
   monitoringEnabled: boolean;
 }
 
-const POLL_ACTIVE_MS = 1_000;
+const POLL_ACTIVE_MS = 2_000;
 const POLL_IDLE_MS = 10_000;
 
 function formatBytes(bytes: number | null): string {
@@ -74,11 +117,39 @@ function formatBytes(bytes: number | null): string {
 }
 
 function formatSpeed(bps: number | null): string {
-  if (bps == null || bps <= 0) return "—";
+  if (bps == null) return "—";
+  if (bps <= 0) return "0 B/s";
   if (bps < 1024) return `${bps.toFixed(0)} B/s`;
   if (bps < 1024 * 1024) return `${(bps / 1024).toFixed(1)} KB/s`;
   if (bps < 1024 * 1024 * 1024) return `${(bps / 1024 / 1024).toFixed(1)} MB/s`;
   return `${(bps / 1024 / 1024 / 1024).toFixed(2)} GB/s`;
+}
+
+function formatEta(seconds: number | null): string {
+  if (seconds == null || seconds < 0) return "—";
+  if (seconds < 60) return `${Math.round(seconds)}s`;
+  const minutes = Math.floor(seconds / 60);
+  const secs = Math.round(seconds % 60);
+  if (minutes < 60) return `${minutes}m ${secs < 10 ? "0" : ""}${secs}s`;
+  const hours = Math.floor(minutes / 60);
+  return `${hours}h ${minutes % 60}m`;
+}
+
+function formatDuration(seconds: number | null): string {
+  if (seconds == null) return "—";
+  if (seconds < 60) return `${Math.round(seconds)}s`;
+  const minutes = Math.floor(seconds / 60);
+  const secs = Math.round(seconds % 60);
+  if (minutes < 60) return `${minutes}m ${secs < 10 ? "0" : ""}${secs}s`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours}h ${minutes % 60}m`;
+  const days = Math.floor(hours / 24);
+  return `${days}d ${hours % 24}h`;
+}
+
+function formatPercent(value: number | null): string {
+  if (value == null) return "—";
+  return `${value.toFixed(1)}%`;
 }
 
 function statusTextColor(status: string): string {
@@ -92,18 +163,78 @@ function statusTextColor(status: string): string {
   }
 }
 
+function processBadgeColor(name: string): string {
+  switch (name) {
+    case "ffmpeg": return "bg-accent/15 text-accent";
+    case "yt-dlp": return "bg-primary/15 text-primary";
+    case "aria2c": return "bg-primary/10 text-primary";
+    default: return "bg-muted text-muted-foreground";
+  }
+}
+
+function progressBarColor(status: string): string {
+  switch (status) {
+    case "downloading": return "bg-primary";
+    case "converting": return "bg-accent";
+    case "zipping": return "bg-accent";
+    default: return "bg-muted-foreground";
+  }
+}
+
+function Metric({
+  label,
+  value,
+  hint,
+}: {
+  label: string;
+  value: string;
+  hint?: string;
+}) {
+  return (
+    <div className="rounded-md border border-border/50 bg-background/40 px-2 py-1.5">
+      <div className="text-[9px] font-medium uppercase tracking-wide text-muted-foreground">{label}</div>
+      <div className="truncate font-mono text-xs font-semibold" title={hint ?? value}>{value}</div>
+    </div>
+  );
+}
+
 export default function MonitoringPanel() {
   const settingsQuery = useSettings();
   const { toast } = useToast();
 
-  const monitoringEnabled = settingsQuery.data?.monitoringEnabled ?? false;
-  const [isEnabled, setIsEnabled] = useState(monitoringEnabled);
+  const [isEnabled, setIsEnabled] = useState(false);
   const [toggling, setToggling] = useState(false);
   const [overview, setOverview] = useState<MonitoringOverview | null>(null);
-  const [loading, setLoading] = useState(false);
+  const [processes, setProcesses] = useState<MonitoringProcess[]>([]);
+  const [processSummary, setProcessSummary] = useState<ProcessSummary | null>(null);
+  const [initialLoading, setInitialLoading] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const [lastUpdatedAt, setLastUpdatedAt] = useState<number | null>(null);
   const [error, setError] = useState("");
   const pollTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const inFlight = useRef(false);
   const mounted = useRef(true);
+  const enabledRef = useRef(false);
+
+  // Initialise from persisted setting once settings load.
+  useEffect(() => {
+    const enabled = settingsQuery.data?.monitoringEnabled;
+    if (enabled !== undefined) setIsEnabled(enabled);
+  }, [settingsQuery.data?.monitoringEnabled]);
+
+  useEffect(() => {
+    enabledRef.current = isEnabled;
+    if (!isEnabled) {
+      if (pollTimer.current) clearTimeout(pollTimer.current);
+      pollTimer.current = null;
+      inFlight.current = false;
+    }
+  }, [isEnabled]);
+
+  const stopPolling = useCallback(() => {
+    if (pollTimer.current) clearTimeout(pollTimer.current);
+    pollTimer.current = null;
+  }, []);
 
   const toggleMonitoring = useCallback(async () => {
     if (toggling) return;
@@ -118,13 +249,20 @@ export default function MonitoringPanel() {
         const data = (await res.json().catch(() => ({}))) as { error?: string };
         throw new Error(data.error || `HTTP ${res.status}`);
       }
-      await res.json();
-      // Sync React Query cache so settingsQuery.data reflects the new value.
+      const saved = (await res.json().catch(() => ({}))) as { monitoringEnabled?: boolean };
       await settingsQuery.refetch();
-      setIsEnabled((prev: boolean) => !prev);
+      const next = typeof saved.monitoringEnabled === "boolean" ? saved.monitoringEnabled : !isEnabled;
+      setIsEnabled(next);
+      if (!next) {
+        stopPolling();
+        setOverview(null);
+        setProcesses([]);
+        setProcessSummary(null);
+        setLastUpdatedAt(null);
+      }
       toast({
         title: "Monitoring",
-        description: `Monitoring ${!isEnabled ? "enabled" : "disabled"}`,
+        description: `Monitoring ${next ? "enabled" : "disabled"}`,
       });
     } catch (err) {
       toast({
@@ -135,88 +273,129 @@ export default function MonitoringPanel() {
     } finally {
       setToggling(false);
     }
-  }, [isEnabled, toggling, toast]);
+  }, [isEnabled, toggling, toast, settingsQuery, stopPolling]);
 
-  const fetchOverview = useCallback(async () => {
-    if (!mounted.current || !isEnabled) return;
-    setLoading(true);
+  const fetchAll = useCallback(async () => {
+    if (!mounted.current || !enabledRef.current) return;
+    if (inFlight.current) return;
+    inFlight.current = true;
+    setRefreshing(true);
     setError("");
     try {
-      const res = await fetch("/api/monitoring/overview");
-      if (!res.ok) {
-        if (res.status === 403) {
-          setIsEnabled(false);
-          return;
-        }
-        throw new Error("Failed to fetch monitoring data");
+      const [overviewRes, processesRes] = await Promise.all([
+        fetch("/api/monitoring/overview"),
+        fetch("/api/monitoring/processes"),
+      ]);
+
+      if (overviewRes.status === 403 || processesRes.status === 403) {
+        stopPolling();
+        setIsEnabled(false);
+        return;
       }
-      const data = (await res.json()) as MonitoringOverview;
-      setOverview(data);
-      // Schedule next poll based on whether there are active downloads:
-      // fast (1s) when jobs are running, slow (10s) when idle.
-      const hasActive = data.downloads.some(
-        (d) => ["pending", "downloading", "converting", "zipping"].includes(d.status),
-      );
+      if (!overviewRes.ok) throw new Error(`Overview request failed (HTTP ${overviewRes.status})`);
+      if (!processesRes.ok) throw new Error(`Processes request failed (HTTP ${processesRes.status})`);
+
+      const overviewData = (await overviewRes.json()) as MonitoringOverview;
+      const processesData = (await processesRes.json()) as {
+        processes: MonitoringProcess[];
+        summary: ProcessSummary;
+      };
+
+      if (!mounted.current || !enabledRef.current) return;
+      setOverview(overviewData);
+      setProcesses(processesData.processes ?? []);
+      setProcessSummary(processesData.summary ?? null);
+      setLastUpdatedAt(Date.now());
+
+      const hasActive = overviewData.downloads.some((d) =>
+        ["pending", "downloading", "converting", "zipping"].includes(d.status),
+      ) || (processesData.processes?.length ?? 0) > 0;
       const delay = hasActive ? POLL_ACTIVE_MS : POLL_IDLE_MS;
-      if (pollTimer.current) clearTimeout(pollTimer.current);
-      pollTimer.current = setTimeout(() => {
-        void fetchOverview();
-      }, delay);
+      stopPolling();
+      if (enabledRef.current) {
+        pollTimer.current = setTimeout(() => {
+          void fetchAll();
+        }, delay);
+      }
     } catch (err) {
+      if (!mounted.current) return;
       setError(err instanceof Error ? err.message : "Failed to fetch monitoring data");
-      // Retry after the idle interval on error.
-      if (pollTimer.current) clearTimeout(pollTimer.current);
-      pollTimer.current = setTimeout(() => {
-        void fetchOverview();
-      }, POLL_IDLE_MS);
+      stopPolling();
+      if (enabledRef.current) {
+        pollTimer.current = setTimeout(() => {
+          void fetchAll();
+        }, POLL_IDLE_MS);
+      }
     } finally {
-      setLoading(false);
+      inFlight.current = false;
+      if (mounted.current) {
+        setRefreshing(false);
+        setInitialLoading(false);
+      }
     }
-  }, [isEnabled]);
+  }, [stopPolling]);
 
   useEffect(() => {
     mounted.current = true;
     if (isEnabled) {
-      void fetchOverview();
+      if (!overview) setInitialLoading(true);
+      void fetchAll();
     } else {
-      if (pollTimer.current) clearTimeout(pollTimer.current);
-      pollTimer.current = null;
+      stopPolling();
     }
     return () => {
       mounted.current = false;
-      if (pollTimer.current) clearTimeout(pollTimer.current);
+      stopPolling();
     };
-  }, [isEnabled, fetchOverview]);
-
-  useEffect(() => {
-    if (settingsQuery.data?.monitoringEnabled !== undefined) {
-      setIsEnabled(settingsQuery.data.monitoringEnabled);
-    }
-  }, [settingsQuery.data]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isEnabled, fetchAll]);
 
   const copyLogs = useCallback(() => {
-    if (!overview?.recentErrors.length) return;
-    const lines = overview.recentErrors.map((e) => {
-      const time = new Date(e.updatedAt).toLocaleTimeString();
-      return `[${time}] Conversion #${e.id} "${e.title ?? "Untitled"}": ${e.error}`;
-    });
-    const text = `Recent Errors (${overview.recentErrors.length})\n${lines.join("\n")}`;
-    void navigator.clipboard.writeText(text).then(() => {
+    const lines: string[] = [];
+    lines.push(`mp3Coffee/gmp3 diagnostics — ${new Date().toISOString()}`);
+    if (overview?.system) {
+      const s = overview.system;
+      lines.push(
+        `System: CPU ${formatPercent(s.cpuUsagePercent)} (${s.cpuModel} x${s.cpuCount}), ` +
+        `RAM ${formatBytes(s.usedMemoryMB * 1024 * 1024)} / ${formatBytes(s.totalMemoryMB * 1024 * 1024)}, ` +
+        `load ${s.loadAverage.map((n) => n.toFixed(2)).join(" ")}`,
+      );
+      lines.push(
+        `Network: down ${formatSpeed(s.network.rxBps)}, up ${formatSpeed(s.network.txBps)} | ` +
+        `App: ${s.app.memoryMB} MB, ${s.app.threads} threads, pid ${s.app.pid}`,
+      );
+    }
+    if (processSummary) {
+      lines.push(
+        `Processes: ${processSummary.processCount} tracked, ${processSummary.threadCount} threads, ` +
+        `${processSummary.totalCpuPercent.toFixed(1)}% CPU, ${processSummary.totalMemoryMB} MB`,
+      );
+    }
+    for (const p of processes) {
+      lines.push(
+        `  pid=${p.pid} ${p.name} cpu=${formatPercent(p.cpuPercent)} ram=${p.memoryMB ?? "?"}MB ` +
+        `threads=${p.threads ?? "?"} job=${p.jobId ?? "-"} ${p.conversionTitle ?? ""} :: ${p.cmdline}`,
+      );
+    }
+    if (overview?.recentErrors.length) {
+      lines.push("", `Recent Errors (${overview.recentErrors.length})`);
+      for (const e of overview.recentErrors) {
+        const time = new Date(e.updatedAt).toLocaleString();
+        lines.push(`[${time}] Conversion #${e.id} "${e.title ?? "Untitled"}": ${e.error}`);
+      }
+    } else {
+      lines.push("", "Recent Errors: none");
+    }
+    void navigator.clipboard.writeText(lines.join("\n")).then(() => {
       toast({
         title: "Logs copied",
-        description: "Recent error log copied to clipboard",
+        description: "Diagnostics and error log copied to clipboard",
       });
     });
-  }, [overview, toast]);
+  }, [overview, processes, processSummary, toast]);
 
-  if (!settingsQuery.data) {
-    return (
-      <div className="flex items-center gap-2 px-2 py-3 text-xs text-muted-foreground">
-        <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-        Loading monitoring…
-      </div>
-    );
-  }
+  const canRender = isEnabled && overview !== null;
+  const system = overview?.system;
 
   return (
     <section className="space-y-2">
@@ -227,7 +406,7 @@ export default function MonitoringPanel() {
         </div>
         <h2 className="text-base font-bold leading-tight tracking-tight">Live system visibility</h2>
         <p className="mt-0.5 text-[11px] leading-4 text-muted-foreground">
-          Observe active downloads, running processes, and system resources in real time.
+          Live download speeds, child processes (yt-dlp / ffmpeg / aria2c), threads, CPU/RAM and diagnostics.
         </p>
       </div>
 
@@ -241,7 +420,7 @@ export default function MonitoringPanel() {
             <div className="min-w-0">
               <h3 className="text-sm font-semibold tracking-tight">Monitoring enabled</h3>
               <p className="text-[11px] leading-4 text-muted-foreground">
-                When on, the app polls for live system and process data. Turn off to avoid any CPU overhead.
+                When on, the app samples system and process metrics. Turn off to stop all polling and scanning.
               </p>
             </div>
           </div>
@@ -264,6 +443,17 @@ export default function MonitoringPanel() {
           </button>
         </div>
         {error && <p role="alert" className="mt-1.5 text-xs text-destructive">{error}</p>}
+        {isEnabled && (
+          <div className="mt-1.5 flex items-center justify-between gap-2 border-t border-border/50 pt-1.5 text-[10px] text-muted-foreground">
+            <span className="inline-flex items-center gap-1">
+              {refreshing && <RefreshCw className="h-2.5 w-2.5 animate-spin" aria-hidden="true" />}
+              {lastUpdatedAt ? `Updated ${new Date(lastUpdatedAt).toLocaleTimeString()}` : "Waiting for first sample…"}
+            </span>
+            <span>
+              Auto-refresh: {(overview?.downloads.length ?? 0) > 0 || processes.length > 0 ? "2s (active)" : "10s (idle)"}
+            </span>
+          </div>
+        )}
       </section>
 
       {!isEnabled && (
@@ -272,45 +462,110 @@ export default function MonitoringPanel() {
         </p>
       )}
 
-      {isEnabled && (
+      {isEnabled && initialLoading && !canRender && (
+        <div className="flex items-center gap-2 px-2 py-3 text-xs text-muted-foreground">
+          <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+          Loading monitoring data…
+        </div>
+      )}
+
+      {canRender && system && (
         <>
-          {/* Network & Downloads */}
+          {/* Top-level metrics */}
+          <section className="grid grid-cols-2 gap-1.5 sm:grid-cols-3 lg:grid-cols-6">
+            <Metric label="CPU load" value={formatPercent(system.cpuUsagePercent)} hint={`${system.cpuCount} cores`} />
+            <Metric
+              label="Memory"
+              value={formatPercent(system.memoryUsagePercent)}
+              hint={`${formatBytes(system.usedMemoryMB * 1024 * 1024)} / ${formatBytes(system.totalMemoryMB * 1024 * 1024)}`}
+            />
+            <Metric
+              label="Network ↓"
+              value={formatSpeed(system.network.rxBps)}
+              hint={`Total received ${formatBytes(system.network.rxTotalBytes)}`}
+            />
+            <Metric
+              label="Network ↑"
+              value={formatSpeed(system.network.txBps)}
+              hint={`Total sent ${formatBytes(system.network.txTotalBytes)}`}
+            />
+            <Metric
+              label="Active downloads"
+              value={String(overview?.downloads.length ?? 0)}
+              hint={overview?.downloads.map((d) => d.title ?? `#${d.id}`).join(", ")}
+            />
+            <Metric
+              label="Child processes"
+              value={processSummary ? `${processSummary.processCount} / ${processSummary.threadCount}t` : String(processes.length)}
+              hint={processSummary ? `${processSummary.totalMemoryMB} MB total` : undefined}
+            />
+          </section>
+
+          {/* Active Downloads */}
           <section className="rounded-lg border border-border/60 bg-card px-2.5 py-2">
-            <div className="flex items-center gap-1.5 mb-2">
+            <div className="mb-2 flex items-center gap-1.5">
               <Network className="h-3 w-3" aria-hidden="true" />
-              <h3 className="text-sm font-semibold">Network & Downloads</h3>
+              <h3 className="text-sm font-semibold">Active Downloads &amp; Conversions</h3>
             </div>
-            {loading && (
-              <div className="flex items-center gap-2 px-2 py-3 text-xs text-muted-foreground">
-                <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-                Fetching…
-              </div>
-            )}
-            {!loading && overview?.downloads?.length === 0 && (
-              <p className="text-[11px] text-muted-foreground px-2 py-3">No active downloads.</p>
-            )}
-            {!loading && (overview?.downloads?.length ?? 0) > 0 && (
+            {overview && overview.downloads.length === 0 ? (
+              <p className="px-2 py-3 text-[11px] text-muted-foreground">No active downloads.</p>
+            ) : (
               <div className="overflow-x-auto">
                 <table className="w-full text-[10px]">
                   <thead>
                     <tr className="border-b border-border/60 text-left text-muted-foreground">
                       <th className="pb-1 font-normal">Title</th>
-                      <th className="pb-1 font-normal text-right">Status</th>
-                      <th className="pb-1 font-normal text-right">Progress</th>
+                      <th className="pb-1 font-normal">Status</th>
+                      <th className="pb-1 font-normal">Progress</th>
                       <th className="pb-1 font-normal text-right">Speed</th>
-                      <th className="pb-1 font-normal text-right">Size</th>
+                      <th className="pb-1 font-normal text-right">Transferred</th>
+                      <th className="pb-1 font-normal text-right">ETA</th>
+                      <th className="pb-1 font-normal text-right">Encoder</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {overview?.downloads.map((d) => (
-                      <tr key={d.id} className="border-b border-border/50 hover:bg-muted/30">
-                        <td className="px-2 py-1 truncate max-w-[200px]">{d.title ?? "Untitled"}</td>
-                        <td className={`px-2 py-1 text-right font-mono ${statusTextColor(d.status)}`}>{d.status}</td>
-                        <td className="px-2 py-1 text-right font-mono">{d.progress != null ? `${d.progress}%` : "—"}</td>
-                        <td className="px-2 py-1 text-right font-mono">{formatSpeed(d.speed)}</td>
-                        <td className="px-2 py-1 text-right font-mono">{formatBytes(d.fileSizeBytes)}</td>
-                      </tr>
-                    ))}
+                    {(overview?.downloads ?? []).map((d) => {
+                      const pct = d.progress != null ? Math.max(0, Math.min(100, d.progress)) : null;
+                      return (
+                        <tr key={d.id} className="border-b border-border/50 hover:bg-muted/30">
+                          <td className="max-w-[200px] truncate px-2 py-1" title={d.title ?? undefined}>
+                            #{d.id} {d.title ?? "Untitled"}
+                          </td>
+                          <td className={`px-2 py-1 font-mono ${statusTextColor(d.status)}`}>
+                            {d.statusLabel || d.status}
+                          </td>
+                          <td className="px-2 py-1">
+                            <div className="flex items-center gap-1.5">
+                              <div className="h-1.5 w-16 overflow-hidden rounded-full bg-muted">
+                                <div
+                                  className={`h-full ${progressBarColor(d.status)}`}
+                                  style={{ width: `${pct ?? 0}%` }}
+                                />
+                              </div>
+                              <span className="font-mono">{pct != null ? `${pct}%` : "—"}</span>
+                            </div>
+                          </td>
+                          <td className="px-2 py-1 text-right font-mono">
+                            {d.stage === "convert"
+                              ? (d.encodingSpeed != null ? `${d.encodingSpeed.toFixed(2)}x` : "—")
+                              : formatSpeed(d.speedBps)}
+                          </td>
+                          <td className="px-2 py-1 text-right font-mono">
+                            {d.downloadedBytes != null || d.totalBytes != null
+                              ? `${formatBytes(d.downloadedBytes)} / ${formatBytes(d.totalBytes)}`
+                              : formatBytes(d.fileSizeBytes)}
+                          </td>
+                          <td className="px-2 py-1 text-right font-mono">{formatEta(d.etaSeconds)}</td>
+                          <td className="px-2 py-1 text-right font-mono text-muted-foreground">
+                            {d.stage === "convert"
+                              ? "ffmpeg"
+                              : d.stage === "download"
+                                ? "download"
+                                : "—"}
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
@@ -319,14 +574,21 @@ export default function MonitoringPanel() {
 
           {/* Process Activity */}
           <section className="rounded-lg border border-border/60 bg-card px-2.5 py-2">
-            <div className="flex items-center gap-1.5 mb-2">
+            <div className="mb-2 flex flex-wrap items-center gap-1.5">
               <Cpu className="h-3 w-3" aria-hidden="true" />
               <h3 className="text-sm font-semibold">Process Activity</h3>
+              {processSummary && (
+                <span className="ml-auto font-mono text-[10px] text-muted-foreground">
+                  {processSummary.processCount} procs · {processSummary.threadCount} threads ·{" "}
+                  {formatPercent(processSummary.totalCpuPercent)} CPU · {processSummary.totalMemoryMB} MB
+                </span>
+              )}
             </div>
-            {!loading && overview?.downloads.length === 0 && (
-              <p className="text-[11px] text-muted-foreground px-2 py-3">No active processes detected.</p>
-            )}
-            {!loading && (
+            {processes.length === 0 ? (
+              <p className="px-2 py-3 text-[11px] text-muted-foreground">
+                No yt-dlp, ffmpeg or aria2c processes running.
+              </p>
+            ) : (
               <div className="overflow-x-auto">
                 <table className="w-full text-[10px]">
                   <thead>
@@ -335,83 +597,91 @@ export default function MonitoringPanel() {
                       <th className="pb-1 font-normal text-right">PID</th>
                       <th className="pb-1 font-normal text-right">CPU</th>
                       <th className="pb-1 font-normal text-right">RAM</th>
-                      <th className="pb-1 font-normal">Conversion / Job</th>
-                      <th className="pb-1 font-normal text-right">Command</th>
+                      <th className="pb-1 font-normal text-right">Threads</th>
+                      <th className="pb-1 font-normal text-right">Elapsed</th>
+                      <th className="pb-1 font-normal">Job / Title</th>
+                      <th className="pb-1 font-normal">Command</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {overview?.downloads.map((d) => (
-                      <tr key={d.id} className="border-b border-border/50 hover:bg-muted/30">
-                        <td className="px-2 py-1 font-mono">{d.status}</td>
-                        <td className="px-2 py-1 text-right font-mono">#{d.id}</td>
-                        <td className="px-2 py-1 text-right font-mono">—</td>
-                        <td className="px-2 py-1 text-right font-mono">{formatBytes(d.fileSizeBytes)}</td>
-                        <td className="px-2 py-1 truncate max-w-[200px]">{d.title ?? "Untitled"}</td>
-                        <td className="px-2 py-1 text-right font-mono text-muted-foreground">{d.status}</td>
-                      </tr>
-                    ))}
-                    {overview?.downloads?.length === 0 && (
-                      <tr>
-                        <td colSpan={6} className="px-2 py-3 text-[11px] text-muted-foreground text-center">
-                          No active processes.
+                    {processes.map((p) => (
+                      <tr key={p.pid} className="border-b border-border/50 hover:bg-muted/30">
+                        <td className="px-2 py-1">
+                          <span className={`inline-flex items-center rounded px-1.5 py-0.5 font-mono text-[9px] font-semibold ${processBadgeColor(p.name)}`}>
+                            {p.name}
+                          </span>
+                        </td>
+                        <td className="px-2 py-1 text-right font-mono">{p.pid}</td>
+                        <td className="px-2 py-1 text-right font-mono">{formatPercent(p.cpuPercent)}</td>
+                        <td className="px-2 py-1 text-right font-mono">
+                          {p.memoryMB != null ? `${p.memoryMB} MB` : "—"}
+                        </td>
+                        <td className="px-2 py-1 text-right font-mono">{p.threads ?? "—"}</td>
+                        <td className="px-2 py-1 text-right font-mono">{formatDuration(p.elapsedSeconds)}</td>
+                        <td className="max-w-[160px] truncate px-2 py-1" title={p.conversionTitle ?? undefined}>
+                          {p.jobId != null ? `#${p.jobId} ${p.conversionTitle ?? ""}`.trim() : "—"}
+                        </td>
+                        <td className="max-w-[280px] truncate px-2 py-1 font-mono text-muted-foreground" title={p.cmdline}>
+                          {p.cmdline}
                         </td>
                       </tr>
-                    )}
+                    ))}
                   </tbody>
                 </table>
               </div>
             )}
-            <p className="mt-1 text-[10px] text-muted-foreground">
-              Process-level CPU/RAM (yt-dlp, ffmpeg, aria2c) data is available via the{" "}
-              <code className="font-mono">/api/monitoring/processes</code> endpoint when monitoring is enabled.
-            </p>
           </section>
 
           {/* System Resources */}
           <section className="rounded-lg border border-border/60 bg-card px-2.5 py-2">
-            <div className="flex items-center gap-1.5 mb-2">
+            <div className="mb-2 flex items-center gap-1.5">
               <HardDrive className="h-3 w-3" aria-hidden="true" />
               <h3 className="text-sm font-semibold">System Resources</h3>
             </div>
-            {!loading && overview?.system && (
-              <div className="grid gap-1 text-[10px]">
-                <div className="flex justify-between">
-                  <span className="text-muted-foreground">CPU model</span>
-                  <span className="font-mono">{overview.system.cpuModel}</span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-muted-foreground">CPU count</span>
-                  <span className="font-mono">{overview.system.cpuCount}</span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-muted-foreground">Memory</span>
-                  <span className="font-mono">
-                    {formatBytes(overview.system.freeMemoryMB * 1024 * 1024)} free / {formatBytes(overview.system.totalMemoryMB * 1024 * 1024)} total
-                  </span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-muted-foreground">Platform</span>
-                  <span className="font-mono">{overview.system.platform} ({overview.system.arch})</span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-muted-foreground">Node</span>
-                  <span className="font-mono">{overview.system.node}</span>
-                </div>
+            <div className="grid gap-1 text-[10px]">
+              <div className="flex justify-between gap-2">
+                <span className="text-muted-foreground">CPU</span>
+                <span className="truncate font-mono" title={system.cpuModel}>
+                  {formatPercent(system.cpuUsagePercent)} · {system.cpuCount} cores · {system.cpuModel}
+                </span>
               </div>
-            )}
+              <div className="flex justify-between gap-2">
+                <span className="text-muted-foreground">Memory</span>
+                <span className="font-mono">
+                  {formatBytes(system.usedMemoryMB * 1024 * 1024)} used / {formatBytes(system.totalMemoryMB * 1024 * 1024)} total ({formatPercent(system.memoryUsagePercent)})
+                </span>
+              </div>
+              <div className="flex justify-between gap-2">
+                <span className="text-muted-foreground">Load average</span>
+                <span className="font-mono">{system.loadAverage.map((n) => n.toFixed(2)).join("  ")}</span>
+              </div>
+              <div className="flex justify-between gap-2">
+                <span className="text-muted-foreground">Network totals</span>
+                <span className="font-mono">
+                  ↓ {formatBytes(system.network.rxTotalBytes)} · ↑ {formatBytes(system.network.txTotalBytes)}
+                </span>
+              </div>
+              <div className="flex justify-between gap-2">
+                <span className="text-muted-foreground">App process</span>
+                <span className="font-mono">
+                  pid {system.app.pid} · {system.app.memoryMB} MB · {system.app.threads} threads
+                </span>
+              </div>
+              <div className="flex justify-between gap-2">
+                <span className="text-muted-foreground">Host</span>
+                <span className="font-mono">
+                  {system.platform} ({system.arch}) · up {formatDuration(system.uptimeSeconds)} · Node {system.node}
+                </span>
+              </div>
+            </div>
             {overview?.diskSpace && (
-              <div className="mt-2 grid gap-1 text-[10px] border-t border-border/50 pt-2">
-                <div className="flex justify-between">
-                  <span className="text-muted-foreground">Disk free</span>
-                  <span className="font-mono">{formatBytes(overview.diskSpace.freeBytes)}</span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-muted-foreground">Disk total</span>
-                  <span className="font-mono">{formatBytes(overview.diskSpace.totalBytes)}</span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-muted-foreground">Uploads dir</span>
-                  <span className="font-mono">{formatBytes(overview.diskSpace.uploadsDirBytes)}</span>
+              <div className="mt-2 grid gap-1 border-t border-border/50 pt-2 text-[10px]">
+                <div className="flex justify-between gap-2">
+                  <span className="text-muted-foreground">Disk</span>
+                  <span className="font-mono">
+                    {formatBytes(overview.diskSpace.usedBytes)} used / {formatBytes(overview.diskSpace.totalBytes)} total ·{" "}
+                    {formatBytes(overview.diskSpace.freeBytes)} free
+                  </span>
                 </div>
               </div>
             )}
@@ -419,7 +689,7 @@ export default function MonitoringPanel() {
 
           {/* Recent Errors */}
           <section className="rounded-lg border border-border/60 bg-card px-2.5 py-2">
-            <div className="flex items-center justify-between gap-1.5 mb-2">
+            <div className="mb-2 flex items-center justify-between gap-1.5">
               <div className="flex items-center gap-1.5">
                 <CircleAlert className="h-3 w-3 text-destructive" aria-hidden="true" />
                 <h3 className="text-sm font-semibold">Recent Errors</h3>
@@ -427,18 +697,16 @@ export default function MonitoringPanel() {
               <button
                 type="button"
                 onClick={copyLogs}
-                disabled={!overview?.recentErrors.length}
                 data-testid="button-copy-logs"
-                className="inline-flex min-h-8 items-center justify-center gap-1.5 rounded-md border border-border px-2.5 py-1 text-xs font-semibold hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:opacity-45"
+                className="inline-flex min-h-8 items-center justify-center gap-1.5 rounded-md border border-border px-2.5 py-1 text-xs font-semibold hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
               >
                 <ClipboardCopy className="h-3.5 w-3.5" aria-hidden="true" />
                 Copy Logs
               </button>
             </div>
-            {!loading && overview?.recentErrors?.length === 0 && (
-              <p className="text-[11px] text-muted-foreground px-2 py-3">No recent errors.</p>
-            )}
-            {!loading && (overview?.recentErrors?.length ?? 0) > 0 && (
+            {overview && overview.recentErrors.length === 0 ? (
+              <p className="px-2 py-3 text-[11px] text-muted-foreground">No recent errors.</p>
+            ) : (
               <div className="overflow-x-auto">
                 <table className="w-full text-[10px]">
                   <thead>
@@ -449,17 +717,25 @@ export default function MonitoringPanel() {
                     </tr>
                   </thead>
                   <tbody>
-                    {overview?.recentErrors?.map((e) => (
+                    {(overview?.recentErrors ?? []).map((e) => (
                       <tr key={e.id} className="border-b border-border/50">
                         <td className="px-2 py-1 font-mono">{new Date(e.updatedAt).toLocaleTimeString()}</td>
-                        <td className="px-2 py-1 truncate max-w-[150px]">#{e.id} {e.title ?? "Untitled"}</td>
-                        <td className="px-2 py-1 text-destructive truncate max-w-[300px]">{e.error}</td>
+                        <td className="max-w-[150px] truncate px-2 py-1">
+                          #{e.id} {e.title ?? "Untitled"}
+                        </td>
+                        <td className="max-w-[300px] truncate px-2 py-1 text-destructive" title={e.error}>
+                          {e.error}
+                        </td>
                       </tr>
                     ))}
                   </tbody>
                 </table>
               </div>
             )}
+            <p className="mt-1.5 inline-flex items-center gap-1 text-[10px] text-muted-foreground">
+              <Terminal className="h-2.5 w-2.5" aria-hidden="true" />
+              Copy Logs includes system snapshot, process list and recent errors.
+            </p>
           </section>
         </>
       )}

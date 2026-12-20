@@ -84,6 +84,10 @@ test("GET /monitoring/system returns system stats when monitoring is enabled", a
   assert.ok(typeof body.platform === "string");
   assert.ok(typeof body.arch === "string");
   assert.ok(typeof body.node === "string");
+  assert.ok(typeof body.memoryUsagePercent === "number");
+  assert.ok(Array.isArray(body.loadAverage));
+  assert.ok(body.network && typeof body.network.rxTotalBytes === "number");
+  assert.ok(body.app && typeof body.app.pid === "number" && typeof body.app.threads === "number");
 });
 
 test("GET /monitoring/processes returns empty array when monitoring enabled and no processes", async () => {
@@ -91,12 +95,15 @@ test("GET /monitoring/processes returns empty array when monitoring enabled and 
   assert.strictEqual(status, 200);
   assert.ok(Array.isArray(body.processes));
   assert.strictEqual(body.processes.length, 0);
+  assert.strictEqual(body.summary.processCount, 0);
+  assert.strictEqual(body.summary.threadCount, 0);
 });
 
 test("GET /monitoring/overview returns aggregate data when monitoring enabled", async () => {
   const { status, body } = await request("/overview");
   assert.strictEqual(status, 200);
   assert.ok(body.system);
+  assert.ok(body.system.network && body.system.app);
   assert.ok(Array.isArray(body.downloads));
   assert.ok(Array.isArray(body.recentErrors));
   assert.ok(Array.isArray(body.archiveJobs));

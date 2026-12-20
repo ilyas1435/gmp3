@@ -61,6 +61,12 @@ import {
   YOUTUBE_INCOMPLETE_READ_FALLBACK_ARGS,
 } from "../lib/youtube-download-recovery";
 import {
+  clearJobStats,
+  recordConversionStage,
+  recordDownloadLine,
+  recordFfmpegLine,
+} from "../lib/monitoring-stats";
+import {
   playlistTrackFilename,
   reconcilePlaylistRetryState,
 } from "../lib/playlist-retry";
@@ -276,12 +282,16 @@ function trackFfmpegProgress(
   ff: ReturnType<typeof spawn>,
   getDuration: () => number,
   onProgress: ((frac: number) => void) | undefined,
+  jobId?: number,
 ): void {
   ff.stdout?.on("data", (chunk: Buffer) => {
+    const text = chunk.toString();
+    if (jobId != null) {
+      for (const line of text.split(/\r?\n/)) recordFfmpegLine(jobId, line);
+    }
     if (!onProgress) return;
     const duration = getDuration();
     if (duration <= 0) return;
-    const text = chunk.toString();
     if (!text.includes("out_time_")) return;
     const match = text.match(/out_time_(?:us|ms)=(\d+)/);
     if (!match) return;
@@ -1837,6 +1847,7 @@ async function downloadSingleAttempt(
     const handleLine = (line: string) => {
       const t = line.trim();
       if (!t) return;
+      recordDownloadLine(jobId, t);
       sourceFormat = parseSourceFormatLine(t) ?? sourceFormat;
 
       // yt-dlp prints `--print` templates verbatim (the `before_dl:` prefix only
@@ -2123,7 +2134,8 @@ async function convertToMp3(
     let duration = 0;
     let stderrTail = "";
 
-    trackFfmpegProgress(ff, () => duration, onProgress);
+    recordConversionStage(jobId);
+    trackFfmpegProgress(ff, () => duration, onProgress, jobId);
 
     ff.stderr?.on("data", (chunk: Buffer) => {
       const text = chunk.toString();
@@ -2548,7 +2560,8 @@ async function pipePipedStreamToMp3(
     ff.stderr?.on("data", (chunk: Buffer) => {
       stderrTail = (stderrTail + chunk.toString()).slice(-4000);
     });
-    trackFfmpegProgress(ff, () => duration, onProgress);
+    recordConversionStage(jobId);
+    trackFfmpegProgress(ff, () => duration, onProgress, jobId);
 
     if (!ff.stdin) {
       throw new Error("ffmpeg stdin is unavailable");
@@ -2747,6 +2760,7 @@ async function streamYtDlpToMp3Attempt(
   const handleLine = (line: string) => {
     const t = line.trim();
     if (!t) return;
+    recordDownloadLine(jobId, t);
     const dest = t.match(/^\[download\]\s+Destination:\s*(.+)$/);
     if (dest) {
       rawFile = dest[1].trim();
@@ -3595,6 +3609,7 @@ async function runConversionNow(jobId: number, downloadServer = "auto", audioLan
   const [job] = await db.select().from(conversionsTable).where(eq(conversionsTable.id, jobId));
   if (!job) {
     activeJobs.delete(jobId);
+    clearJobStats(jobId);
     return;
   }
 
@@ -4042,6 +4057,7 @@ async function runConversionNow(jobId: number, downloadServer = "auto", audioLan
     }
   } finally {
     activeJobs.delete(jobId);
+    clearJobStats(jobId);
     scheduleConversionHistoryPrune();
   }
 }
