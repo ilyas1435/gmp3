@@ -474,6 +474,12 @@ export const UpdateSettingsBody = zod.object({
     .describe(
       "Route new downloads to the ephemeral /tmp filesystem instead of persistent storage.",
     ),
+  monitoringEnabled: zod
+    .boolean()
+    .optional()
+    .describe(
+      "When on, the settings page polls for live system and process monitoring data.",
+    ),
   ffmpegCompressionLevel: zod
     .number()
     .min(0)
