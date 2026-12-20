@@ -303,13 +303,26 @@ const TRACK_TIMEOUT_MS = 5 * 60 * 1000; // 5 minutes
 
 // ─── Active job tracking (for cancel) ───────────────────────────────────────
 
-interface ActiveJob {
+export interface ActiveJob {
   procs: Set<ReturnType<typeof spawn>>;
   aborters: Set<AbortController>;
   cancelled: boolean;
 }
-const activeJobs = new Map<number, ActiveJob>();
+export const activeJobs = new Map<number, ActiveJob>();
 const checkpointTails = new Map<number, Promise<void>>();
+
+// Returns the conversion title for an active job id, used by the monitoring
+// page to map a spawned yt-dlp/ffmpeg/aria2c process back to its video.
+export async function getActiveJobTitle(jobId: number): Promise<string | null> {
+  try {
+    const [row] = await db.select({ title: conversionsTable.title })
+      .from(conversionsTable)
+      .where(eq(conversionsTable.id, jobId));
+    return row?.title ?? null;
+  } catch {
+    return null;
+  }
+}
 
 // Per-track scopes let a track timeout kill only that track's yt-dlp/ffmpeg
 // children (and abort its FFmpeg-permit waits and fetches). Without this, a
