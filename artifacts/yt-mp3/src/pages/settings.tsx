@@ -41,6 +41,8 @@ const PerformanceSettingsPanel = lazy(() =>
   import("@/components/PerformanceSettingsPanel").then((module) => ({ default: module.PerformanceSettingsPanel })));
 const SettingsSummaryPanel = lazy(() =>
   import("@/components/SettingsSummaryPanel").then((module) => ({ default: module.SettingsSummaryPanel })));
+const MonitoringPanel = lazy(() =>
+  import("@/components/MonitoringPanel").then((module) => ({ default: module.default })));
 
 function PanelLoading() {
   return (
@@ -817,6 +819,23 @@ export default function Settings() {
           >
             <Suspense fallback={<PanelLoading />}>
               <UpdatePanel />
+            </Suspense>
+          </TabsContent>
+
+          <TabsContent
+            forceMount
+            value="monitoring"
+            className="hidden data-[state=active]:block mt-2 space-y-2"
+            data-testid="panel-settings-monitoring"
+          >
+            <section className="space-y-1">
+              <h2 className="text-base font-bold tracking-tight">System Monitoring</h2>
+              <p className="text-[11px] leading-4 text-muted-foreground">
+                Observe live downloads, processes, and system resources in real time.
+              </p>
+            </section>
+            <Suspense fallback={<PanelLoading />}>
+              <MonitoringPanel />
             </Suspense>
           </TabsContent>
         </Tabs>
