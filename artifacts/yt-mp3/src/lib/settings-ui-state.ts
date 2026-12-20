@@ -7,6 +7,7 @@ export const SETTINGS_TABS = [
   { value: "cookies", label: "Cookies", mobileLabel: "Cookies", testId: "tab-settings-cookies" },
   { value: "security", label: "Security", mobileLabel: "Secure", testId: "tab-settings-security" },
   { value: "updates", label: "Updates", mobileLabel: "Updates", testId: "tab-settings-updates" },
+  { value: "monitoring", label: "Monitoring", mobileLabel: "Monitor", testId: "tab-settings-monitoring" },
 ] as const;
 
 export type SettingsTab = (typeof SETTINGS_TABS)[number]["value"];

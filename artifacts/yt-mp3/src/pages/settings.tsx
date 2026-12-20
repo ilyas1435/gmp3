@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "wouter";
 import {
+  Activity,
   Archive,
   ArrowLeft,
   Check,
@@ -59,6 +60,7 @@ const SETTINGS_TAB_ICONS = {
   cookies: Cookie,
   security: Shield,
   updates: RefreshCw,
+  monitoring: Activity,
 } satisfies Record<SettingsTab, typeof Network>;
 
 const THEME_KEY = "mp3conv-theme";
