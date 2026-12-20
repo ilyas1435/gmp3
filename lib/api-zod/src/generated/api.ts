@@ -294,6 +294,12 @@ export const GetSettingsResponse = zod.object({
     .describe(
       "Route new downloads to the ephemeral /tmp filesystem instead of persistent storage.",
     ),
+  monitoringEnabled: zod
+    .boolean()
+    .default(false)
+    .describe(
+      "When on, the settings page polls for live system and process monitoring data.",
+    ),
   ffmpegCompressionLevel: zod
     .number()
     .min(0)
@@ -657,6 +663,12 @@ export const UpdateSettingsResponse = zod.object({
     .default(false)
     .describe(
       "Route new downloads to the ephemeral /tmp filesystem instead of persistent storage.",
+    ),
+  monitoringEnabled: zod
+    .boolean()
+    .default(false)
+    .describe(
+      "When on, the settings page polls for live system and process monitoring data.",
     ),
   ffmpegCompressionLevel: zod
     .number()

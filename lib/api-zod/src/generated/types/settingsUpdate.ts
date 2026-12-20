@@ -53,6 +53,8 @@ export interface SettingsUpdate {
   archiveUploadMode?: SettingsUpdateArchiveUploadMode;
   /** Route new downloads to the ephemeral /tmp filesystem instead of persistent storage. */
   googleShellMode?: boolean;
+  /** When on, the settings page polls for live system and process monitoring data. */
+  monitoringEnabled?: boolean;
   /**
    * @minimum 0
    * @maximum 9
