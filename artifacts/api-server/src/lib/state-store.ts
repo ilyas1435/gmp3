@@ -193,6 +193,7 @@ const DEFAULT_SETTINGS: Record<string, unknown> = {
   ...DEFAULT_FFMPEG_SETTINGS,
   archiveUploadMode: DEFAULT_ARCHIVE_UPLOAD_MODE,
   googleShellMode: false,
+  monitoringEnabled: false,
 };
 
 const statePath = resolve(

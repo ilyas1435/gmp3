@@ -94,7 +94,6 @@ function statusTextColor(status: string): string {
 
 export default function MonitoringPanel() {
   const settingsQuery = useSettings();
-  const saveMutation = useSaveSettings();
   const { toast } = useToast();
 
   const monitoringEnabled = settingsQuery.data?.monitoringEnabled ?? false;
@@ -107,12 +106,19 @@ export default function MonitoringPanel() {
   const mounted = useRef(true);
 
   const toggleMonitoring = useCallback(async () => {
-    if (toggling || !settingsQuery.data) return;
+    if (toggling) return;
     setToggling(true);
     try {
-      await saveMutation.mutateAsync({
-        data: { monitoringEnabled: !isEnabled },
+      const res = await fetch("/api/settings", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ monitoringEnabled: !isEnabled }),
       });
+      if (!res.ok) {
+        const data = (await res.json().catch(() => ({}))) as { error?: string };
+        throw new Error(data.error || "Failed to toggle monitoring");
+      }
+      await res.json();
       setIsEnabled((prev: boolean) => !prev);
       toast({
         title: "Monitoring",
@@ -127,7 +133,7 @@ export default function MonitoringPanel() {
     } finally {
       setToggling(false);
     }
-  }, [isEnabled, toggling, settingsQuery.data, saveMutation, toast]);
+  }, [isEnabled, toggling, toast]);
 
   const fetchOverview = useCallback(async () => {
     if (!mounted.current || !isEnabled) return;
@@ -243,7 +249,7 @@ export default function MonitoringPanel() {
             aria-label={`Monitoring. ${isEnabled ? "Enabled" : "Disabled"}`}
             data-testid="switch-monitoring-enabled"
             onClick={toggleMonitoring}
-            disabled={toggling || saveMutation.isPending}
+            disabled={toggling}
             className={`inline-flex min-h-8 shrink-0 items-center gap-1.5 rounded-md px-1.5 text-[11px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:opacity-50 ${
               isEnabled ? "text-primary" : "text-muted-foreground"
             }`}
