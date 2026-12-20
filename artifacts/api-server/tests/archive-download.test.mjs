@@ -16,7 +16,7 @@ test("archive downloads use aria2c with parallel range connections", () => {
 
 test("archive downloads still fall back to the single-stream fetch path", () => {
   assert.match(source, /type ArchiveAriaOutcome = "ok" \| "unavailable" \| "failed"/);
-  assert.match(source, /if \(ariaOutcome === "ok"\)/);
+  assert.match(source, /if \(ariaOutcome === "ok"/);
   assert.match(source, /if \(ariaOutcome !== "unavailable" \|\| existsSync\(ariaControlPath\)\)/);
   assert.match(source, /Range: `bytes=\$\{existingBytes\}-`/);
 });

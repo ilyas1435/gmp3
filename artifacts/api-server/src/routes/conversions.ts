@@ -1366,18 +1366,42 @@ async function downloadArchiveToFile(jobId: number, url: string, archivePath: st
   // The dynamic Archive.org compress ZIP changes on every request, so parallel
   // range pieces would not belong to the same archive. Keep it on one stream.
   const isDynamicCompressZip = parseArchiveOrgCompressUrl(url) !== null;
-  const ariaOutcome: ArchiveAriaOutcome = isDynamicCompressZip
-    ? "unavailable"
-    : await downloadArchiveWithAria2c(jobId, url, partialPath);
-  throwIfCancelled(jobId);
-  if (ariaOutcome === "ok") {
-    if (isValidZip(partialPath)) {
+
+  // Retry the parallel aria2c download a few times before falling back to the
+  // slow single-stream fetch. Archive.org throttles single connections to
+  // ~0.3 MB/s, while parallel range requests complete much faster. A single
+  // transient aria2c failure should not condemn the whole download to that
+  // slow path.
+  let ariaOutcome: ArchiveAriaOutcome = "unavailable";
+  if (!isDynamicCompressZip) {
+    for (let attempt = 1; attempt <= 3; attempt += 1) {
+      try {
+        ariaOutcome = await downloadArchiveWithAria2c(jobId, url, partialPath);
+      } catch (err) {
+        // "Cancelled" rejections must propagate so the job stops immediately.
+        if (err instanceof Error && err.message === "Cancelled") throw err;
+        ariaOutcome = "failed";
+      }
+      if (ariaOutcome === "ok" && isValidZip(partialPath)) {
+        safeUnlink(ariaControlPath);
+        renameSync(partialPath, archivePath);
+        return;
+      }
+      if (activeJobs.get(jobId)?.cancelled) throw new Error("Cancelled");
+      // aria2c writes sparse multi-segment files that a sequential fetch
+      // cannot append to; clear them before retrying or falling back.
+      safeUnlink(partialPath);
       safeUnlink(ariaControlPath);
-      renameSync(partialPath, archivePath);
-      return;
+      if (attempt < 3) {
+        await new Promise((resolve) => setTimeout(resolve, 1500));
+      }
     }
-    logger.warn({ jobId, url }, "aria2c archive download is incomplete; retrying with a single stream");
+    if (ariaOutcome !== "ok") {
+      logger.warn({ jobId, url, attempts: 3 }, "Parallel archive download failed; falling back to single stream");
+    }
   }
+
+  throwIfCancelled(jobId);
   if (ariaOutcome !== "unavailable" || existsSync(ariaControlPath)) {
     // aria2c writes sparse multi-segment files, which a sequential fetch
     // cannot append to; clear them before the single-stream fallback.
@@ -1896,30 +1920,51 @@ async function downloadSingle(
 ): Promise<string> {
   // Use aria2c for YouTube only when the user explicitly enabled it; by default
   // yt-dlp's native downloader is used (safest against 403s).
-  let useAria2c = aria2cSettings.aria2cEnabled && isAria2cAvailable();
+  const useAria2c = aria2cSettings.aria2cEnabled && isAria2cAvailable();
   let lastError: unknown;
+  let message = "";
+
+  if (useAria2c) {
+    // Retry the parallel aria2c download a few times before falling back to the
+    // slower yt-dlp native downloader. YouTube throttles single connections, so a
+    // transient aria2c failure should not condemn the whole download to the slow
+    // native path. Mirrors the archive.org download retry logic.
+    for (let attempt = 1; attempt <= 3; attempt += 1) {
+      try {
+        return await downloadSingleAttempt(
+          jobId, url, outputTemplate, onProgress, extraArgs, audioFormat, true, formatSelection, scope,
+        );
+      } catch (error) {
+        lastError = error;
+        message = error instanceof Error ? error.message : String(error);
+        if (activeJobs.get(jobId)?.cancelled || message === "Cancelled") throw error;
+        if (attempt === 3) break;
+        const isFatal = isPermanentAvailabilityError(message);
+        if (isFatal) break;
+        if (/requested format is not available/i.test(message)) break;
+        const delayMs = Math.min(1500 * attempt, 6000);
+        logger.warn({ attempt, retries: 3, label: "youtube aria2c", err: message, delayMs }, "Retrying aria2c download after error");
+        await new Promise((resolve) => setTimeout(resolve, delayMs));
+        if (activeJobs.get(jobId)?.cancelled) throw new Error("Cancelled");
+        // aria2c writes sparse multi-segment files that a sequential native
+        // downloader cannot append to; clear them before retrying.
+        try { rmSync(`${outputTemplate}.part`, { recursive: true, force: true }); } catch {}
+        try { rmSync(`${outputTemplate}.aria2`, { recursive: true, force: true }); } catch {}
+      }
+    }
+    const msg = lastError instanceof Error ? lastError.message : String(lastError);
+    logger.warn({ jobId, url, attempts: 3, err: msg }, "Parallel YouTube download failed; falling back to native downloader");
+  }
+
+  // Fall back to yt-dlp's native downloader (or use it directly when aria2c is disabled)
   try {
     return await downloadSingleAttempt(
-      jobId, url, outputTemplate, onProgress, extraArgs, audioFormat, useAria2c, formatSelection, scope,
+      jobId, url, outputTemplate, onProgress, extraArgs, audioFormat, false, formatSelection, scope,
     );
   } catch (error) {
     lastError = error;
-    let message = error instanceof Error ? error.message : String(error);
+    message = error instanceof Error ? error.message : String(error);
     if (activeJobs.get(jobId)?.cancelled || message === "Cancelled") throw error;
-
-    if (useAria2c && !isPermanentAvailabilityError(message) && !/requested format is not available/i.test(message)) {
-      logger.warn({ jobId, url, err: message }, "aria2c download failed; retrying with yt-dlp's native downloader");
-      useAria2c = false;
-      try {
-        return await downloadSingleAttempt(
-          jobId, url, outputTemplate, onProgress, extraArgs, audioFormat, false, formatSelection, scope,
-        );
-      } catch (nativeError) {
-        lastError = nativeError;
-        message = nativeError instanceof Error ? nativeError.message : String(nativeError);
-        if (activeJobs.get(jobId)?.cancelled || message === "Cancelled") throw nativeError;
-      }
-    }
 
     const isYoutube = isYouTubeUrl(url);
     const selectedFormat = isYoutube ? formatSelection.format ?? audioFormat : "worstaudio/worst";
@@ -2627,6 +2672,7 @@ async function streamYtDlpToMp3Attempt(
   audioFormat: string,
   onProgress: ((pct: number) => void) | undefined,
   useCookies: boolean,
+  useAria2c: boolean,
   scope?: string,
 ): Promise<StreamedYtDlpResult> {
   const partialOutput = outputMp3.replace(/\.mp3$/i, ".part.mp3");
@@ -2706,7 +2752,7 @@ async function streamYtDlpToMp3Attempt(
     // Download to a temp source file WITHOUT holding an FFmpeg permit, so the
     // runConcurrent worker pool can run several downloads in parallel up to
     // playlistConcurrency. The FFmpeg permit is taken only for the encode.
-    yt = registerProc(jobId, runYtDlp(ytArgs, [...(useCookies ? [] : ["--no-cookies"]), ...getAria2cArgs(true)]), scope);
+    yt = registerProc(jobId, runYtDlp(ytArgs, [...(useCookies ? [] : ["--no-cookies"]), ...(useAria2c ? getAria2cArgs(true) : [])]), scope);
     yt.stdout?.on("data", (c: Buffer) => c.toString().split(/\r?\n/).forEach(handleLine));
     yt.stderr?.on("data", (c: Buffer) => {
       const text = c.toString();
@@ -2875,27 +2921,42 @@ export async function streamYtDlpToMp3(
     format: string,
     useCookies: boolean,
   ): Promise<StreamedYtDlpResult> => {
+    const aria2cEnabled = aria2cSettings.aria2cEnabled && isAria2cAvailable();
     let lastError: unknown;
-    for (let attempt = 1; attempt <= STREAM_NETWORK_ATTEMPTS; attempt++) {
-      try {
-        return await streamYtDlpToMp3Attempt(
-          jobId, url, outputMp3, job, format, onProgress, useCookies, scope,
-        );
-      } catch (error) {
-        lastError = error;
-        throwIfCancelled(error);
-        const message = error instanceof Error ? error.message : String(error);
-        if (activeJobs.get(jobId)?.cancelled) throw new Error("Cancelled");
-        if (attempt === STREAM_NETWORK_ATTEMPTS || !isYtDlpRecoverableNetworkError(message)) {
-          throw error;
+
+    // Try aria2c first (if enabled), then fall back to yt-dlp's native downloader.
+    // Mirrors the archive.org download retry logic: a transient aria2c failure
+    // should not condemn the whole download to the slower native path.
+    const methods = aria2cEnabled
+      ? [{ useAria2c: true }, { useAria2c: false }]
+      : [{ useAria2c: false }];
+
+    for (const { useAria2c } of methods) {
+      for (let attempt = 1; attempt <= STREAM_NETWORK_ATTEMPTS; attempt++) {
+        try {
+          return await streamYtDlpToMp3Attempt(
+            jobId, url, outputMp3, job, format, onProgress, useCookies, useAria2c, scope,
+          );
+        } catch (error) {
+          lastError = error;
+          throwIfCancelled(error);
+          const message = error instanceof Error ? error.message : String(error);
+          if (activeJobs.get(jobId)?.cancelled) throw new Error("Cancelled");
+          if (attempt === STREAM_NETWORK_ATTEMPTS || !isYtDlpRecoverableNetworkError(message)) {
+            break;
+          }
+          const delayMs = Math.min(2000 * attempt, 8000);
+          logger.warn(
+            { jobId, format, useCookies, useAria2c, attempt, retries: STREAM_NETWORK_ATTEMPTS, delayMs, err: message },
+            "YouTube stream hit a transient network error; retrying",
+          );
+          await new Promise((resolve) => setTimeout(resolve, delayMs));
+          if (activeJobs.get(jobId)?.cancelled) throw new Error("Cancelled");
         }
-        const delayMs = Math.min(2000 * attempt, 8000);
-        logger.warn(
-          { jobId, format, useCookies, attempt, retries: STREAM_NETWORK_ATTEMPTS, delayMs, err: message },
-          "YouTube stream hit a transient network error; retrying",
-        );
-        await new Promise((resolve) => setTimeout(resolve, delayMs));
-        if (activeJobs.get(jobId)?.cancelled) throw new Error("Cancelled");
+      }
+      if (useAria2c && methods.length > 1) {
+        const msg = lastError instanceof Error ? lastError.message : String(lastError);
+        logger.warn({ jobId, url, format, err: msg }, "aria2c YouTube stream failed; falling back to native downloader");
       }
     }
     throw lastError;
