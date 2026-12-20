@@ -60,6 +60,7 @@ async function getAll(): Promise<Record<string, unknown>> {
     ...DEFAULT_ARIA2C_SETTINGS,
     archiveUploadMode: DEFAULT_ARCHIVE_UPLOAD_MODE,
     googleShellMode: false,
+    monitoringEnabled: false,
   };
   for (const row of rows) {
     // Drop the legacy setting permanently; libmp3lame is single-threaded so
