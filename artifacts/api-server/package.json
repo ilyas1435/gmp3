@@ -27,7 +27,8 @@
     "test:move-to-persistent": "NODE_ENV=production node --test tests/move-to-persistent.test.mjs",
     "test:disk-space": "node --experimental-strip-types --test tests/disk-space.test.mjs",
     "test:temp-sweep": "node --experimental-strip-types --test tests/temp-artifact-sweep.test.mjs",
-    "test:zip": "node --experimental-strip-types --test tests/zip-integrity.test.mjs"
+    "test:zip": "node --experimental-strip-types --test tests/zip-integrity.test.mjs",
+    "test:monitoring": "node --experimental-strip-types --test tests/monitoring.test.mjs tests/monitoring-disabled.test.mjs"
   },
   "dependencies": {
     "@workspace/api-zod": "workspace:*",
