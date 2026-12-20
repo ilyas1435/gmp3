@@ -116,18 +116,20 @@ export default function MonitoringPanel() {
       });
       if (!res.ok) {
         const data = (await res.json().catch(() => ({}))) as { error?: string };
-        throw new Error(data.error || "Failed to toggle monitoring");
+        throw new Error(data.error || `HTTP ${res.status}`);
       }
       await res.json();
+      // Sync React Query cache so settingsQuery.data reflects the new value.
+      await settingsQuery.refetch();
       setIsEnabled((prev: boolean) => !prev);
       toast({
         title: "Monitoring",
         description: `Monitoring ${!isEnabled ? "enabled" : "disabled"}`,
       });
-    } catch {
+    } catch (err) {
       toast({
         title: "Monitoring",
-        description: "Failed to toggle monitoring",
+        description: err instanceof Error ? err.message : "Failed to toggle monitoring",
         variant: "destructive",
       });
     } finally {
