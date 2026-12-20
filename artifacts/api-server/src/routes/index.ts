@@ -8,6 +8,7 @@ import conversionGroupsRouter from "./conversion-groups";
 import updatesRouter from "./updates";
 import storageCleanupRouter from "./storage-cleanup";
 import securityRouter from "./security";
+import monitoringRouter from "./monitoring";
 
 const router: IRouter = Router();
 
@@ -20,5 +21,6 @@ router.use(conversionGroupsRouter);
 router.use(updatesRouter);
 router.use(storageCleanupRouter);
 router.use(securityRouter);
+router.use(monitoringRouter);
 
 export default router;

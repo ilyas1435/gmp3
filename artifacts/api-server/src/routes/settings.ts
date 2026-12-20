@@ -48,6 +48,7 @@ const ALLOWED_KEYS = new Set([
   "ffmpegLowCpuMode",
   "archiveUploadMode",
   "googleShellMode",
+  "monitoringEnabled",
 ]);
 
 async function getAll(): Promise<Record<string, unknown>> {
