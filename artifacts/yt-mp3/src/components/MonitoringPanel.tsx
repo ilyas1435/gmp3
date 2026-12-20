@@ -152,31 +152,32 @@ export default function MonitoringPanel() {
       }
       const data = (await res.json()) as MonitoringOverview;
       setOverview(data);
+      // Schedule next poll based on whether there are active downloads:
+      // fast (1s) when jobs are running, slow (10s) when idle.
+      const hasActive = data.downloads.some(
+        (d) => ["pending", "downloading", "converting", "zipping"].includes(d.status),
+      );
+      const delay = hasActive ? POLL_ACTIVE_MS : POLL_IDLE_MS;
+      if (pollTimer.current) clearTimeout(pollTimer.current);
+      pollTimer.current = setTimeout(() => {
+        void fetchOverview();
+      }, delay);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to fetch monitoring data");
+      // Retry after the idle interval on error.
+      if (pollTimer.current) clearTimeout(pollTimer.current);
+      pollTimer.current = setTimeout(() => {
+        void fetchOverview();
+      }, POLL_IDLE_MS);
     } finally {
       setLoading(false);
     }
   }, [isEnabled]);
 
-  const schedulePoll = useCallback(() => {
-    if (!mounted.current || !isEnabled) return;
-    if (pollTimer.current) clearTimeout(pollTimer.current);
-    const hasActive = overview?.downloads.some(
-      (d) => ["pending", "downloading", "converting", "zipping"].includes(d.status),
-    ) ?? false;
-    const delay = hasActive ? POLL_ACTIVE_MS : POLL_IDLE_MS;
-    pollTimer.current = setTimeout(() => {
-      void fetchOverview();
-      schedulePoll();
-    }, delay);
-  }, [isEnabled, overview, fetchOverview]);
-
   useEffect(() => {
     mounted.current = true;
     if (isEnabled) {
       void fetchOverview();
-      schedulePoll();
     } else {
       if (pollTimer.current) clearTimeout(pollTimer.current);
       pollTimer.current = null;
@@ -185,7 +186,7 @@ export default function MonitoringPanel() {
       mounted.current = false;
       if (pollTimer.current) clearTimeout(pollTimer.current);
     };
-  }, [isEnabled, fetchOverview, schedulePoll]);
+  }, [isEnabled, fetchOverview]);
 
   useEffect(() => {
     if (settingsQuery.data?.monitoringEnabled !== undefined) {
