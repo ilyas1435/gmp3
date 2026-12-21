@@ -81,7 +81,7 @@ test("YouTube audio downloads to a temp source, then encodes from a seekable fil
   assert.match(block, /shouldRetryYouTubeWithCookies/);
   assert.match(block, /canUseCookies[\s\S]*?\{ format: audioFormat, useCookies: true \}[\s\S]*?\{ format: fallbackFormat, useCookies: true \}/);
   assert.match(block, /:\s*\[[\s\S]*?\{ format: audioFormat, useCookies: false \}[\s\S]*?\{ format: fallbackFormat, useCookies: false \}/);
-  assert.match(block, /onProgress, useCookies, useAria2c, scope, onActivity/);
+  assert.match(block, /onProgress, useCookies, scope, onActivity/);
 });
 
 test("size-first sorting picks tiny audio rather than a larger high-quality stream", () => {

@@ -24,22 +24,35 @@ test("yt-dlp runs in its own process group so aria2c children are killed too", (
   assert.match(source, /for \(const proc of targets\) signalProcess\(proc, "SIGKILL"\)/);
 });
 
-test("aria2c streaming tracks get file-growth heartbeats, progress, and stale-part cleanup", () => {
+test("YouTube streaming uses chunked native yt-dlp with progress and stale-part cleanup", () => {
   const start = source.indexOf("async function streamYtDlpToMp3Attempt(");
   const end = source.indexOf("export async function streamYtDlpToMp3(", start);
   assert.ok(start >= 0 && end > start);
   const block = source.slice(start, end);
-  // aria2c emits no [download] NN% lines; source-size polling feeds timeout + UI.
-  assert.match(block, /if \(useAria2c\) \{[\s\S]*?setInterval\(/);
-  assert.match(block, /currentStreamSourceSize\(rawTemplate\)/);
+  // Native yt-dlp with --http-chunk-size avoids YouTube's per-connection
+  // throttle and emits normal [download] progress lines.
+  assert.match(block, /"--http-chunk-size", YOUTUBE_HTTP_CHUNK_SIZE/);
+  assert.doesNotMatch(block, /getAria2cArgs\(true\)/);
+  assert.doesNotMatch(block, /setInterval\(/);
   assert.match(block, /onActivity\?\.\(\)/);
   assert.match(block, /recordDownloadLine\(jobId,/);
-  assert.match(block, /pct\.toFixed\(1\)}% of/);
   // Stale sparse .part/.aria2 files are cleared before an attempt and on failure.
   assert.match(block, /removeStreamAttemptSources\(rawTemplate\)/);
   assert.match(source, /filesize: numberValue\("FILESIZE_APPROX:"\) \?\? numberValue\("FILESIZE:"\)/);
-  // Both aria2c and native yt-dlp streaming paths receive the activity bumper.
+  // Streaming no longer tries aria2c first; it passes the activity bumper through.
+  assert.match(source, /streamYtDlpToMp3Attempt\(\s*jobId, url, outputMp3, job, format, onProgress, useCookies, scope, onActivity/);
+  assert.doesNotMatch(source, /aria2c YouTube stream failed/);
   assert.ok((source.match(/trackScope,\s*bumpActivity,?\s*\)/g) ?? []).length >= 2);
+});
+
+test("single YouTube downloads use chunked native yt-dlp instead of aria2c", () => {
+  const start = source.indexOf("async function downloadSingleAttempt(");
+  const end = source.indexOf("async function downloadSingle(", start);
+  assert.ok(start >= 0 && end > start);
+  const block = source.slice(start, end);
+  assert.match(block, /isYoutube\s*\?\s*\["--http-chunk-size", YOUTUBE_HTTP_CHUNK_SIZE\]/);
+  assert.match(source, /const YOUTUBE_HTTP_CHUNK_SIZE = "10M"/);
+  assert.match(source, /const useAria2c = !isYoutube && aria2cSettings\.aria2cEnabled/);
 });
 
 test("the streaming download registers both children under the track scope", () => {

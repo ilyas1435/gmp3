@@ -311,6 +311,11 @@ export function setPlaylistConcurrency(value: number): void {
 // Per-track download + convert timeout — generous to handle slow servers
 const TRACK_TIMEOUT_MS = 5 * 60 * 1000; // 5 minutes
 
+// YouTube throttles a single long-lived HTTPS connection to ~30 KB/s after a
+// short initial burst. yt-dlp's native downloader with --http-chunk-size opens
+// a fresh Range request for each chunk, which stays at full speed.
+const YOUTUBE_HTTP_CHUNK_SIZE = "10M";
+
 // ─── Active job tracking (for cancel) ───────────────────────────────────────
 
 export interface ActiveJob {
@@ -1858,7 +1863,12 @@ async function downloadSingleAttempt(
         `[timing] yt-dlp download (${outcome}) job=${jobId} seconds=${seconds} bytes=${bytes} path=${filePath ?? outputTemplate}`,
       );
     };
-    const downloaderArgs = useAria2c ? getAria2cArgs(isYoutube) : [];
+    // YouTube: use yt-dlp's native chunked HTTP downloader instead of aria2c.
+    // aria2c keeps long-lived connections that YouTube throttles to ~30 KB/s;
+    // chunked Range requests each start fresh and run at full speed.
+    const downloaderArgs = isYoutube
+      ? ["--http-chunk-size", YOUTUBE_HTTP_CHUNK_SIZE]
+      : useAria2c ? getAria2cArgs(false) : [];
     // Actually download each candidate; do not let a failed probe silently skip 139.
     const dl = registerProc(jobId, runYtDlp(dlArgs, [...extraArgs, ...downloaderArgs]), scope);
     let rawFile = "";
@@ -1964,17 +1974,17 @@ async function downloadSingle(
   formatSelection: YtDlpFormatSelection = {},
   scope?: string,
 ): Promise<string> {
-  // Use aria2c for YouTube only when the user explicitly enabled it; by default
-  // yt-dlp's native downloader is used (safest against 403s).
-  const useAria2c = aria2cSettings.aria2cEnabled && isAria2cAvailable();
+  const isYoutube = isYouTubeUrl(url);
+  // YouTube always uses yt-dlp's native chunked downloader: aria2c's
+  // long-lived connections get throttled by YouTube (~30 KB/s each).
+  // Other sites still use aria2c when the user enabled it.
+  const useAria2c = !isYoutube && aria2cSettings.aria2cEnabled && isAria2cAvailable();
   let lastError: unknown;
   let message = "";
 
   if (useAria2c) {
     // Retry the parallel aria2c download a few times before falling back to the
-    // slower yt-dlp native downloader. YouTube throttles single connections, so a
-    // transient aria2c failure should not condemn the whole download to the slow
-    // native path. Mirrors the archive.org download retry logic.
+    // native downloader. Mirrors the archive.org download retry logic.
     for (let attempt = 1; attempt <= 3; attempt += 1) {
       try {
         return await downloadSingleAttempt(
@@ -2011,7 +2021,6 @@ async function downloadSingle(
     message = error instanceof Error ? error.message : String(error);
     if (activeJobs.get(jobId)?.cancelled || message === "Cancelled") throw error;
 
-    const isYoutube = isYouTubeUrl(url);
     const selectedFormat = isYoutube ? formatSelection.format ?? audioFormat : "worstaudio/worst";
     const fallbackFormat = isYoutube ? buildYouTubeAudioFormat("original") : "worst";
     if (isYoutube && /requested format is not available/i.test(message)) {
@@ -2712,15 +2721,6 @@ function streamAttemptSourceFiles(rawTemplate: string): string[] {
   }
 }
 
-function currentStreamSourceSize(rawTemplate: string): number {
-  let total = 0;
-  for (const filePath of streamAttemptSourceFiles(rawTemplate)) {
-    if (filePath.endsWith(".aria2")) continue;
-    try { total += statSync(filePath).size; } catch { /* file raced away */ }
-  }
-  return total;
-}
-
 function removeStreamAttemptSources(rawTemplate: string): void {
   for (const filePath of streamAttemptSourceFiles(rawTemplate)) safeUnlink(filePath);
 }
@@ -2753,7 +2753,6 @@ async function streamYtDlpToMp3Attempt(
   audioFormat: string,
   onProgress: ((pct: number) => void) | undefined,
   useCookies: boolean,
-  useAria2c: boolean,
   scope?: string,
   onActivity?: () => void,
 ): Promise<StreamedYtDlpResult> {
@@ -2785,6 +2784,7 @@ async function streamYtDlpToMp3Attempt(
     "--no-playlist",
     "-f", audioFormat,
     "--format-sort-force", "-S", "size,abr,asr,tbr",
+    "--http-chunk-size", YOUTUBE_HTTP_CHUNK_SIZE,
     // Metadata goes to a tiny sidecar file, never to stdout (stdout is media).
     "--print-to-file", "before_dl:TITLE:%(title)j", metaPath,
     "--print-to-file", "before_dl:DURATION:%(duration)j", metaPath,
@@ -2818,7 +2818,6 @@ async function streamYtDlpToMp3Attempt(
   let rawFile = "";
   let downloadedBytes = 0;
   let yt: ReturnType<typeof spawn> | undefined;
-  let downloadHeartbeat: ReturnType<typeof setInterval> | undefined;
 
   const handleLine = (line: string) => {
     const t = line.trim();
@@ -2843,38 +2842,7 @@ async function streamYtDlpToMp3Attempt(
     // Download to a temp source file WITHOUT holding an FFmpeg permit, so the
     // runConcurrent worker pool can run several downloads in parallel up to
     // playlistConcurrency. The FFmpeg permit is taken only for the encode.
-    yt = registerProc(jobId, runYtDlp(ytArgs, [...(useCookies ? [] : ["--no-cookies"]), ...(useAria2c ? getAria2cArgs(true) : [])]), scope);
-    // aria2c (via yt-dlp's external downloader) prints no [download] NN%
-    // progress lines, so rely on the growing source file for both the
-    // inactivity timeout and real-time progress/monitoring speed.
-    if (useAria2c) {
-      let lastBytes = 0;
-      let lastSampleAt = Date.now();
-      let lastPct = 0;
-      downloadHeartbeat = setInterval(() => {
-        const bytes = currentStreamSourceSize(rawTemplate);
-        if (bytes <= lastBytes) return;
-        const now = Date.now();
-        const elapsed = Math.max(0.001, (now - lastSampleAt) / 1000);
-        const speedBps = (bytes - lastBytes) / elapsed;
-        lastBytes = bytes;
-        lastSampleAt = now;
-        onActivity?.();
-        const total = parseStreamMetadata(metaPath).filesize;
-        if (!total || total <= 0) return;
-        const pct = Math.min(99, Math.max(0, (bytes / total) * 100));
-        if (pct <= lastPct + 0.5) return;
-        lastPct = pct;
-        onProgress?.(pct);
-        const mib = (value: number) => (value / (1024 * 1024)).toFixed(2);
-        const etaSeconds = speedBps > 0 ? Math.max(0, (total - bytes) / speedBps) : 0;
-        const eta = `${String(Math.floor(etaSeconds / 60)).padStart(2, "0")}:${String(Math.floor(etaSeconds % 60)).padStart(2, "0")}`;
-        // Feed monitoring-stats a yt-dlp-shaped progress line so the
-        // diagnostics UI shows aria2c download speed/ETA/progress too.
-        recordDownloadLine(jobId, `[download] ${pct.toFixed(1)}% of ${mib(total)}MiB at ${mib(speedBps)}MiB/s ETA ${eta}`);
-      }, 1000);
-      downloadHeartbeat.unref?.();
-    }
+    yt = registerProc(jobId, runYtDlp(ytArgs, useCookies ? [] : ["--no-cookies"]), scope);
     yt.stdout?.on("data", (c: Buffer) => c.toString().split(/\r?\n/).forEach(handleLine));
     yt.stderr?.on("data", (c: Buffer) => {
       const text = c.toString();
@@ -2932,10 +2900,6 @@ async function streamYtDlpToMp3Attempt(
       throw new Error(`yt-dlp produced no source file for conversion${tail ? ` (${tail})` : ""}`);
     }
     downloadedBytes = statSync(rawFile).size;
-    if (downloadHeartbeat) {
-      clearInterval(downloadHeartbeat);
-      downloadHeartbeat = undefined;
-    }
     const metadata = parseStreamMetadata(metaPath);
 
     // Encode now; the FFmpeg permit is held for the conversion only, not the
@@ -3014,7 +2978,6 @@ async function streamYtDlpToMp3Attempt(
     );
     throw error;
   } finally {
-    if (downloadHeartbeat) clearInterval(downloadHeartbeat);
     safeUnlink(metaPath);
   }
 }
@@ -3063,42 +3026,29 @@ export async function streamYtDlpToMp3(
     format: string,
     useCookies: boolean,
   ): Promise<StreamedYtDlpResult> => {
-    const aria2cEnabled = aria2cSettings.aria2cEnabled && isAria2cAvailable();
     let lastError: unknown;
-
-    // Try aria2c first (if enabled), then fall back to yt-dlp's native downloader.
-    // Mirrors the archive.org download retry logic: a transient aria2c failure
-    // should not condemn the whole download to the slower native path.
-    const methods = aria2cEnabled
-      ? [{ useAria2c: true }, { useAria2c: false }]
-      : [{ useAria2c: false }];
-
-    for (const { useAria2c } of methods) {
-      for (let attempt = 1; attempt <= STREAM_NETWORK_ATTEMPTS; attempt++) {
-        try {
-          return await streamYtDlpToMp3Attempt(
-            jobId, url, outputMp3, job, format, onProgress, useCookies, useAria2c, scope, onActivity,
-          );
-        } catch (error) {
-          lastError = error;
-          throwIfCancelled(error);
-          const message = error instanceof Error ? error.message : String(error);
-          if (activeJobs.get(jobId)?.cancelled) throw new Error("Cancelled");
-          if (attempt === STREAM_NETWORK_ATTEMPTS || !isYtDlpRecoverableNetworkError(message)) {
-            break;
-          }
-          const delayMs = Math.min(2000 * attempt, 8000);
-          logger.warn(
-            { jobId, format, useCookies, useAria2c, attempt, retries: STREAM_NETWORK_ATTEMPTS, delayMs, err: message },
-            "YouTube stream hit a transient network error; retrying",
-          );
-          await new Promise((resolve) => setTimeout(resolve, delayMs));
-          if (activeJobs.get(jobId)?.cancelled) throw new Error("Cancelled");
+    // YouTube always uses yt-dlp's native chunked downloader (--http-chunk-size).
+    // aria2c's long-lived connections get throttled to ~30 KB/s each.
+    for (let attempt = 1; attempt <= STREAM_NETWORK_ATTEMPTS; attempt++) {
+      try {
+        return await streamYtDlpToMp3Attempt(
+          jobId, url, outputMp3, job, format, onProgress, useCookies, scope, onActivity,
+        );
+      } catch (error) {
+        lastError = error;
+        throwIfCancelled(error);
+        const message = error instanceof Error ? error.message : String(error);
+        if (activeJobs.get(jobId)?.cancelled) throw new Error("Cancelled");
+        if (attempt === STREAM_NETWORK_ATTEMPTS || !isYtDlpRecoverableNetworkError(message)) {
+          break;
         }
-      }
-      if (useAria2c && methods.length > 1) {
-        const msg = lastError instanceof Error ? lastError.message : String(lastError);
-        logger.warn({ jobId, url, format, err: msg }, "aria2c YouTube stream failed; falling back to native downloader");
+        const delayMs = Math.min(2000 * attempt, 8000);
+        logger.warn(
+          { jobId, format, useCookies, attempt, retries: STREAM_NETWORK_ATTEMPTS, delayMs, err: message },
+          "YouTube stream hit a transient network error; retrying",
+        );
+        await new Promise((resolve) => setTimeout(resolve, delayMs));
+        if (activeJobs.get(jobId)?.cancelled) throw new Error("Cancelled");
       }
     }
     throw lastError;
