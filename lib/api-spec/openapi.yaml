@@ -545,6 +545,8 @@ components:
         - otherHttpConnections
         - aria2cEnabled
         - aria2cSplits
+        - youtubeProxyEnabled
+        - youtubeProxyUrl
         - playlistDownloadMode
         - playlistConcurrency
         - archiveUploadMode
@@ -598,6 +600,12 @@ components:
           maximum: 16
           default: 4
           description: aria2c connections/splits per download (1–16, default 4). Values above 4 give no measured speed gain and increase 403 risk.
+        youtubeProxyEnabled:
+          type: boolean
+          description: Route YouTube yt-dlp downloads through a proxy.
+        youtubeProxyUrl:
+          type: string
+          description: Proxy URL for YouTube yt-dlp downloads (http/https/socks4/socks5).
         playlistDownloadMode:
           type: string
           enum: [all, select]

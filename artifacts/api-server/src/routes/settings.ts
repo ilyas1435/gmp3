@@ -6,6 +6,7 @@ import {
   DEFAULT_PLAYLIST_SETTINGS,
   DEFAULT_ARCHIVE_UPLOAD_MODE,
   DEFAULT_FFMPEG_SETTINGS,
+  DEFAULT_YOUTUBE_PROXY_SETTINGS,
   isArchiveUploadMode,
   DEFAULT_DOWNLOAD_SETTINGS,
   isNetworkSettingKey,
@@ -19,10 +20,11 @@ import {
   readPlaylistSettings,
   readNetworkSettings,
   readFfmpegSettings,
+  readYoutubeProxySettings,
 } from "../lib/download-settings";
 import { GetSettingsResponse, UpdateSettingsBody, UpdateSettingsResponse } from "@workspace/api-zod";
 import { logger } from "../lib/logger";
-import { setAria2cSettings, setCookiesEnabled, setFfmpegSettings, setNetworkSettings, setPlaylistConcurrency } from "./conversions";
+import { setAria2cSettings, setCookiesEnabled, setFfmpegSettings, setNetworkSettings, setPlaylistConcurrency, setYoutubeProxySettings } from "./conversions";
 
 const router: IRouter = Router();
 
@@ -41,6 +43,8 @@ const ALLOWED_KEYS = new Set([
   "otherHttpConnections",
   "aria2cEnabled",
   "aria2cSplits",
+  "youtubeProxyEnabled",
+  "youtubeProxyUrl",
   "playlistDownloadMode",
   "playlistConcurrency",
   "ffmpegCompressionLevel",
@@ -58,6 +62,7 @@ async function getAll(): Promise<Record<string, unknown>> {
     ...DEFAULT_PLAYLIST_SETTINGS,
     ...DEFAULT_FFMPEG_SETTINGS,
     ...DEFAULT_ARIA2C_SETTINGS,
+    ...DEFAULT_YOUTUBE_PROXY_SETTINGS,
     archiveUploadMode: DEFAULT_ARCHIVE_UPLOAD_MODE,
     googleShellMode: false,
     monitoringEnabled: false,
@@ -73,12 +78,14 @@ async function getAll(): Promise<Record<string, unknown>> {
   Object.assign(result, readPlaylistSettings(result));
   Object.assign(result, readFfmpegSettings(result));
   Object.assign(result, readAria2cSettings(result));
+  Object.assign(result, readYoutubeProxySettings(result));
   if (!isArchiveUploadMode(result.archiveUploadMode)) {
     result.archiveUploadMode = DEFAULT_ARCHIVE_UPLOAD_MODE;
   }
   setPlaylistConcurrency((result.playlistConcurrency as number) ?? DEFAULT_PLAYLIST_SETTINGS.playlistConcurrency);
   setFfmpegSettings(readFfmpegSettings(result));
   setAria2cSettings(readAria2cSettings(result));
+  setYoutubeProxySettings(readYoutubeProxySettings(result));
   return result;
 }
 
@@ -192,6 +199,18 @@ router.put("/settings", async (req, res) => {
     });
     return;
   }
+  const invalidYoutubeProxySetting = updates.find(([key, value]) =>
+    (key === "youtubeProxyEnabled" && typeof value !== "boolean")
+    || (key === "youtubeProxyUrl" && (typeof value !== "string" || (value.trim() && !/^https?:\/\/|^socks5h?:\/\/|^socks4a?:\/\//i.test(value.trim())))),
+  );
+  if (invalidYoutubeProxySetting) {
+    res.status(400).json({
+      error: invalidYoutubeProxySetting[0] === "youtubeProxyUrl"
+        ? "youtubeProxyUrl must be a valid proxy URL (http/https/socks4/socks5) or empty"
+        : "youtubeProxyEnabled must be true or false",
+    });
+    return;
+  }
   const invalidArchiveUploadMode = updates.find(
     ([key, value]) => key === "archiveUploadMode" && !isArchiveUploadMode(value),
   );
@@ -226,6 +245,7 @@ router.put("/settings", async (req, res) => {
     setNetworkSettings(readNetworkSettings(settings));
     setFfmpegSettings(readFfmpegSettings(settings));
     setAria2cSettings(readAria2cSettings(settings));
+    setYoutubeProxySettings(readYoutubeProxySettings(settings));
     res.json(UpdateSettingsResponse.parse(settings));
   } catch (err: any) {
     logger.error({ err: err?.message }, "Failed to save settings");

@@ -277,6 +277,14 @@ export const GetSettingsResponse = zod.object({
     .describe(
       "aria2c connections/splits per download (1–16, default 4). Values above 4 give no measured speed gain and increase 403 risk.",
     ),
+  youtubeProxyEnabled: zod
+    .boolean()
+    .default(false)
+    .describe("Route YouTube yt-dlp downloads through a proxy."),
+  youtubeProxyUrl: zod
+    .string()
+    .default("socks5://127.0.0.1:40000")
+    .describe("Proxy URL for YouTube yt-dlp downloads (http/https/socks4/socks5)."),
   playlistDownloadMode: zod
     .enum(["all", "select"])
     .default(getSettingsResponsePlaylistDownloadModeDefault),
@@ -461,6 +469,8 @@ export const UpdateSettingsBody = zod.object({
     .optional(),
   aria2cEnabled: zod.boolean().optional(),
   aria2cSplits: zod.number().min(1).max(16).optional(),
+  youtubeProxyEnabled: zod.boolean().optional(),
+  youtubeProxyUrl: zod.string().optional(),
   playlistDownloadMode: zod.enum(["all", "select"]).optional(),
   playlistConcurrency: zod
     .number()
@@ -653,6 +663,14 @@ export const UpdateSettingsResponse = zod.object({
     .describe(
       "aria2c connections/splits per download (1–16, default 4). Values above 4 give no measured speed gain and increase 403 risk.",
     ),
+  youtubeProxyEnabled: zod
+    .boolean()
+    .default(false)
+    .describe("Route YouTube yt-dlp downloads through a proxy."),
+  youtubeProxyUrl: zod
+    .string()
+    .default("socks5://127.0.0.1:40000")
+    .describe("Proxy URL for YouTube yt-dlp downloads (http/https/socks4/socks5)."),
   playlistDownloadMode: zod
     .enum(["all", "select"])
     .default(updateSettingsResponsePlaylistDownloadModeDefault),

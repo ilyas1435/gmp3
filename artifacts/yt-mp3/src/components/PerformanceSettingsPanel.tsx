@@ -9,6 +9,8 @@ type PerformanceValues = {
   ffmpegLowCpuMode: boolean;
   aria2cEnabled: boolean;
   aria2cSplits: number;
+  youtubeProxyEnabled: boolean;
+  youtubeProxyUrl: string;
 };
 type SettingsSnapshot = NonNullable<ReturnType<typeof useSettings>["data"]>;
 
@@ -18,6 +20,8 @@ const DEFAULT_VALUES: PerformanceValues = {
   ffmpegLowCpuMode: true,
   aria2cEnabled: false,
   aria2cSplits: 4,
+  youtubeProxyEnabled: false,
+  youtubeProxyUrl: "socks5://127.0.0.1:40000",
 };
 
 function getPerformanceValues(settings: SettingsSnapshot): PerformanceValues {
@@ -27,6 +31,8 @@ function getPerformanceValues(settings: SettingsSnapshot): PerformanceValues {
     ffmpegLowCpuMode: settings.ffmpegLowCpuMode ?? DEFAULT_VALUES.ffmpegLowCpuMode,
     aria2cEnabled: settings.aria2cEnabled ?? DEFAULT_VALUES.aria2cEnabled,
     aria2cSplits: settings.aria2cSplits ?? DEFAULT_VALUES.aria2cSplits,
+    youtubeProxyEnabled: settings.youtubeProxyEnabled ?? DEFAULT_VALUES.youtubeProxyEnabled,
+    youtubeProxyUrl: settings.youtubeProxyUrl ?? DEFAULT_VALUES.youtubeProxyUrl,
   };
 }
 
@@ -35,7 +41,9 @@ function sameValues(left: PerformanceValues, right: PerformanceValues) {
     && left.ffmpegConcurrency === right.ffmpegConcurrency
     && left.ffmpegLowCpuMode === right.ffmpegLowCpuMode
     && left.aria2cEnabled === right.aria2cEnabled
-    && left.aria2cSplits === right.aria2cSplits;
+    && left.aria2cSplits === right.aria2cSplits
+    && left.youtubeProxyEnabled === right.youtubeProxyEnabled
+    && left.youtubeProxyUrl === right.youtubeProxyUrl;
 }
 
 type PerformancePreset = {
@@ -78,10 +86,13 @@ export function PerformanceSettingsPanel() {
     setSavedValues(next);
   }, [settingsQuery.data]);
 
+  const proxyUrl = values.youtubeProxyUrl.trim();
+  const proxyUrlValid = !values.youtubeProxyEnabled || !proxyUrl || /^https?:\/\/|^socks5h?:\/\/|^socks4a?:\/\//i.test(proxyUrl);
   const hasChanges = !!savedValues && !sameValues(values, savedValues);
   const isValid = Number.isInteger(values.ffmpegCompressionLevel) && values.ffmpegCompressionLevel >= 0 && values.ffmpegCompressionLevel <= 9
     && Number.isInteger(values.ffmpegConcurrency) && values.ffmpegConcurrency >= 1 && values.ffmpegConcurrency <= 16
-    && Number.isInteger(values.aria2cSplits) && values.aria2cSplits >= 1 && values.aria2cSplits <= 16;
+    && Number.isInteger(values.aria2cSplits) && values.aria2cSplits >= 1 && values.aria2cSplits <= 16
+    && proxyUrlValid;
 
   const updateValue = <K extends keyof PerformanceValues>(
     key: K,
@@ -101,7 +112,7 @@ export function PerformanceSettingsPanel() {
   const handleSubmit = (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!settingsQuery.data || !isValid || !hasChanges || saveMutation.isPending) return;
-    const submitted: SettingsUpdate = { ...values };
+    const submitted: SettingsUpdate = { ...values, youtubeProxyUrl: values.youtubeProxyUrl.trim() };
     setSaveError("");
     setSavedMessage(false);
     saveMutation.mutate(
@@ -278,6 +289,56 @@ export function PerformanceSettingsPanel() {
             <span className="block text-[10px] leading-4 text-muted-foreground">
               Default 4. Values above 4 give no measured speed gain and increase 403 risk — use 1–4.
             </span>
+          </label>
+        </section>
+
+        <section className="space-y-2 rounded-lg border border-border/60 bg-muted/20 p-3" aria-label="YouTube proxy">
+          <div className="flex items-start justify-between gap-3">
+            <div className="min-w-0">
+              <span className="text-xs font-semibold">Use proxy for YouTube</span>
+              <p className="mt-0.5 text-[10px] leading-4 text-muted-foreground">
+                Route YouTube yt-dlp downloads through a proxy. Useful when a default CDN node is unreachable.
+                Leave off to connect directly.
+              </p>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={values.youtubeProxyEnabled}
+              aria-label={`Use proxy for YouTube. ${values.youtubeProxyEnabled ? "Enabled" : "Disabled"}`}
+              data-testid="switch-youtube-proxy-enabled"
+              onClick={() => updateValue("youtubeProxyEnabled", !values.youtubeProxyEnabled)}
+              disabled={!settingsQuery.data || saveMutation.isPending}
+              className={`inline-flex min-h-8 shrink-0 items-center gap-1.5 rounded-md px-1.5 text-[11px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:opacity-50 ${
+                values.youtubeProxyEnabled ? "text-primary" : "text-muted-foreground"
+              }`}
+            >
+              <span>{values.youtubeProxyEnabled ? "On" : "Off"}</span>
+              <span className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors ${values.youtubeProxyEnabled ? "bg-primary" : "bg-muted-foreground/30"}`}>
+                <span className={`inline-block h-3 w-3 rounded-full bg-white shadow transition-transform ${values.youtubeProxyEnabled ? "translate-x-[1.125rem]" : "translate-x-1"}`} />
+              </span>
+            </button>
+          </div>
+          <label className="block min-w-0 space-y-1">
+            <span className="text-xs font-semibold">Proxy URL</span>
+            <input
+              type="text"
+              value={values.youtubeProxyUrl}
+              onChange={(event) => updateValue("youtubeProxyUrl", event.target.value)}
+              disabled={!settingsQuery.data || saveMutation.isPending || !values.youtubeProxyEnabled}
+              aria-label="YouTube proxy URL"
+              data-testid="input-youtube-proxy-url"
+              placeholder="socks5://127.0.0.1:40000"
+              className="h-10 w-full rounded-lg border border-input bg-background px-3 text-sm text-foreground outline-none transition-colors focus:border-primary focus:ring-2 focus:ring-primary/20 disabled:opacity-50"
+            />
+            <span className="block text-[10px] leading-4 text-muted-foreground">
+              Supports http/https/socks4/socks5 URLs. Default: <code className="font-mono">socks5://127.0.0.1:40000</code>
+            </span>
+            {!proxyUrlValid && (
+              <span role="alert" className="block text-[10px] leading-4 text-destructive">
+                Enter a valid proxy URL (http/https/socks4/socks5) or leave empty.
+              </span>
+            )}
           </label>
         </section>
 

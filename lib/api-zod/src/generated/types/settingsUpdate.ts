@@ -44,6 +44,10 @@ export interface SettingsUpdate {
   aria2cSplits?: number;
   /** Use aria2c as the yt-dlp downloader for YouTube. Off by default. */
   aria2cEnabled?: boolean;
+  /** Route YouTube yt-dlp downloads through a proxy. */
+  youtubeProxyEnabled?: boolean;
+  /** Proxy URL for YouTube yt-dlp downloads (http/https/socks4/socks5). */
+  youtubeProxyUrl?: string;
   playlistDownloadMode?: SettingsUpdatePlaylistDownloadMode;
   /**
    * @minimum 1

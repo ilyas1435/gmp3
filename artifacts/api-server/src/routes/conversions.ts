@@ -21,11 +21,13 @@ import {
   DEFAULT_DOWNLOAD_SETTINGS,
   DEFAULT_FFMPEG_SETTINGS,
   DEFAULT_PLAYLIST_SETTINGS,
+  DEFAULT_YOUTUBE_PROXY_SETTINGS,
   getSiteDownloadTuning,
   MAX_PLAYLIST_CONCURRENCY,
   type Aria2cSettings,
   type FfmpegSettings,
   type NetworkSettings,
+  type YoutubeProxySettings,
 } from "../lib/download-settings";
 import {
   CreateConversionBody,
@@ -226,6 +228,7 @@ const YOUTUBE_INTER_TRACK_DELAY_MS = 300;
 let aria2cAvailable: boolean | undefined;
 let networkSettings: NetworkSettings = { ...DEFAULT_DOWNLOAD_SETTINGS };
 let aria2cSettings: Aria2cSettings = { ...DEFAULT_ARIA2C_SETTINGS };
+let youtubeProxySettings: YoutubeProxySettings = { ...DEFAULT_YOUTUBE_PROXY_SETTINGS };
 
 export function setFfmpegSettings(settings: FfmpegSettings): void {
   ffmpegSettings = { ...settings };
@@ -245,6 +248,18 @@ export function setFfmpegSettings(settings: FfmpegSettings): void {
 
 export function setAria2cSettings(settings: Aria2cSettings): void {
   aria2cSettings = { ...settings };
+}
+
+export function setYoutubeProxySettings(settings: YoutubeProxySettings): void {
+  youtubeProxySettings = { ...settings };
+}
+
+function youtubeProxyArgs(isYoutube: boolean): string[] {
+  if (!isYoutube) return [];
+  if (!youtubeProxySettings.youtubeProxyEnabled) return [];
+  const proxyUrl = youtubeProxySettings.youtubeProxyUrl.trim();
+  if (!proxyUrl) return [];
+  return ["--proxy", proxyUrl];
 }
 
 // Input-side flags that reduce CPU and log churn. `-analyzeduration` must
@@ -1831,6 +1846,7 @@ async function downloadSingleAttempt(
     "--no-playlist", "--no-warnings",
     ...(isYoutube ? ["-f", format] : []),
     ...(isYoutube ? ["--extractor-args", "youtube:player_client=default,tv,android_vr"] : []),
+    ...youtubeProxyArgs(isYoutube),
     ...formatSortArgs,
     // Print selected format and title before download starts. The title is
     // reused for the MP3 filename, avoiding a second yt-dlp metadata probe.
@@ -2786,6 +2802,7 @@ async function streamYtDlpToMp3Attempt(
     "-f", audioFormat,
     "--format-sort-force", "-S", "size,abr,asr,tbr",
     "--extractor-args", "youtube:player_client=default,tv,android_vr",
+    ...youtubeProxyArgs(true),
     "--http-chunk-size", YOUTUBE_HTTP_CHUNK_SIZE,
     // Metadata goes to a tiny sidecar file, never to stdout (stdout is media).
     "--print-to-file", "before_dl:TITLE:%(title)j", metaPath,

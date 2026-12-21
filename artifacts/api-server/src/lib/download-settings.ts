@@ -13,6 +13,11 @@ export const DEFAULT_ARIA2C_SETTINGS = {
   aria2cSplits: 4,
 } as const;
 
+export const DEFAULT_YOUTUBE_PROXY_SETTINGS = {
+  youtubeProxyEnabled: false,
+  youtubeProxyUrl: "socks5://127.0.0.1:40000",
+} as const;
+
 export const DEFAULT_PLAYLIST_SETTINGS = {
   playlistDownloadMode: "all",
   playlistConcurrency: 7,
@@ -57,6 +62,11 @@ export type NetworkSettings = {
 export type Aria2cSettings = {
   aria2cEnabled: boolean;
   aria2cSplits: number;
+};
+
+export type YoutubeProxySettings = {
+  youtubeProxyEnabled: boolean;
+  youtubeProxyUrl: string;
 };
 
 export type PlaylistSettings = {
@@ -140,6 +150,19 @@ export function readAria2cSettings(values: Record<string, unknown>): Aria2cSetti
   return {
     aria2cEnabled: typeof values.aria2cEnabled === "boolean" ? values.aria2cEnabled : DEFAULT_ARIA2C_SETTINGS.aria2cEnabled,
     aria2cSplits: isValidAria2cSplits(values.aria2cSplits) ? values.aria2cSplits : DEFAULT_ARIA2C_SETTINGS.aria2cSplits,
+  };
+}
+
+export function readYoutubeProxySettings(values: Record<string, unknown>): YoutubeProxySettings {
+  const rawUrl = values.youtubeProxyUrl;
+  const youtubeProxyUrl = typeof rawUrl === "string" && rawUrl.trim()
+    ? rawUrl.trim()
+    : DEFAULT_YOUTUBE_PROXY_SETTINGS.youtubeProxyUrl;
+  return {
+    youtubeProxyEnabled: typeof values.youtubeProxyEnabled === "boolean"
+      ? values.youtubeProxyEnabled
+      : DEFAULT_YOUTUBE_PROXY_SETTINGS.youtubeProxyEnabled,
+    youtubeProxyUrl,
   };
 }
 
