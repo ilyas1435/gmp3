@@ -1817,7 +1817,7 @@ async function downloadSingleAttempt(
   const isYoutube = isYouTubeUrl(url);
   const tuning = getSiteDownloadTuning(isYoutube, networkSettings);
 
-  // For YouTube: use the specific format chain (139/140/worstaudio/etc.)
+  // For YouTube: use the preferred format chain (140/251/bestaudio[...] fallback, avoid 139).
   // For non-YouTube: no format filter; rely on --format-sort-force +size to pick the smallest file.
   // This works even when extractors don't expose acodec/vcodec (e.g., archive.org).
   const format = isYoutube ? formatSelection.format ?? audioFormat : "";
@@ -1839,9 +1839,9 @@ async function downloadSingleAttempt(
     // This avoids a redundant extraction pass and saves both time and disk space.
     "-N", String(tuning.fragmentConcurrency),
     "--buffer-size", "1M",
-    "--socket-timeout", "15",
-    "--retries", "5",
-    "--fragment-retries", "5",
+    "--socket-timeout", "10",
+    "--retries", "2",
+    "--fragment-retries", "2",
     // Keep yt-dlp's resumable .part file; it promotes the file only after a
     // successful download, so a restart never treats a partial source as done.
     "--print", "after_move:filepath",
@@ -1869,7 +1869,7 @@ async function downloadSingleAttempt(
     const downloaderArgs = isYoutube
       ? ["--http-chunk-size", YOUTUBE_HTTP_CHUNK_SIZE]
       : useAria2c ? getAria2cArgs(false) : [];
-    // Actually download each candidate; do not let a failed probe silently skip 139.
+    // Actually download each candidate; do not let a failed probe silently skip the selected format.
     const dl = registerProc(jobId, runYtDlp(dlArgs, [...extraArgs, ...downloaderArgs]), scope);
     let rawFile = "";
     let sourceFormat: SourceFormatSample | undefined;
@@ -2798,9 +2798,9 @@ async function streamYtDlpToMp3Attempt(
     "--print", "after_move:filepath",
     "-N", String(tuning.fragmentConcurrency),
     "--buffer-size", "1M",
-    "--socket-timeout", "15",
-    "--retries", "5",
-    "--fragment-retries", "5",
+    "--socket-timeout", "10",
+    "--retries", "2",
+    "--fragment-retries", "2",
     "--newline", "--progress",
     "-o", rawTemplate,
     url,
@@ -2988,10 +2988,9 @@ function shouldRetryYouTubeWithCookies(error: unknown): boolean {
 }
 
 /**
- * Public YouTube videos expose the small 139 m4a format only when yt-dlp is
- * not using the account session (cookies switch it to `tv downgraded`, which
- * hides 139). Try anonymously first and fall back to cookies when the video
- * actually needs a signed-in session.
+ * Public YouTube videos may expose different formats depending on session/cookies.
+ * Try the configured preferred format chain first and fall back to cookies when
+ * the video actually needs a signed-in session.
  */
 export async function streamYtDlpToMp3(
   jobId: number,

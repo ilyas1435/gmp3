@@ -17,38 +17,35 @@ function videoAudioChoices(filter: string): string[] {
  * default track and then yt-dlp's ordinary audio choice when YouTube omits
  * track labels. A specific dub request never gets an unfiltered fallback.
  *
- * For the low-bitrate profile (worstaudio), prioritize format 139 (m4a/AAC 48k)
- * because it's the smallest AAC stream, decodes fast, and re-encodes cleanly to
- * the app's low-bitrate MP3. If 139 is unavailable, use yt-dlp's normal
- * worstaudio chain (sorted by size/bitrate via -S size,abr,asr,tbr) so the
- * smallest available stream is chosen instead of forcing a larger one.
+ * Prefer format 140 (m4a/AAC) then 251 (opus), then bestaudio fallbacks.
+ * Avoid format 139 which can stall on some videos.
  */
 export function buildYouTubeAudioFormat(language: string | null | undefined, preference: "worstaudio" | "bestaudio" = "worstaudio"): string {
   const requested = language?.trim().toLowerCase() || "original";
-  const originalOnly = audioChoices("language_preference=10", preference);
 
-  // For low-bitrate profile: 139 (48k AAC) first, then standard worst-audio chain.
-  // For high-bitrate profile: 140 first (better source quality), then standard chain.
-  const m4aPriority = preference === "worstaudio" ? ["139"] : ["140"];
+  // Prefer stable m4a/opus formats; avoid 139 which can stall on some videos.
+  const m4aPriority = ["140", "251"];
 
   if (requested === "original") {
     return [
       ...m4aPriority,
-      ...originalOnly,
-      ...audioChoices("language_preference=5", preference),
-      ...audioChoices("", preference),
+      "bestaudio[language_preference=10]",
+      "bestaudio[language_preference=5]",
+      "bestaudio",
     ].join("/");
   }
   if (!LANGUAGE_TAG.test(requested)) {
     throw new Error(`Unsupported YouTube audio language: ${language}`);
   }
-  // Keep the small m4a formats reachable for a requested dub, but only when
-  // the stream actually carries that language tag. A bare `139` would silently
-  // override the user's language choice with the original track.
+  // Keep the preferred formats reachable for a requested dub, but only when
+  // the stream actually carries that language tag. A bare format ID would
+  // silently override the user's language choice with the original track.
   return [
     ...m4aPriority.map((id) => `${id}[language^=${requested}]`),
-    ...audioChoices(`language^=${requested}`, preference),
-    ...originalOnly,
+    ...audioChoices(`language^=${requested}`, "bestaudio"),
+    "bestaudio[language_preference=10]",
+    "bestaudio[language_preference=5]",
+    "bestaudio",
   ].join("/");
 }
 
