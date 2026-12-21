@@ -1830,6 +1830,7 @@ async function downloadSingleAttempt(
   const dlArgs = [
     "--no-playlist", "--no-warnings",
     ...(isYoutube ? ["-f", format] : []),
+    ...(isYoutube ? ["--extractor-args", "youtube:player_client=web,mweb"] : []),
     ...formatSortArgs,
     // Print selected format and title before download starts. The title is
     // reused for the MP3 filename, avoiding a second yt-dlp metadata probe.
@@ -2784,6 +2785,7 @@ async function streamYtDlpToMp3Attempt(
     "--no-playlist",
     "-f", audioFormat,
     "--format-sort-force", "-S", "size,abr,asr,tbr",
+    "--extractor-args", "youtube:player_client=web,mweb",
     "--http-chunk-size", YOUTUBE_HTTP_CHUNK_SIZE,
     // Metadata goes to a tiny sidecar file, never to stdout (stdout is media).
     "--print-to-file", "before_dl:TITLE:%(title)j", metaPath,
