@@ -70,14 +70,26 @@ const webIndex = join(webDistDir, "index.html");
 const hasWebBuild = existsSync(webIndex);
 
 if (hasWebBuild) {
-  app.use(express.static(webDistDir, { index: false, maxAge: "1h" }));
+  app.use(express.static(webDistDir, {
+    index: false,
+    maxAge: "1h",
+    setHeaders(res, filePath) {
+      // Hashed JS/CSS can be cached, but the HTML shell must always revalidate
+      // so a deploy that changes __APP_VERSION__ is picked up on reload.
+      if (filePath.endsWith(".html")) {
+        res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate");
+      }
+    },
+  }));
   // SPA fallback: send index.html for client-side routes, but never for /api.
   app.use((req, res, next) => {
     if (req.method !== "GET" || req.path.startsWith("/api")) {
       next();
       return;
     }
-    res.sendFile(webIndex);
+    res.sendFile(webIndex, {
+      headers: { "Cache-Control": "no-store, no-cache, must-revalidate" },
+    });
   });
 }
 
