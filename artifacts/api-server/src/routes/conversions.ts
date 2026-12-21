@@ -342,16 +342,34 @@ export async function getActiveJobTitle(jobId: number): Promise<string | null> {
 const scopedProcs = new Map<string, Set<ReturnType<typeof spawn>>>();
 const scopedAborters = new Map<string, Set<AbortController>>();
 
-function killTrackScope(scope: string): void {
-  for (const proc of scopedProcs.get(scope) ?? []) {
-    try { proc.kill("SIGTERM"); } catch { /* already gone */ }
-  }
-  // Escalate if anything ignores SIGTERM, so a wedged child can never hold
-  // an FFmpeg permit (or the CPU) forever.
-  const killTimer = setTimeout(() => {
-    for (const proc of scopedProcs.get(scope) ?? []) {
-      try { proc.kill("SIGKILL"); } catch { /* already gone */ }
+// yt-dlp runs aria2c as a child process when an external downloader is used.
+// Starting yt-dlp in its own process group lets us signal yt-dlp *and* aria2c
+// together; killing only yt-dlp left aria2c orphaned (reparented to PID 1),
+// still downloading and consuming bandwidth/disk for timed-out tracks.
+type ChildProc = ReturnType<typeof spawn>;
+const processGroupProcs = new WeakSet<ChildProc>();
+
+function signalProcess(proc: ChildProc, signal: NodeJS.Signals): void {
+  if (processGroupProcs.has(proc) && proc.pid && process.platform !== "win32") {
+    try {
+      process.kill(-proc.pid, signal);
+      return;
+    } catch (error) {
+      // ESRCH means the whole group is already gone.
+      if ((error as NodeJS.ErrnoException).code === "ESRCH") return;
     }
+  }
+  try { proc.kill(signal); } catch { /* already gone */ }
+}
+
+function killTrackScope(scope: string): void {
+  const targets = [...(scopedProcs.get(scope) ?? [])];
+  for (const proc of targets) signalProcess(proc, "SIGTERM");
+  // Escalate if anything ignores SIGTERM, so a wedged child can never hold
+  // an FFmpeg permit (or the CPU) forever. Use the captured targets: yt-dlp
+  // may exit on SIGTERM while its aria2c child is still alive in the group.
+  const killTimer = setTimeout(() => {
+    for (const proc of targets) signalProcess(proc, "SIGKILL");
   }, 3000);
   killTimer.unref?.();
   for (const ctrl of scopedAborters.get(scope) ?? []) {
@@ -535,7 +553,7 @@ function cancelJob(jobId: number): void {
   if (!job) return;
   job.cancelled = true;
   for (const proc of job.procs) {
-    try { proc.kill("SIGTERM"); } catch (_) {}
+    signalProcess(proc, "SIGTERM");
   }
   for (const ctrl of job.aborters) {
     try { ctrl.abort(); } catch (_) {}
@@ -950,12 +968,16 @@ function runYtDlp(args: string[], extraArgs: string[] = []): ReturnType<typeof s
     ...(extraArgs.includes("--no-warnings") ? [] : ["--no-warnings"]),
   ];
   const finalArgs = [...cookieArgs, ...uaArgs, ...geoArgs, ...perfArgs, ...jsRuntimeArgs, ...extraArgs, ...args];
-  if (existsSync(YTDLP_BIN)) {
+  // Detach into a new process group on POSIX so aria2c grandchildren can be
+  // killed together with yt-dlp (see signalProcess / killTrackScope).
+  const spawnOpts = process.platform !== "win32" ? { detached: true } : {};
+  const proc = existsSync(YTDLP_BIN)
     // Execute the yt-dlp binary directly. The bundled/uv binary has its own
     // Python environment; running it via system python3 breaks (e.g. missing yt_dlp module).
-    return spawn(YTDLP_BIN, finalArgs);
-  }
-  return spawn("yt-dlp", finalArgs);
+    ? spawn(YTDLP_BIN, finalArgs, spawnOpts)
+    : spawn("yt-dlp", finalArgs, spawnOpts);
+  if (process.platform !== "win32") processGroupProcs.add(proc);
+  return proc;
 }
 
 function formatBytes(bytes: number): string {
@@ -1972,8 +1994,7 @@ async function downloadSingle(
         if (activeJobs.get(jobId)?.cancelled) throw new Error("Cancelled");
         // aria2c writes sparse multi-segment files that a sequential native
         // downloader cannot append to; clear them before retrying.
-        try { rmSync(`${outputTemplate}.part`, { recursive: true, force: true }); } catch {}
-        try { rmSync(`${outputTemplate}.aria2`, { recursive: true, force: true }); } catch {}
+        discardYtDlpPartialFiles(outputTemplate);
       }
     }
     const msg = lastError instanceof Error ? lastError.message : String(lastError);
@@ -1996,7 +2017,7 @@ async function downloadSingle(
     if (isYoutube && /requested format is not available/i.test(message)) {
       // For original/no specific language, retry with a maximally permissive
       // audio-only selector (some videos expose formats our chain misses).
-      const genericAudioFormat = "ba/worstaudio/bestaudio";
+      const genericAudioFormat = "worstaudio/bestaudio";
       if (selectedFormat !== genericAudioFormat) {
         const requestedLang = (audioFormat.includes("[language^=") ? "specific" : "original");
         if (requestedLang === "original") {
@@ -2069,14 +2090,14 @@ async function downloadWithIncompleteReadFallback(
 }
 
 function discardYtDlpPartialFiles(outputTemplate: string): void {
-  const templateName = basename(outputTemplate);
-  const formatMarker = templateName.indexOf("%(");
-  const prefix = formatMarker >= 0 ? templateName.slice(0, formatMarker) : templateName;
+  const { dir: directory, prefix } = templateFilePrefix(outputTemplate);
   if (!prefix) return;
 
-  const directory = dirname(outputTemplate);
   for (const name of readdirSync(directory)) {
-    if (!name.startsWith(prefix) || !/\.part(?:-Frag)?$/i.test(name)) continue;
+    if (!name.startsWith(prefix)) continue;
+    // Remove yt-dlp .part/.part-Frag files and aria2c's control file. A stale
+    // sparse aria2c partial makes a native fallback fail with HTTP 416.
+    if (!/\.(?:part(?:-Frag\d*)?(?:\.aria2)?|aria2)$/i.test(name)) continue;
     try {
       rmSync(join(directory, name), { recursive: true, force: true });
     } catch (error) {
@@ -2611,6 +2632,7 @@ type StreamedYtDlpResult = {
 function parseStreamMetadata(metaPath: string): {
   title?: string;
   duration?: number;
+  filesize?: number;
   sourceFormat?: SourceFormatSample;
 } {
   let text = "";
@@ -2648,6 +2670,7 @@ function parseStreamMetadata(metaPath: string): {
   return {
     title: stringValue("TITLE:"),
     duration: numberValue("DURATION:"),
+    filesize: numberValue("FILESIZE_APPROX:") ?? numberValue("FILESIZE:"),
     ...(Object.keys(sourceFormat).length > 0 ? { sourceFormat } : {}),
   };
 }
@@ -2668,6 +2691,38 @@ function lastYtDlpErrorLine(lines: string[]): string {
       && !/^\d+(?:\.\d+)?%/.test(line),
   );
   return meaningful ? clean(meaningful) : "";
+}
+
+function templateFilePrefix(template: string): { dir: string; prefix: string } {
+  const dir = dirname(template);
+  const base = basename(template);
+  const marker = base.indexOf("%(");
+  return { dir, prefix: marker >= 0 ? base.slice(0, marker) : base };
+}
+
+function streamAttemptSourceFiles(rawTemplate: string): string[] {
+  const { dir, prefix } = templateFilePrefix(rawTemplate);
+  if (!prefix) return [];
+  try {
+    return readdirSync(dir)
+      .filter((name) => name.startsWith(prefix))
+      .map((name) => join(dir, name));
+  } catch {
+    return [];
+  }
+}
+
+function currentStreamSourceSize(rawTemplate: string): number {
+  let total = 0;
+  for (const filePath of streamAttemptSourceFiles(rawTemplate)) {
+    if (filePath.endsWith(".aria2")) continue;
+    try { total += statSync(filePath).size; } catch { /* file raced away */ }
+  }
+  return total;
+}
+
+function removeStreamAttemptSources(rawTemplate: string): void {
+  for (const filePath of streamAttemptSourceFiles(rawTemplate)) safeUnlink(filePath);
 }
 
 function lastFfmpegErrorLine(stderrTail: string): string {
@@ -2700,6 +2755,7 @@ async function streamYtDlpToMp3Attempt(
   useCookies: boolean,
   useAria2c: boolean,
   scope?: string,
+  onActivity?: () => void,
 ): Promise<StreamedYtDlpResult> {
   const partialOutput = outputMp3.replace(/\.mp3$/i, ".part.mp3");
   const metaPath = `${partialOutput}.meta`;
@@ -2732,6 +2788,8 @@ async function streamYtDlpToMp3Attempt(
     // Metadata goes to a tiny sidecar file, never to stdout (stdout is media).
     "--print-to-file", "before_dl:TITLE:%(title)j", metaPath,
     "--print-to-file", "before_dl:DURATION:%(duration)j", metaPath,
+    "--print-to-file", "before_dl:FILESIZE:%(filesize)j", metaPath,
+    "--print-to-file", "before_dl:FILESIZE_APPROX:%(filesize_approx)j", metaPath,
     "--print-to-file", "before_dl:FORMAT_ID:%(format_id)j", metaPath,
     "--print-to-file", "before_dl:CODEC:%(acodec)j", metaPath,
     "--print-to-file", "before_dl:ABR:%(abr)j", metaPath,
@@ -2750,16 +2808,22 @@ async function streamYtDlpToMp3Attempt(
 
   safeUnlink(partialOutput);
   safeUnlink(metaPath);
+  // Clear any stale .src.* file (and .aria2 control file) from a previous
+  // timed-out/aria2c attempt. Leaving a sparse partial here makes the native
+  // fallback fail immediately with HTTP 416 Requested range not satisfiable.
+  removeStreamAttemptSources(rawTemplate);
 
   const startedAt = performance.now();
   let ytStderrTail = "";
   let rawFile = "";
   let downloadedBytes = 0;
   let yt: ReturnType<typeof spawn> | undefined;
+  let downloadHeartbeat: ReturnType<typeof setInterval> | undefined;
 
   const handleLine = (line: string) => {
     const t = line.trim();
     if (!t) return;
+    onActivity?.();
     recordDownloadLine(jobId, t);
     const dest = t.match(/^\[download\]\s+Destination:\s*(.+)$/);
     if (dest) {
@@ -2780,6 +2844,37 @@ async function streamYtDlpToMp3Attempt(
     // runConcurrent worker pool can run several downloads in parallel up to
     // playlistConcurrency. The FFmpeg permit is taken only for the encode.
     yt = registerProc(jobId, runYtDlp(ytArgs, [...(useCookies ? [] : ["--no-cookies"]), ...(useAria2c ? getAria2cArgs(true) : [])]), scope);
+    // aria2c (via yt-dlp's external downloader) prints no [download] NN%
+    // progress lines, so rely on the growing source file for both the
+    // inactivity timeout and real-time progress/monitoring speed.
+    if (useAria2c) {
+      let lastBytes = 0;
+      let lastSampleAt = Date.now();
+      let lastPct = 0;
+      downloadHeartbeat = setInterval(() => {
+        const bytes = currentStreamSourceSize(rawTemplate);
+        if (bytes <= lastBytes) return;
+        const now = Date.now();
+        const elapsed = Math.max(0.001, (now - lastSampleAt) / 1000);
+        const speedBps = (bytes - lastBytes) / elapsed;
+        lastBytes = bytes;
+        lastSampleAt = now;
+        onActivity?.();
+        const total = parseStreamMetadata(metaPath).filesize;
+        if (!total || total <= 0) return;
+        const pct = Math.min(99, Math.max(0, (bytes / total) * 100));
+        if (pct <= lastPct + 0.5) return;
+        lastPct = pct;
+        onProgress?.(pct);
+        const mib = (value: number) => (value / (1024 * 1024)).toFixed(2);
+        const etaSeconds = speedBps > 0 ? Math.max(0, (total - bytes) / speedBps) : 0;
+        const eta = `${String(Math.floor(etaSeconds / 60)).padStart(2, "0")}:${String(Math.floor(etaSeconds % 60)).padStart(2, "0")}`;
+        // Feed monitoring-stats a yt-dlp-shaped progress line so the
+        // diagnostics UI shows aria2c download speed/ETA/progress too.
+        recordDownloadLine(jobId, `[download] ${pct.toFixed(1)}% of ${mib(total)}MiB at ${mib(speedBps)}MiB/s ETA ${eta}`);
+      }, 1000);
+      downloadHeartbeat.unref?.();
+    }
     yt.stdout?.on("data", (c: Buffer) => c.toString().split(/\r?\n/).forEach(handleLine));
     yt.stderr?.on("data", (c: Buffer) => {
       const text = c.toString();
@@ -2837,6 +2932,11 @@ async function streamYtDlpToMp3Attempt(
       throw new Error(`yt-dlp produced no source file for conversion${tail ? ` (${tail})` : ""}`);
     }
     downloadedBytes = statSync(rawFile).size;
+    if (downloadHeartbeat) {
+      clearInterval(downloadHeartbeat);
+      downloadHeartbeat = undefined;
+    }
+    const metadata = parseStreamMetadata(metaPath);
 
     // Encode now; the FFmpeg permit is held for the conversion only, not the
     // download, so several tracks can download at once.
@@ -2846,10 +2946,20 @@ async function streamYtDlpToMp3Attempt(
       ...ffEncodeArgs,
     ];
     const ff = await spawnFfmpegLimited(jobId, ffArgs, scope);
+    recordConversionStage(jobId);
+    trackFfmpegProgress(
+      ff,
+      () => metadata.duration ?? 0,
+      onProgress ? (frac) => onProgress(frac * 100) : undefined,
+      jobId,
+    );
     try {
       await new Promise<void>((resolve, reject) => {
         let ffStderrTail = "";
         ff.stderr?.on("data", (chunk: Buffer) => {
+          // FFmpeg's progress stats keep arriving here; count them as track
+          // activity so a long encode is not mistaken for a stalled track.
+          onActivity?.();
           ffStderrTail = (ffStderrTail + chunk.toString()).slice(-4000);
         });
         ff.on("close", (code, signal) => {
@@ -2875,7 +2985,6 @@ async function streamYtDlpToMp3Attempt(
 
     if (!isNonEmptyFile(partialOutput)) throw new Error("FFmpeg produced an empty MP3 stream");
 
-    const metadata = parseStreamMetadata(metaPath);
     const sourceFormat = metadata.sourceFormat ?? {};
     if (!sourceFormat.bitrateKbps && metadata.duration && metadata.duration > 0) {
       sourceFormat.bitrateKbps = toKbps((downloadedBytes * 8) / metadata.duration / 1000);
@@ -2893,7 +3002,10 @@ async function streamYtDlpToMp3Attempt(
       ...(Object.keys(sourceFormat).length > 0 ? { sourceFormat } : {}),
     };
   } catch (error) {
-    try { yt?.kill("SIGTERM"); } catch { /* already gone */ }
+    if (yt) signalProcess(yt, "SIGTERM");
+    // Remove yt-dlp's source/partial files (including aria2c's sparse .part
+    // and .aria2 control file) so the next fallback attempt starts clean.
+    removeStreamAttemptSources(rawTemplate);
     safeUnlink(partialOutput);
     safeUnlink(rawFile);
     // eslint-disable-next-line no-console
@@ -2902,6 +3014,7 @@ async function streamYtDlpToMp3Attempt(
     );
     throw error;
   } finally {
+    if (downloadHeartbeat) clearInterval(downloadHeartbeat);
     safeUnlink(metaPath);
   }
 }
@@ -2925,11 +3038,13 @@ export async function streamYtDlpToMp3(
   audioFormat: string,
   onProgress?: (pct: number) => void,
   scope?: string,
+  onActivity?: () => void,
 ): Promise<StreamedYtDlpResult> {
   const canUseCookies = _cookiesEnabled && existsSync(COOKIES_FILE);
   const isLanguageSpecific = /language\^=/.test(audioFormat);
-  // Generic audio-only fallback: any audio stream (no video), smallest first.
-  const fallbackFormat = "ba/worstaudio/bestaudio";
+  // Generic audio-only fallback: any audio stream (no video), smallest/worst
+  // first. Do not lead with `ba` (bestaudio), which would pick the largest.
+  const fallbackFormat = "worstaudio/bestaudio";
 
   const throwIfCancelled = (err: unknown): void => {
     if (activeJobs.get(jobId)?.cancelled || (err instanceof Error && err.message === "Cancelled")) throw err;
@@ -2962,7 +3077,7 @@ export async function streamYtDlpToMp3(
       for (let attempt = 1; attempt <= STREAM_NETWORK_ATTEMPTS; attempt++) {
         try {
           return await streamYtDlpToMp3Attempt(
-            jobId, url, outputMp3, job, format, onProgress, useCookies, useAria2c, scope,
+            jobId, url, outputMp3, job, format, onProgress, useCookies, useAria2c, scope, onActivity,
           );
         } catch (error) {
           lastError = error;
@@ -3417,6 +3532,7 @@ async function runMultiUrlConversion(
               buildYouTubeAudioFormat(audioLanguage ?? "original"),
               bumpActivity,
               trackScope,
+              bumpActivity,
             );
             throwIfCancelled(jobId);
             trackTitle = knownTitle || streamed.title || `Video ${i + 1} (${fallbackName})`;
@@ -3817,6 +3933,7 @@ async function runConversionNow(jobId: number, downloadServer = "auto", audioLan
                     buildYouTubeAudioFormat(audioLanguage ?? "original"),
                     bumpActivity,
                     trackScope,
+                    bumpActivity,
                   );
                   throwIfCancelled(jobId);
                   trackTitles[i] = streamed.title || trackTitles[i];

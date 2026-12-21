@@ -10,8 +10,36 @@ test("a track timeout kills the track's processes instead of orphaning them", ()
   assert.match(source, /if \(scope\) killTrackScope\(scope\);/);
   // Scoped kills terminate, then escalate for anything that ignores SIGTERM.
   assert.match(source, /function killTrackScope\(scope: string\)/);
-  assert.match(source, /proc\.kill\("SIGTERM"\)/);
-  assert.match(source, /proc\.kill\("SIGKILL"\)/);
+  assert.match(source, /signalProcess\(proc, "SIGTERM"\)/);
+  assert.match(source, /signalProcess\(proc, "SIGKILL"\)/);
+});
+
+test("yt-dlp runs in its own process group so aria2c children are killed too", () => {
+  assert.match(source, /const processGroupProcs = new WeakSet/);
+  assert.match(source, /detached: true/);
+  assert.match(source, /process\.kill\(-proc\.pid, signal\)/);
+  // Scope kill snapshots targets and escalates on the same captured set.
+  assert.match(source, /const targets = \[\.\.\.\(scopedProcs\.get\(scope\) \?\? \[\]\)\];/);
+  assert.match(source, /for \(const proc of targets\) signalProcess\(proc, "SIGTERM"\)/);
+  assert.match(source, /for \(const proc of targets\) signalProcess\(proc, "SIGKILL"\)/);
+});
+
+test("aria2c streaming tracks get file-growth heartbeats, progress, and stale-part cleanup", () => {
+  const start = source.indexOf("async function streamYtDlpToMp3Attempt(");
+  const end = source.indexOf("export async function streamYtDlpToMp3(", start);
+  assert.ok(start >= 0 && end > start);
+  const block = source.slice(start, end);
+  // aria2c emits no [download] NN% lines; source-size polling feeds timeout + UI.
+  assert.match(block, /if \(useAria2c\) \{[\s\S]*?setInterval\(/);
+  assert.match(block, /currentStreamSourceSize\(rawTemplate\)/);
+  assert.match(block, /onActivity\?\.\(\)/);
+  assert.match(block, /recordDownloadLine\(jobId,/);
+  assert.match(block, /pct\.toFixed\(1\)}% of/);
+  // Stale sparse .part/.aria2 files are cleared before an attempt and on failure.
+  assert.match(block, /removeStreamAttemptSources\(rawTemplate\)/);
+  assert.match(source, /filesize: numberValue\("FILESIZE_APPROX:"\) \?\? numberValue\("FILESIZE:"\)/);
+  // Both aria2c and native yt-dlp streaming paths receive the activity bumper.
+  assert.ok((source.match(/trackScope,\s*bumpActivity,?\s*\)/g) ?? []).length >= 2);
 });
 
 test("the streaming download registers both children under the track scope", () => {

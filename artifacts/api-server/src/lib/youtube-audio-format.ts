@@ -19,16 +19,17 @@ function videoAudioChoices(filter: string): string[] {
  *
  * For the low-bitrate profile (worstaudio), prioritize format 139 (m4a/AAC 48k)
  * because it's the smallest AAC stream, decodes fast, and re-encodes cleanly to
- * the app's 24k mono MP3. If 139 is unavailable, fall back to 140 (130k AAC),
- * then to the standard worst-audio chain.
+ * the app's low-bitrate MP3. If 139 is unavailable, use yt-dlp's normal
+ * worstaudio chain (sorted by size/bitrate via -S size,abr,asr,tbr) so the
+ * smallest available stream is chosen instead of forcing a larger one.
  */
 export function buildYouTubeAudioFormat(language: string | null | undefined, preference: "worstaudio" | "bestaudio" = "worstaudio"): string {
   const requested = language?.trim().toLowerCase() || "original";
   const originalOnly = audioChoices("language_preference=10", preference);
 
-  // For low-bitrate profile: 139 (48k AAC) first, then 140 (130k AAC), then standard chain.
+  // For low-bitrate profile: 139 (48k AAC) first, then standard worst-audio chain.
   // For high-bitrate profile: 140 first (better source quality), then standard chain.
-  const m4aPriority = preference === "worstaudio" ? ["139", "140"] : ["140"];
+  const m4aPriority = preference === "worstaudio" ? ["139"] : ["140"];
 
   if (requested === "original") {
     return [

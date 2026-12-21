@@ -1,18 +1,25 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import test from "node:test";
 import {
   buildYouTubeAudioFormat,
   buildYouTubeVideoAudioFormat,
 } from "../src/lib/youtube-audio-format.ts";
 
+const bundledPython = new URL("../../../.venv/bin/python", import.meta.url);
+const pythonBin = existsSync(bundledPython) ? bundledPython.pathname : "python3";
+
 const selectWithBundledYtDlp = (selector, formats) => JSON.parse(execFileSync(
-  "python3",
+  pythonBin,
   ["-c", `
+import glob
 import json
+import os
 import sys
-sys.path.insert(0, "bin/yt-dlp")
+for candidate in ["bin/yt-dlp", *glob.glob("../../.venv/lib/python*/site-packages")]:
+    if os.path.isdir(candidate):
+        sys.path.insert(0, candidate)
 from yt_dlp import YoutubeDL
 
 ydl = YoutubeDL({"quiet": True, "no_warnings": True})
@@ -45,8 +52,8 @@ test("YouTube uses one native smallest-audio attempt without guest or larger-sou
   const path = source.slice(source.indexOf("async function downloadYouTubeBestEffort("), source.indexOf("async function convertToMp3("));
   assert.equal((path.match(/await downloadSingle\(/g) || []).length, 1);
   assert.doesNotMatch(path, /--no-cookies|bestaudio|buildYouTubeVideoAudioFormat|runYouTubeAudioAttempts|downloadWithIncompleteReadFallback/);
-  // Now prioritizes 139 (48k AAC) then 140 (130k AAC) for smaller/faster decode
-  assert.match(buildYouTubeAudioFormat("original"), /^139\/140\//);
+  // Prioritizes 139 (48k AAC), then yt-dlp's worstaudio chain (no forced 140)
+  assert.match(buildYouTubeAudioFormat("original"), /^139\/worstaudio\[language_preference=10\]\//);
 });
 
 test("YouTube audio downloads to a temp source, then encodes from a seekable file", () => {
@@ -74,13 +81,15 @@ test("YouTube audio downloads to a temp source, then encodes from a seekable fil
   assert.match(block, /shouldRetryYouTubeWithCookies/);
   assert.match(block, /canUseCookies[\s\S]*?\{ format: audioFormat, useCookies: true \}[\s\S]*?\{ format: fallbackFormat, useCookies: true \}/);
   assert.match(block, /:\s*\[[\s\S]*?\{ format: audioFormat, useCookies: false \}[\s\S]*?\{ format: fallbackFormat, useCookies: false \}/);
-  assert.match(block, /onProgress, useCookies, scope/);
+  assert.match(block, /onProgress, useCookies, useAria2c, scope, onActivity/);
 });
 
 test("size-first sorting picks tiny audio rather than a larger high-quality stream", () => {
-  const selected = JSON.parse(execFileSync("python3", ["-c", `
-import json, sys
-sys.path.insert(0, "bin/yt-dlp")
+  const selected = JSON.parse(execFileSync(pythonBin, ["-c", `
+import glob, json, os, sys
+for candidate in ["bin/yt-dlp", *glob.glob("../../.venv/lib/python*/site-packages")]:
+    if os.path.isdir(candidate):
+        sys.path.insert(0, candidate)
 from yt_dlp import YoutubeDL
 ydl = YoutubeDL({"quiet": True, "no_warnings": True, "format_sort_force": True, "format_sort": ["size", "abr", "asr", "tbr"]})
 info = {"formats": json.load(sys.stdin)}
@@ -190,7 +199,7 @@ test("every selected-language selector keeps m4a priority and original-only fall
   const selector = buildYouTubeAudioFormat("ar");
   assert.equal(
     selector,
-    "139[language^=ar]/140[language^=ar]/worstaudio[language^=ar]/worstaudio[language_preference=10]",
+    "139[language^=ar]/worstaudio[language^=ar]/worstaudio[language_preference=10]",
   );
   // A bare 139 would override the requested language with the original track.
   assert.doesNotMatch(selector, /(?:^|\/)139(?:\/|$)/);
@@ -201,7 +210,7 @@ test("every selected-language selector keeps m4a priority and original-only fall
 test("Original mode alone has a final fallback for unlabeled YouTube audio formats", () => {
   assert.equal(
     buildYouTubeAudioFormat("original"),
-    "139/140/worstaudio[language_preference=10]/worstaudio[language_preference=5]/worstaudio",
+    "139/worstaudio[language_preference=10]/worstaudio[language_preference=5]/worstaudio",
   );
 });
 
