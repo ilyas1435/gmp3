@@ -1845,7 +1845,6 @@ async function downloadSingleAttempt(
   const dlArgs = [
     "--no-playlist", "--no-warnings",
     ...(isYoutube ? ["-f", format] : []),
-    ...(isYoutube ? ["--extractor-args", "youtube:player_client=default,tv,android_vr"] : []),
     ...youtubeProxyArgs(isYoutube),
     ...formatSortArgs,
     // Print selected format and title before download starts. The title is
@@ -2801,7 +2800,6 @@ async function streamYtDlpToMp3Attempt(
     "--no-playlist",
     "-f", audioFormat,
     "--format-sort-force", "-S", "size,abr,asr,tbr",
-    "--extractor-args", "youtube:player_client=default,tv,android_vr",
     ...youtubeProxyArgs(true),
     "--http-chunk-size", YOUTUBE_HTTP_CHUNK_SIZE,
     // Metadata goes to a tiny sidecar file, never to stdout (stdout is media).
