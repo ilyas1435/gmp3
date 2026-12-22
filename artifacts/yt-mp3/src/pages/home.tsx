@@ -1035,6 +1035,28 @@ export default function Home() {
                 <span>Go</span>
               </button>
             </div>
+            <div className="flex items-center gap-2 mt-2 text-xs">
+              <label className="text-muted-foreground" htmlFor="tts-title-mode">TTS title</label>
+              <select
+                id="tts-title-mode"
+                data-testid="select-tts-title-mode"
+                className="rounded-md border border-border/80 bg-background text-foreground text-xs px-2 py-1"
+                defaultValue="off"
+                onChange={async (e) => {
+                  try {
+                    await fetch("/api/settings", {
+                      method: "PUT",
+                      headers: { "Content-Type": "application/json" },
+                      body: JSON.stringify({ ttsTitleMode: e.target.value }),
+                    });
+                  } catch {}
+                }}
+              >
+                <option value="off">Off</option>
+                <option value="per-file">Per-File Title</option>
+                <option value="playlist-only">Playlist Title Only</option>
+              </select>
+            </div>
             <div className="flex flex-wrap items-center justify-end gap-2 mt-2 text-xs text-muted-foreground">
               {submittedUrlCount > 1 && (
                 <span role="status" aria-live="polite" className="inline-flex items-center rounded-full bg-primary/10 px-2.5 py-1 font-semibold text-primary">

@@ -7,7 +7,7 @@ import { copyFileSync, createReadStream, createWriteStream, existsSync, mkdirSyn
 import { basename, dirname, extname, isAbsolute, join, relative, resolve } from "path";
 import { Readable } from "stream";
 import { pipeline } from "stream/promises";
-import { archiveUploadJobsTable, jsonState as db, conversionsTable, eq, inArray, type Conversion } from "../lib/state-store";
+import { archiveUploadJobsTable, jsonState as db, conversionsTable, settingsTable, eq, inArray, type Conversion } from "../lib/state-store";
 import {
   PERSISTENT_UPLOADS_DIR,
   TEMPORARY_UPLOADS_DIR,
@@ -36,6 +36,7 @@ import {
   GetConversionStatsResponse,
 } from "@workspace/api-zod";
 import { logger } from "../lib/logger";
+import { generateTtsAudio, concatAudioFiles, sanitizeTitle } from "../lib/tts-title";
 import { parseSourceFormatLine, summarizeConversionStats } from "../lib/conversion-stats";
 import {
   isYouTubeUrl,
@@ -3931,6 +3932,22 @@ async function runConversionNow(jobId: number, downloadServer = "auto", audioLan
         throw new Error(`All ${totalItems} tracks failed to download (likely paid/unavailable)`);
       }
 
+      // TTS playlist-only: generate 000.<ext> speaking the playlist title
+      try {
+        const srows = await db.select().from(settingsTable);
+        const smap: Record<string, unknown> = {};
+        for (const r of srows) smap[r.key] = r.value;
+        if ((smap.ttsTitleMode as string) === "playlist-only") {
+          const playlistTitle = trackTitles[0] || job.title || "Playlist";
+          const ext = (mp3Files[0] || "").split(".").pop() || "mp3";
+          const ttsPath = (mp3Files[0] || zipPath).replace(/[^/\\]+$/, `000.${ext}`);
+          await generateTtsAudio(playlistTitle, ttsPath);
+          mp3Files.unshift(ttsPath);
+        }
+      } catch (e: any) {
+        logger.warn({ jobId, err: e?.message }, "TTS playlist-only announcement skipped");
+      }
+
       await db.update(conversionsTable)
         .set({ status: "zipping", statusLabel: "Creating ZIP archive...", progress: 90 })
         .where(eq(conversionsTable.id, jobId));
@@ -4050,6 +4067,20 @@ async function runConversionNow(jobId: number, downloadServer = "auto", audioLan
       }
 
       throwIfCancelled(jobId);
+
+      // TTS title announcement (per-file mode)
+      try {
+        const srows = await db.select().from(settingsTable);
+        const smap: Record<string, unknown> = {};
+        for (const r of srows) smap[r.key] = r.value;
+        const ttsMode = (smap.ttsTitleMode as string) || "off";
+        if (ttsMode === "per-file") {
+          const ext = finalMp3.split(".").pop() || "mp3";
+          finalMp3 = await applyTtsTitleToOutput(finalMp3, job.title || "", "per-file", ext);
+        }
+      } catch (e: any) {
+        logger.warn({ jobId, err: e?.message }, "TTS title announcement skipped");
+      }
 
       const stat = statSync(finalMp3);
       await db.update(conversionsTable)
@@ -5007,3 +5038,26 @@ router.get("/conversions/:id/download", async (req, res) => {
 });
 
 export default router;
+
+// TTS title announcement helper (isolated). Callers may invoke after a track
+// finishes converting. Failures are logged and the original file is returned.
+export async function applyTtsTitleToOutput(
+  outputPath: string,
+  title: string,
+  mode: "off" | "per-file" | "playlist-only",
+  targetExt: string,
+): Promise<string> {
+  if (mode === "off") return outputPath;
+  try {
+    const ttsPath = outputPath.replace(/\.[^.]+$/, `.tts.${targetExt}`);
+    const generated = await generateTtsAudio(title, ttsPath);
+    if (!generated) return outputPath;
+    const merged = outputPath.replace(/\.[^.]+$/, `.ttsmerged.${targetExt}`);
+    const ok = await concatAudioFiles([generated, outputPath], merged);
+    if (!ok) return outputPath;
+    return merged;
+  } catch (err: any) {
+    logger.warn({ err: err?.message, outputPath }, "TTS title announcement failed; using original audio");
+    return outputPath;
+  }
+}
