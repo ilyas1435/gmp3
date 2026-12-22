@@ -2406,44 +2406,32 @@ async function detectPlaylistEntriesSmart(url: string): Promise<PlaylistMeta | n
   if (parseAudiomackSongUrl(url)) return null;
   const ytPlaylistId = extractYouTubePlaylistId(url);
   if (ytPlaylistId) {
-    let pipedResult: PipedPlaylistResult | null = null;
-    try {
-      pipedResult = await fetchPipedPlaylist(ytPlaylistId);
-    } catch (e) {
-      logger.warn({ url, err: (e as Error).message }, "Piped playlist failed, falling back to yt-dlp");
-    }
-
-    const pipedItems = pipedResult?.items ?? [];
-    const pipedLooksTruncated = pipedItems.length === SUSPICIOUS_PAGE_SIZE;
-
-    // Fast path: Piped returned a believable (non-100, non-empty) count — trust it, no extra calls.
-    if (pipedItems.length > 1 && !pipedLooksTruncated) {
-      const name = pipedResult!.name
-        || await fetchPlaylistTitleViaYtDlp(url).catch(() => undefined)
-        || await fetchPlaylistTitleViaPage(ytPlaylistId).catch(() => undefined);
-      return { entries: pipedItems, name: name || deriveNameFromUrl(url) };
-    }
-
-    // Piped failed, returned ≤1 item, or hit the suspicious 100-item cap — cross-check with yt-dlp,
-    // which paginates the full playlist independently of Piped's instance/cursor behavior.
+    // yt-dlp is primary for playlist metadata so jobs start immediately.
     const [ytEntries, ytTitle] = await Promise.all([
       detectPlaylistEntries(url),
       fetchPlaylistTitleViaYtDlp(url),
     ]);
 
-    const ytCount = ytEntries?.length ?? 0;
-    const pipedCount = pipedItems.length;
-    if (pipedLooksTruncated && ytCount <= pipedCount) {
-      logger.warn({ url, pipedCount, ytCount }, "Piped playlist count looked truncated at 100, but yt-dlp didn't return more");
+    if (ytEntries && ytEntries.length > 0) {
+      const resolvedName = ytTitle
+        || await fetchPlaylistTitleViaPage(ytPlaylistId).catch(() => undefined);
+      return { entries: ytEntries, name: resolvedName || deriveNameFromUrl(url) };
     }
 
-    const finalEntries = ytCount > pipedCount ? ytEntries : (pipedCount > 0 ? pipedItems : ytEntries);
-    if (!finalEntries || finalEntries.length === 0) return null;
+    // Last-resort fallback only when yt-dlp could not resolve the playlist.
+    try {
+      const pipedResult = await fetchPipedPlaylist(ytPlaylistId);
+      const pipedItems = pipedResult?.items ?? [];
+      if (pipedItems.length > 0) {
+        const resolvedName = pipedResult?.name
+          || await fetchPlaylistTitleViaPage(ytPlaylistId).catch(() => undefined);
+        return { entries: pipedItems, name: resolvedName || deriveNameFromUrl(url) };
+      }
+    } catch (e) {
+      logger.warn({ url, err: (e as Error).message }, "Piped playlist fallback failed after yt-dlp");
+    }
 
-    const resolvedName = pipedResult?.name
-      || ytTitle
-      || await fetchPlaylistTitleViaPage(ytPlaylistId).catch(() => undefined);
-    return { entries: finalEntries, name: resolvedName || deriveNameFromUrl(url) };
+    return null;
   }
   // Not a YouTube playlist URL (no `list=` param): non-YouTube sites handled below
   if (isYouTubeUrl(url)) return null; // single YouTube video
@@ -2478,39 +2466,39 @@ async function downloadSingleSmart(
     );
   }
 
-  // Piped doesn't expose language-tagged tracks — skip it when a non-original language is requested
-  const useLanguageFilter = !!opts.audioLanguage && opts.audioLanguage !== "original";
-
-  // Streaming paths (Piped only) — skipped when caller already tried them upstream or language filter requested
-  // Do not use Piped for an explicit original-language request. Piped returns its
-  // preferred stream and can select a dub; yt-dlp is required for exact track choice.
-  const useExactOriginal = !opts.audioLanguage || opts.audioLanguage === "original";
-  if (!opts.skipStreaming && !useLanguageFilter && !useExactOriginal && id) {
-    // Piped path
-    try {
-      const v = await fetchPipedVideo(id);
-      throwIfCancelled(jobId);
-      const audio = pickLowestBitrateAudio(v.audioStreams);
-      const ctrl = registerAborter(jobId);
-      try {
-        const outBase = outputTemplate.replace(/\.%\(ext\)s$/, "");
-        const dl = await downloadPipedStream(audio, outBase, { signal: ctrl.signal, onProgress });
-        return dl.filePath;
-      } finally {
-        releaseAborter(jobId, ctrl);
-      }
-    } catch (e: any) {
-      if (e?.name === "AbortError" || activeJobs.get(jobId)?.cancelled) throw new Error("Cancelled");
-      logger.warn({ jobId, url, err: e?.message }, "Piped failed, falling back to yt-dlp");
-    }
-  }
-
-  // yt-dlp selects its own current YouTube player-client fallback.
+  // yt-dlp is primary for YouTube downloads so jobs start immediately.
   if (id) {
     throwIfCancelled(jobId);
-    return downloadYouTubeBestEffort(
-      jobId, url, outputTemplate, onProgress, audioFormat, opts.audioLanguage,
-    );
+    try {
+      return await downloadYouTubeBestEffort(
+        jobId, url, outputTemplate, onProgress, audioFormat, opts.audioLanguage,
+      );
+    } catch (error) {
+      if (activeJobs.get(jobId)?.cancelled || (error as Error)?.message === "Cancelled") throw error;
+      const useLanguageFilter = !!opts.audioLanguage && opts.audioLanguage !== "original";
+      // Piped is a last-resort fallback only after yt-dlp fails completely.
+      // Skip when a specific language is requested (Piped doesn't expose language-tagged tracks).
+      if (!opts.skipStreaming && !useLanguageFilter) {
+        try {
+          const v = await fetchPipedVideo(id);
+          throwIfCancelled(jobId);
+          const audio = pickLowestBitrateAudio(v.audioStreams);
+          const ctrl = registerAborter(jobId);
+          try {
+            const outBase = outputTemplate.replace(/\.%\(ext\)s$/, "");
+            const dl = await downloadPipedStream(audio, outBase, { signal: ctrl.signal, onProgress });
+            logger.warn({ jobId, url }, "yt-dlp failed; used Piped last-resort fallback");
+            return dl.filePath;
+          } finally {
+            releaseAborter(jobId, ctrl);
+          }
+        } catch (fallbackError: any) {
+          if (fallbackError?.name === "AbortError" || activeJobs.get(jobId)?.cancelled) throw new Error("Cancelled");
+          logger.warn({ jobId, url, err: fallbackError?.message, ytDlpErr: (error as Error)?.message }, "Piped last-resort fallback failed");
+        }
+      }
+      throw error;
+    }
   }
 
   // Direct media links (mp4/mp3/m4a/...) never need yt-dlp's webpage probe, which
@@ -3846,85 +3834,78 @@ async function runConversionNow(jobId: number, downloadServer = "auto", audioLan
         safeUnlink(outputMp3);
         safeUnlink(partialMp3);
 
-        // Fast path: Piped streaming for YouTube tracks (no temp file), with timeout + retry
-        // Skip Piped when a non-original audio language is requested (Piped doesn't expose language-tagged tracks)
+        // yt-dlp is primary for YouTube tracks so jobs start immediately.
+        // Piped is only a last-resort fallback when yt-dlp fails completely.
         const ytTrackId = extractYouTubeId(item.entry.url);
-        let trackDone = false;
-        const useLanguageFilter = audioLanguage && audioLanguage !== "original";
-
-        const usePipedForTrack = ytTrackId && !audioLanguage && !useLanguageFilter && !YOUTUBE_YTDLP_MODES.has(downloadServer);
-        if (usePipedForTrack) {
-          try {
-            await withRetry(() => withTrackTimeout(
-              (async () => {
-                const pv = await fetchPipedVideo(ytTrackId);
+        const rawTemplate = join(jobDir, `${jobId}_item${i}_raw.%(ext)s`);
+        let rawFile = "";
+        try {
+          await withRetry(() => withTrackTimeout((async () => {
+              if (isYouTubeUrl(item.entry.url)) {
+                // Download and encode through in-memory pipes: no source file.
+                const streamed = await streamYtDlpToMp3(
+                  jobId,
+                  item.entry.url,
+                  outputMp3,
+                  job,
+                  buildYouTubeAudioFormat(audioLanguage ?? "original"),
+                  bumpActivity,
+                  trackScope,
+                  bumpActivity,
+                );
                 throwIfCancelled(jobId);
-                if (pv.title) trackTitles[i] = pv.title;
-                const audio = pickLowestBitrateAudio(pv.audioStreams);
-                const sourceRecord = await pipePipedStreamToMp3(jobId, audio.url, pv.duration, outputMp3, job, bumpActivity, {
-                  formatId: audio.format,
-                  codec: audio.codec,
-                  bitrateKbps: toKbps(audio.bitrate),
-                }, trackScope);
+                trackTitles[i] = streamed.title || trackTitles[i];
+                processingStats = mergeSourceSize(
+                  processingStats,
+                  makeSourceSizeRecord(outputMp3, streamed.bytes, streamed.sourceFormat),
+                );
+              } else {
+                rawFile = await downloadSingleSmart(jobId, item.entry.url, rawTemplate, downloadServer, bumpActivity, { skipStreaming: true, audioLanguage, scope: trackScope });
+                throwIfCancelled(jobId);
+                trackTitles[i] = takeDownloadedTitle(rawTemplate) || trackTitles[i];
+                const sourceRecord = await convertToMp3(jobId, rawFile, partialMp3, job, bumpActivity, trackScope);
                 processingStats = mergeSourceSize(processingStats, sourceRecord);
-                throwIfCancelled(jobId);
-                mp3Files[i] = outputMp3;
-                completedItems.add(i);
-                completed++;
-                trackDone = true;
-              })(),
-              TRACK_TIMEOUT_MS,
-              trackTitle,
-              trackScope,
-              trackActivity,
-            ), 1, 1000, trackTitle);
-          } catch (e: any) {
-            if (e?.message === "Cancelled" || activeJobs.get(jobId)?.cancelled) throw e;
-            logger.warn({ jobId, track: trackTitle, err: e?.message }, "Piped streaming failed for track, falling back to yt-dlp");
-          }
-        }
+                renameSync(partialMp3, outputMp3);
+                safeUnlink(rawFile);
+                rawFile = "";
+              }
+              throwIfCancelled(jobId);
+              mp3Files[i] = outputMp3;
+              completedItems.add(i);
+              failedItems.delete(i);
+              completed++;
+            })(), TRACK_TIMEOUT_MS, trackTitle, trackScope, trackActivity), 2, 2000, trackTitle);
+        } catch (err: any) {
+          if (err?.message === "Cancelled" || activeJobs.get(jobId)?.cancelled) throw err;
 
-        if (!trackDone) {
-          const rawTemplate = join(jobDir, `${jobId}_item${i}_raw.%(ext)s`);
-          let rawFile = "";
-          try {
-            await withRetry(() => withTrackTimeout((async () => {
-                if (isYouTubeUrl(item.entry.url)) {
-                  // Download and encode through in-memory pipes: no source file.
-                  const streamed = await streamYtDlpToMp3(
-                    jobId,
-                    item.entry.url,
-                    outputMp3,
-                    job,
-                    buildYouTubeAudioFormat(audioLanguage ?? "original"),
-                    bumpActivity,
-                    trackScope,
-                    bumpActivity,
-                  );
-                  throwIfCancelled(jobId);
-                  trackTitles[i] = streamed.title || trackTitles[i];
-                  processingStats = mergeSourceSize(
-                    processingStats,
-                    makeSourceSizeRecord(outputMp3, streamed.bytes, streamed.sourceFormat),
-                  );
-                } else {
-                  rawFile = await downloadSingleSmart(jobId, item.entry.url, rawTemplate, downloadServer, bumpActivity, { skipStreaming: true, audioLanguage, scope: trackScope });
-                  throwIfCancelled(jobId);
-                  trackTitles[i] = takeDownloadedTitle(rawTemplate) || trackTitles[i];
-                  const sourceRecord = await convertToMp3(jobId, rawFile, partialMp3, job, bumpActivity, trackScope);
-                  processingStats = mergeSourceSize(processingStats, sourceRecord);
-                  renameSync(partialMp3, outputMp3);
-                  safeUnlink(rawFile);
-                  rawFile = "";
-                }
-                throwIfCancelled(jobId);
-                mp3Files[i] = outputMp3;
-                completedItems.add(i);
-                failedItems.delete(i);
-                completed++;
-              })(), TRACK_TIMEOUT_MS, trackTitle, trackScope, trackActivity), 2, 2000, trackTitle);
-          } catch (err: any) {
-            if (err?.message === "Cancelled" || activeJobs.get(jobId)?.cancelled) throw err;
+          let pipedRecovered = false;
+          const useLanguageFilter = !!audioLanguage && audioLanguage !== "original";
+          if (ytTrackId && !useLanguageFilter) {
+            try {
+              const pv = await fetchPipedVideo(ytTrackId);
+              throwIfCancelled(jobId);
+              if (pv.title) trackTitles[i] = pv.title;
+              const audio = pickLowestBitrateAudio(pv.audioStreams);
+              const sourceRecord = await pipePipedStreamToMp3(jobId, audio.url, pv.duration, outputMp3, job, bumpActivity, {
+                formatId: audio.format,
+                codec: audio.codec,
+                bitrateKbps: toKbps(audio.bitrate),
+              }, trackScope);
+              processingStats = mergeSourceSize(processingStats, sourceRecord);
+              throwIfCancelled(jobId);
+              mp3Files[i] = outputMp3;
+              completedItems.add(i);
+              failedItems.delete(i);
+              completed++;
+              pipedRecovered = true;
+              logger.warn({ jobId, track: trackTitle, err: (err as Error)?.message }, "yt-dlp failed for track; used Piped last-resort fallback");
+            } catch (pipedErr: any) {
+              if (pipedErr?.message === "Cancelled" || activeJobs.get(jobId)?.cancelled) throw pipedErr;
+              logger.warn({ jobId, track: trackTitle, err: (err as Error)?.message, pipedErr: pipedErr?.message }, "Piped last-resort fallback failed for track");
+            }
+          }
+
+          if (!pipedRecovered) {
             safeUnlink(rawFile);
             safeUnlink(partialMp3);
             completedItems.delete(i);
@@ -3970,50 +3951,7 @@ async function runConversionNow(jobId: number, downloadServer = "auto", audioLan
 
     } else {
       // ── Single video mode ─────────────────────────────────────────────────
-      const ytVideoId = extractYouTubeId(job.youtubeUrl);
-      const useLanguageFilter = audioLanguage && audioLanguage !== "original";
-      // Skip Piped when language filter is active — Piped doesn't expose language-tagged tracks
-      const usePiped = ytVideoId && !audioLanguage && !useLanguageFilter && !YOUTUBE_YTDLP_MODES.has(downloadServer);
-      if (usePiped) {
-        try {
-          const pipedVideo = await fetchPipedVideo(ytVideoId);
-          throwIfCancelled(jobId);
-          const title = pipedVideo.title || `audio_${jobId}`;
-           const [currentJob] = await db.select({ title: conversionsTable.title })
-             .from(conversionsTable)
-             .where(eq(conversionsTable.id, jobId));
-           const outputTitle = currentJob?.title || title;
-          const audio = pickLowestBitrateAudio(pipedVideo.audioStreams);
-          await db.update(conversionsTable)
-            .set({ title: outputTitle, status: "converting", statusLabel: "Streaming & converting...", progress: 5 })
-            .where(eq(conversionsTable.id, jobId));
-          const finalMp3 = await conversionOutputPath(job, outputTitle);
-          const sourceRecord = await pipePipedStreamToMp3(jobId, audio.url, pipedVideo.duration, finalMp3, job, (frac) => {
-            db.update(conversionsTable)
-              .set({ statusLabel: `Converting... ${Math.round(frac * 100)}%`, progress: Math.round(5 + frac * 93) })
-              .where(eq(conversionsTable.id, jobId))
-              .coalesce(`conversion:${jobId}`)
-              .catch(() => {});
-          }, {
-            formatId: audio.format,
-            codec: audio.codec,
-            bitrateKbps: toKbps(audio.bitrate),
-          });
-          throwIfCancelled(jobId);
-          const stat = statSync(finalMp3);
-          await db.update(conversionsTable)
-            .set({ status: "done", statusLabel: `Done (${formatBytes(stat.size)})`, progress: 100, outputPath: finalMp3, fileSizeBytes: stat.size, processingStats: mergeSourceSize(job.processingStats, sourceRecord), completedAt: new Date() })
-            .where(eq(conversionsTable.id, jobId));
-          await reconcileSuccessfulPlaylistRetry(jobId).catch((error) => {
-            logger.warn({ jobId, err: (error as Error).message }, "Could not update playlist after the retried item completed");
-          });
-          logger.info({ jobId }, "Conversion complete (Piped streaming)");
-          return;
-        } catch (e: any) {
-          if (e?.message === "Cancelled" || activeJobs.get(jobId)?.cancelled) throw e;
-          logger.warn({ jobId, err: (e as Error).message }, "Piped streaming failed, falling back to yt-dlp");
-        }
-      }
+      // yt-dlp is primary for single YouTube jobs so they start immediately.
 
       // Audiomack's yt-dlp extractor is broken (it targets a retired API that
       // now returns HTML). Resolve the track through Audiomack's OAuth API and
