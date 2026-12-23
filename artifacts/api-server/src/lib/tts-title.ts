@@ -42,6 +42,10 @@ export async function generateTtsAudio(
     const selectedVoice = voice === "auto"
       ? (hasArabic ? "ar-EG-ShakirNeural" : "en-US-GuyNeural")
       : TTS_VOICES[voice];
+    // en-US-AndrewNeural is a multilingual English voice: pass lang='en' so
+    // Edge TTS treats the input as multilingual and reads Arabic+English
+    // correctly. For 'hamed' (Arabic) and 'auto' keep the original lang.
+    const effectiveLang = voice === "andrew" ? "en" : lang;
     try {
       // @ts-ignore
       const { EdgeTTS } = await import("node-edge-tts");
@@ -50,7 +54,7 @@ export async function generateTtsAudio(
       return outputPath;
     } catch (edgeErr: any) {
       console.warn("[TTS] Edge TTS failed, falling back to Google", edgeErr?.message);
-      const url = `https://translate.google.com/translate_tts?ie=UTF-8&q=${encodeURIComponent(sanitized)}&tl=${lang}&client=tw-ob`;
+      const url = `https://translate.google.com/translate_tts?ie=UTF-8&q=${encodeURIComponent(sanitized)}&tl=${effectiveLang}&client=tw-ob`;
       const res = await fetch(url);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const audio = Buffer.from(await res.arrayBuffer());
