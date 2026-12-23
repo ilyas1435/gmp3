@@ -158,7 +158,7 @@ export default function Home() {
     if (dbSettings.audioLanguage) setAudioLanguage(dbSettings.audioLanguage);
     if (dbSettings.playlistDownloadMode) setPlaylistDownloadMode(dbSettings.playlistDownloadMode);
     setAudioProfiles(dbSettings.audioProfiles ?? []);
-    if (dbSettings.ttsTitleMode != null) setTtsTitleMode(dbSettings.ttsTitleMode as string);
+    if (dbSettings.ttsTitleMode != null) setTtsTitleMode(dbSettings.ttsTitleMode as "off" | "per-file" | "playlist-only");
   }, [settingsLoaded, dbSettings]);
 
   // Persist settings to DB on change (after initial hydration)
@@ -257,7 +257,7 @@ export default function Home() {
     setChannels(profile.channels);
     setSpeed(profile.speed);
     setAudioLanguage(profile.audioLanguage);
-    setTtsTitleMode(((profile as any).ttsTitleMode as string) || "off");
+    setTtsTitleMode((((profile as any).ttsTitleMode as string) || "off") as "off" | "per-file" | "playlist-only");
   };
 
   const markDownloaded = (id: number) => {
@@ -1177,7 +1177,7 @@ export default function Home() {
                         aria-label="TTS title mode"
                         data-testid="select-tts-title-mode"
                         value={ttsTitleMode}
-                        onChange={(event) => setTtsTitleMode(event.target.value)}
+                        onChange={(event) => setTtsTitleMode(event.target.value as "off" | "per-file" | "playlist-only")}
                         className={selectClass}
                       >
                         <option value="off">Off</option>

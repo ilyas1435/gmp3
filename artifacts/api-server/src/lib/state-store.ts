@@ -45,6 +45,7 @@ export interface Conversion {
   downloadServer: string;
   audioLanguage: string;
   ttsTitleMode?: string | null;
+  ttsVoice?: string | null;
   selectedItems: number[] | null;
   playlistQueueHint: boolean;
   completedItems: number[] | null;
@@ -169,7 +170,7 @@ export const conversionsTable = defineTable<Conversion>("conversions", [
   "statusLabel", "progress", "bitrate", "bitrateType", "sampleRate", "channels",
   "speed", "downloadServer", "audioLanguage", "selectedItems", "completedItems",
   "playlistQueueHint", "isPlaylist", "itemCount", "outputPath", "zipPath", "storageMode", "fileSizeBytes",
-  "createdAt", "completedAt", "error", "processingStats",
+  "createdAt", "completedAt", "error", "processingStats", "ttsTitleMode", "ttsVoice",
 ]);
 
 export const settingsTable = defineTable<SettingRow>("settings", ["key", "value", "updatedAt"]);
@@ -634,6 +635,8 @@ class InsertQuery implements PromiseLike<any[]> {
             zipPath: null,
             storageMode: "persistent",
             fileSizeBytes: null,
+            ttsTitleMode: null,
+            ttsVoice: null,
             createdAt: now,
             completedAt: null,
             error: null,

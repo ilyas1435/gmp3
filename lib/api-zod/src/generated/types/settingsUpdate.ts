@@ -71,4 +71,8 @@ export interface SettingsUpdate {
   ffmpegConcurrency?: number;
   /** Suppress FFmpeg stats and log output and skip extra input analysis. Audio-only flags (-vn, -sn, -dn) are always applied. */
   ffmpegLowCpuMode?: boolean;
+  /** When per-file, each converted file is prefixed with a TTS title announcement. When playlist-only, one announcement is prepended to the playlist ZIP. */
+  ttsTitleMode?: "off" | "per-file" | "playlist-only";
+  /** TTS voice: auto detects language, hamed is Arabic-only (ar-SA-HamedNeural), andrew is multi-language (en-US-AndrewNeural). */
+  ttsVoice?: "auto" | "hamed" | "andrew";
 }

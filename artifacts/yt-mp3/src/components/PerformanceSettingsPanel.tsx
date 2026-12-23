@@ -11,6 +11,8 @@ type PerformanceValues = {
   aria2cSplits: number;
   youtubeProxyEnabled: boolean;
   youtubeProxyUrl: string;
+  ttsTitleMode: "off" | "per-file" | "playlist-only";
+  ttsVoice: "auto" | "hamed" | "andrew";
 };
 type SettingsSnapshot = NonNullable<ReturnType<typeof useSettings>["data"]>;
 
@@ -22,6 +24,8 @@ const DEFAULT_VALUES: PerformanceValues = {
   aria2cSplits: 4,
   youtubeProxyEnabled: false,
   youtubeProxyUrl: "socks5://127.0.0.1:40000",
+  ttsTitleMode: "off",
+  ttsVoice: "auto",
 };
 
 function getPerformanceValues(settings: SettingsSnapshot): PerformanceValues {
@@ -33,6 +37,8 @@ function getPerformanceValues(settings: SettingsSnapshot): PerformanceValues {
     aria2cSplits: settings.aria2cSplits ?? DEFAULT_VALUES.aria2cSplits,
     youtubeProxyEnabled: settings.youtubeProxyEnabled ?? DEFAULT_VALUES.youtubeProxyEnabled,
     youtubeProxyUrl: settings.youtubeProxyUrl ?? DEFAULT_VALUES.youtubeProxyUrl,
+    ttsTitleMode: settings.ttsTitleMode ?? DEFAULT_VALUES.ttsTitleMode,
+    ttsVoice: settings.ttsVoice ?? DEFAULT_VALUES.ttsVoice,
   };
 }
 
@@ -43,7 +49,9 @@ function sameValues(left: PerformanceValues, right: PerformanceValues) {
     && left.aria2cEnabled === right.aria2cEnabled
     && left.aria2cSplits === right.aria2cSplits
     && left.youtubeProxyEnabled === right.youtubeProxyEnabled
-    && left.youtubeProxyUrl === right.youtubeProxyUrl;
+    && left.youtubeProxyUrl === right.youtubeProxyUrl
+    && left.ttsTitleMode === right.ttsTitleMode
+    && left.ttsVoice === right.ttsVoice;
 }
 
 type PerformancePreset = {
@@ -92,7 +100,9 @@ export function PerformanceSettingsPanel() {
   const isValid = Number.isInteger(values.ffmpegCompressionLevel) && values.ffmpegCompressionLevel >= 0 && values.ffmpegCompressionLevel <= 9
     && Number.isInteger(values.ffmpegConcurrency) && values.ffmpegConcurrency >= 1 && values.ffmpegConcurrency <= 16
     && Number.isInteger(values.aria2cSplits) && values.aria2cSplits >= 1 && values.aria2cSplits <= 16
-    && proxyUrlValid;
+    && proxyUrlValid
+    && (values.ttsTitleMode === "off" || values.ttsTitleMode === "per-file" || values.ttsTitleMode === "playlist-only")
+    && (values.ttsVoice === "auto" || values.ttsVoice === "hamed" || values.ttsVoice === "andrew");
 
   const updateValue = <K extends keyof PerformanceValues>(
     key: K,
@@ -339,6 +349,48 @@ export function PerformanceSettingsPanel() {
                 Enter a valid proxy URL (http/https/socks4/socks5) or leave empty.
               </span>
             )}
+          </label>
+        </section>
+
+        <section className="space-y-2 rounded-lg border border-border/60 bg-muted/20 p-3" aria-label="TTS title announcement">
+          <div className="flex items-start justify-between gap-3">
+            <div className="min-w-0">
+              <span className="text-xs font-semibold">TTS title announcement</span>
+              <p className="mt-0.5 text-[10px] leading-4 text-muted-foreground">
+                Announce the converted file title with a short voice intro before the audio. Adds extra
+                FFmpeg processing per track, so leave off if you want the fastest conversion.
+              </p>
+            </div>
+            <select
+              aria-label="TTS title announcement mode"
+              data-testid="select-tts-title-mode"
+              value={values.ttsTitleMode}
+              onChange={(event) => updateValue("ttsTitleMode", event.target.value as PerformanceValues["ttsTitleMode"])}
+              disabled={!settingsQuery.data || saveMutation.isPending}
+              className="h-10 w-full rounded-lg border border-input bg-background px-3 pr-9 text-sm text-foreground outline-none transition-colors focus:border-primary focus:ring-2 focus:ring-primary/20 disabled:opacity-50"
+            >
+              <option value="off">Off</option>
+              <option value="per-file">Per file (announce each title)</option>
+              <option value="playlist-only">Playlist only (announce playlist title)</option>
+            </select>
+          </div>
+          <label className="block min-w-0 space-y-1">
+            <span className="text-xs font-semibold">Voice</span>
+            <select
+              aria-label="TTS voice"
+              data-testid="select-tts-voice"
+              value={values.ttsVoice}
+              onChange={(event) => updateValue("ttsVoice", event.target.value as PerformanceValues["ttsVoice"])}
+              disabled={!settingsQuery.data || saveMutation.isPending || values.ttsTitleMode === "off"}
+              className="h-10 w-full rounded-lg border border-input bg-background px-3 pr-9 text-sm text-foreground outline-none transition-colors focus:border-primary focus:ring-2 focus:ring-primary/20 disabled:opacity-50"
+            >
+              <option value="auto">تلقائي (عربي / إنجليزي)</option>
+              <option value="hamed">Hamed (عربي دائمًا)</option>
+              <option value="andrew">Andrew (متعدد اللغات)</option>
+            </select>
+            <span className="block text-[10px] leading-4 text-muted-foreground">
+              <strong>تلقائي:</strong> يكشف اللغة ويختار الصوت تلقائياً・<strong>Hamed:</strong> صوت عربي ثابت・<strong>Andrew:</strong> متعدد اللغات، يقرأ العربية والإنجليزية معًا.
+            </span>
           </label>
         </section>
 

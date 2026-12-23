@@ -49,6 +49,13 @@ export const MAX_FFMPEG_CONCURRENCY = 16;
 export type PlaylistDownloadMode = "all" | "select";
 export type ArchiveUploadMode = "normal" | "playlist";
 
+export type TtsVoice = "auto" | "hamed" | "andrew";
+
+export const DEFAULT_TTS_SETTINGS = {
+  ttsTitleMode: "off",
+  ttsVoice: "auto",
+} as const;
+
 export type FfmpegSettings = {
   ffmpegCompressionLevel: number;
   ffmpegConcurrency: number;
@@ -69,12 +76,27 @@ export type YoutubeProxySettings = {
   youtubeProxyUrl: string;
 };
 
+export type TtsSettings = {
+  ttsTitleMode: "off" | "per-file" | "playlist-only";
+  ttsVoice: TtsVoice;
+};
+
 export type PlaylistSettings = {
   playlistDownloadMode: PlaylistDownloadMode;
   playlistConcurrency: number;
 };
 
 export const NETWORK_SETTING_KEYS = Object.keys(DEFAULT_DOWNLOAD_SETTINGS) as (keyof NetworkSettings)[];
+
+export const TTS_VOICES: Record<TtsVoice, { label: string; note: string }> = {
+  auto: { label: "تلقائي (عربي / إنجليزي)", note: "يكشف اللغة تلقائياً ويختار الصوت المناسب" },
+  hamed: { label: "Hamed (عربي دائمًا)", note: "صوت عربي ثابت (ar-SA-HamedNeural)" },
+  andrew: { label: "Andrew (متعدد اللغات)", note: "صوت متعدد اللغات يقرأ العربية والإنجليزية معًا (en-US-AndrewNeural)" },
+};
+
+export function isValidTtsVoice(value: unknown): value is TtsVoice {
+  return value === "auto" || value === "hamed" || value === "andrew";
+}
 
 export function isNetworkSettingKey(key: string): key is keyof NetworkSettings {
   return NETWORK_SETTING_KEYS.includes(key as keyof NetworkSettings);
@@ -174,6 +196,15 @@ export function readPlaylistSettings(values: Record<string, unknown>): PlaylistS
     playlistConcurrency: isValidPlaylistConcurrency(values.playlistConcurrency)
       ? values.playlistConcurrency
       : DEFAULT_PLAYLIST_SETTINGS.playlistConcurrency,
+  };
+}
+
+export function readTtsSettings(values: Record<string, unknown>): TtsSettings {
+  return {
+    ttsTitleMode: (values.ttsTitleMode === "off" || values.ttsTitleMode === "per-file" || values.ttsTitleMode === "playlist-only")
+      ? values.ttsTitleMode
+      : DEFAULT_TTS_SETTINGS.ttsTitleMode,
+    ttsVoice: isValidTtsVoice(values.ttsVoice) ? values.ttsVoice : DEFAULT_TTS_SETTINGS.ttsVoice,
   };
 }
 

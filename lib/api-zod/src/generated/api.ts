@@ -308,6 +308,18 @@ export const GetSettingsResponse = zod.object({
     .describe(
       "When on, the settings page polls for live system and process monitoring data.",
     ),
+  ttsTitleMode: zod
+    .enum(["off", "per-file", "playlist-only"])
+    .default("off")
+    .describe(
+      "When per-file, each converted file is prefixed with a TTS title announcement. When playlist-only, one announcement is prepended to the playlist ZIP.",
+    ),
+  ttsVoice: zod
+    .enum(["auto", "hamed", "andrew"])
+    .default("auto")
+    .describe(
+      "TTS voice: auto detects language, hamed is Arabic-only (ar-SA-HamedNeural), andrew is multi-language (en-US-AndrewNeural).",
+    ),
   ffmpegCompressionLevel: zod
     .number()
     .min(0)
@@ -693,6 +705,18 @@ export const UpdateSettingsResponse = zod.object({
     .default(false)
     .describe(
       "When on, the settings page polls for live system and process monitoring data.",
+    ),
+  ttsTitleMode: zod
+    .enum(["off", "per-file", "playlist-only"])
+    .default("off")
+    .describe(
+      "When per-file, each converted file is prefixed with a TTS title announcement. When playlist-only, one announcement is prepended to the playlist ZIP.",
+    ),
+  ttsVoice: zod
+    .enum(["auto", "hamed", "andrew"])
+    .default("auto")
+    .describe(
+      "TTS voice: auto detects language, hamed is Arabic-only (ar-SA-HamedNeural), andrew is multi-language (en-US-AndrewNeural).",
     ),
   ffmpegCompressionLevel: zod
     .number()

@@ -6,6 +6,13 @@ import path from "node:path";
 const execFileAsync = promisify(execFile);
 
 export type TtsTitleMode = "off" | "per-file" | "playlist-only";
+export type TtsVoice = "auto" | "hamed" | "andrew";
+
+const TTS_VOICES: Record<TtsVoice, string> = {
+  auto: "",   // auto-detect below
+  hamed: "ar-SA-HamedNeural",
+  andrew: "en-US-AndrewNeural",
+};
 
 export function sanitizeTitle(title: string): string {
   return title
@@ -19,6 +26,7 @@ export async function generateTtsAudio(
   title: string,
   outputPath: string,
   lang: "ar" | "en" = "ar",
+  voice: TtsVoice = "auto",
 ): Promise<string | null> {
   let resolvedTitle = title;
   if (!resolvedTitle || !resolvedTitle.trim()) {
@@ -27,15 +35,17 @@ export async function generateTtsAudio(
   }
   const sanitized = sanitizeTitle(resolvedTitle);
   if (!sanitized) return null;
-  console.log("[TTS] generateTtsAudio called", { title: sanitized, outputPath, lang });
+  console.log("[TTS] generateTtsAudio called", { title: sanitized, outputPath, lang, voice });
   try {
     mkdirSync(path.dirname(outputPath), { recursive: true });
     const hasArabic = /[\u0600-\u06FF]/.test(sanitized);
-    const voice = hasArabic ? "ar-EG-ShakirNeural" : "en-US-GuyNeural";
+    const selectedVoice = voice === "auto"
+      ? (hasArabic ? "ar-EG-ShakirNeural" : "en-US-GuyNeural")
+      : TTS_VOICES[voice];
     try {
       // @ts-ignore
       const { EdgeTTS } = await import("node-edge-tts");
-      const tts = new EdgeTTS({ voice });
+      const tts = new EdgeTTS({ voice: selectedVoice });
       await tts.ttsPromise(sanitized, outputPath);
       return outputPath;
     } catch (edgeErr: any) {

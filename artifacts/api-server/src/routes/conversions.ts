@@ -22,12 +22,17 @@ import {
   DEFAULT_DOWNLOAD_SETTINGS,
   DEFAULT_FFMPEG_SETTINGS,
   DEFAULT_PLAYLIST_SETTINGS,
+  DEFAULT_TTS_SETTINGS,
   DEFAULT_YOUTUBE_PROXY_SETTINGS,
   getSiteDownloadTuning,
   MAX_PLAYLIST_CONCURRENCY,
+  readTtsSettings,
+  isValidTtsVoice,
   type Aria2cSettings,
   type FfmpegSettings,
   type NetworkSettings,
+  type TtsSettings,
+  type TtsVoice,
   type YoutubeProxySettings,
 } from "../lib/download-settings";
 import {
@@ -37,7 +42,11 @@ import {
   GetConversionStatsResponse,
 } from "@workspace/api-zod";
 import { logger } from "../lib/logger";
-import { generateTtsAudio, concatAudioFiles, sanitizeTitle } from "../lib/tts-title";
+import {
+  generateTtsAudio,
+  concatAudioFiles,
+  sanitizeTitle,
+} from "../lib/tts-title";
 import { parseSourceFormatLine, summarizeConversionStats } from "../lib/conversion-stats";
 import {
   isYouTubeUrl,
@@ -3935,11 +3944,15 @@ async function runConversionNow(jobId: number, downloadServer = "auto", audioLan
 
       // TTS announcements for playlist
       let ttsMode = "off";
+      let ttsVoice: TtsVoice = DEFAULT_TTS_SETTINGS.ttsVoice;
       try {
         const srows = await db.select().from(settingsTable);
         const smap: Record<string, unknown> = {};
         for (const r of srows) smap[r.key] = r.value;
         ttsMode = (smap.ttsTitleMode as string) || "off";
+        ttsVoice = (typeof smap.ttsVoice === "string" && isValidTtsVoice(smap.ttsVoice))
+          ? smap.ttsVoice
+          : DEFAULT_TTS_SETTINGS.ttsVoice;
       } catch (e) {
         console.warn("[TTS] failed to read settings:", e);
       }
@@ -3951,9 +3964,13 @@ async function runConversionNow(jobId: number, downloadServer = "auto", audioLan
         for (let i = 0; i < mp3Files.length; i++) {
           const file = mp3Files[i];
           if (!file) continue;
-          const title = trackTitles[i] || selected[i]?.entry?.title || "";
-          console.log("[TTS] playlist per-file applying", { index: i, file, title });
-          mp3Files[i] = await applyTtsTitleToOutput(file, title, "per-file", targetExt);
+          // Re-fetch title from DB so edits made during conversion are honored.
+          const [current] = await db.select({ title: conversionsTable.title })
+            .from(conversionsTable)
+            .where(eq(conversionsTable.id, jobId));
+          const title = current?.title || trackTitles[i] || selected[i]?.entry?.title || "";
+          console.log("[TTS] playlist per-file applying", { index: i, file, title, voice: ttsVoice });
+          mp3Files[i] = await applyTtsTitleToOutput(file, title, "per-file", targetExt, ttsVoice);
         }
       }
 
@@ -3967,10 +3984,14 @@ async function runConversionNow(jobId: number, downloadServer = "auto", audioLan
       }));
 
       if (ttsMode === "playlist-only") {
-        const playlistTitle = (job.title && job.title.trim()) ? job.title.trim() : "Playlist";
+        // Re-fetch title from DB so edits made during conversion are honored.
+        const [current] = await db.select({ title: conversionsTable.title })
+          .from(conversionsTable)
+          .where(eq(conversionsTable.id, jobId));
+        const playlistTitle = (current?.title && current.title.trim()) ? current.title.trim() : (job.title && job.title.trim()) ? job.title.trim() : "Playlist";
         const ttsPath = path.join(path.dirname(zipPath), `${jobId}_000.${targetExt}`);
-        console.log("[TTS] playlist-only generating", { jobId, playlistTitle, ttsPath });
-        const generated = await generateTtsAudio(playlistTitle, ttsPath);
+        console.log("[TTS] playlist-only generating", { jobId, playlistTitle, ttsPath, voice: ttsVoice });
+        const generated = await generateTtsAudio(playlistTitle, ttsPath, "ar", ttsVoice);
         if (generated) {
           zipEntries.unshift({
             path: generated,
@@ -4095,14 +4116,24 @@ async function runConversionNow(jobId: number, downloadServer = "auto", audioLan
 
       // TTS title announcement (per-file mode)
       let ttsMode = "off";
+      let ttsVoice: TtsVoice = DEFAULT_TTS_SETTINGS.ttsVoice;
       try {
         const srows = await db.select().from(settingsTable);
         const smap: Record<string, unknown> = {};
         for (const r of srows) smap[r.key] = r.value;
         ttsMode = (smap.ttsTitleMode as string) || "off";
+        ttsVoice = (typeof smap.ttsVoice === "string" && isValidTtsVoice(smap.ttsVoice))
+          ? smap.ttsVoice
+          : DEFAULT_TTS_SETTINGS.ttsVoice;
         if (ttsMode === "per-file") {
           const ext = finalMp3.split(".").pop() || "mp3";
-          finalMp3 = await applyTtsTitleToOutput(finalMp3, job.title || "", "per-file", ext);
+          // Re-fetch title from DB so edits made during conversion are honored.
+          const [current] = await db.select({ title: conversionsTable.title })
+            .from(conversionsTable)
+            .where(eq(conversionsTable.id, jobId));
+          const title = current?.title || job.title || "";
+          console.log("[TTS] single per-file applying", { jobId, title, voice: ttsVoice });
+          finalMp3 = await applyTtsTitleToOutput(finalMp3, title, "per-file", ext, ttsVoice);
         }
       } catch (e: any) {
         logger.warn({ jobId, err: e?.message }, "TTS title announcement skipped");
@@ -5072,11 +5103,12 @@ export async function applyTtsTitleToOutput(
   title: string,
   mode: "off" | "per-file" | "playlist-only",
   targetExt: string,
+  voice: TtsVoice = "auto",
 ): Promise<string> {
   if (mode === "off") return outputPath;
   try {
     const ttsPath = outputPath.replace(/\.[^.]+$/, `.tts.${targetExt}`);
-    const generated = await generateTtsAudio(title, ttsPath);
+    const generated = await generateTtsAudio(title, ttsPath, "ar", voice);
     if (!generated) return outputPath;
     const merged = outputPath.replace(/\.[^.]+$/, `.ttsmerged.${targetExt}`);
     const ok = await concatAudioFiles([generated, outputPath], merged);

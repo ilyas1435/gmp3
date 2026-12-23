@@ -3,12 +3,13 @@ import { arch, availableParallelism, cpus, freemem, platform, totalmem } from "n
 import { jsonState as db, settingsTable, upsertSettings } from "../lib/state-store";
 import {
   DEFAULT_ARIA2C_SETTINGS,
-  DEFAULT_PLAYLIST_SETTINGS,
   DEFAULT_ARCHIVE_UPLOAD_MODE,
+  DEFAULT_DOWNLOAD_SETTINGS,
   DEFAULT_FFMPEG_SETTINGS,
+  DEFAULT_PLAYLIST_SETTINGS,
+  DEFAULT_TTS_SETTINGS,
   DEFAULT_YOUTUBE_PROXY_SETTINGS,
   isArchiveUploadMode,
-  DEFAULT_DOWNLOAD_SETTINGS,
   isNetworkSettingKey,
   isPlaylistDownloadMode,
   isValidAria2cSplits,
@@ -16,10 +17,12 @@ import {
   isValidFfmpegConcurrency,
   isValidPlaylistConcurrency,
   isValidNetworkSetting,
+  isValidTtsVoice,
   readAria2cSettings,
   readPlaylistSettings,
   readNetworkSettings,
   readFfmpegSettings,
+  readTtsSettings,
   readYoutubeProxySettings,
 } from "../lib/download-settings";
 import { GetSettingsResponse, UpdateSettingsBody, UpdateSettingsResponse } from "@workspace/api-zod";
@@ -54,6 +57,7 @@ const ALLOWED_KEYS = new Set([
   "googleShellMode",
   "monitoringEnabled",
   "ttsTitleMode",
+  "ttsVoice",
 ]);
 
 async function getAll(): Promise<Record<string, unknown>> {
@@ -68,6 +72,7 @@ async function getAll(): Promise<Record<string, unknown>> {
     googleShellMode: false,
     monitoringEnabled: false,
     ttsTitleMode: "off",
+    ttsVoice: DEFAULT_TTS_SETTINGS.ttsVoice,
   };
   for (const row of rows) {
     // Drop the legacy setting permanently; libmp3lame is single-threaded so
@@ -80,6 +85,7 @@ async function getAll(): Promise<Record<string, unknown>> {
   Object.assign(result, readPlaylistSettings(result));
   Object.assign(result, readFfmpegSettings(result));
   Object.assign(result, readAria2cSettings(result));
+  Object.assign(result, readTtsSettings(result));
   Object.assign(result, readYoutubeProxySettings(result));
   if (!isArchiveUploadMode(result.archiveUploadMode)) {
     result.archiveUploadMode = DEFAULT_ARCHIVE_UPLOAD_MODE;
@@ -143,6 +149,16 @@ router.put("/settings", async (req, res) => {
     ttsTitleModeOverride = v as string;
     delete bodyForParse.ttsTitleMode;
   }
+  let ttsVoiceOverride: string | undefined;
+  if (Object.prototype.hasOwnProperty.call(bodyForParse, "ttsVoice")) {
+    const v = bodyForParse.ttsVoice;
+    if (!isValidTtsVoice(v)) {
+      res.status(400).json({ error: "ttsVoice must be 'auto', 'hamed', or 'andrew'" });
+      return;
+    }
+    ttsVoiceOverride = v as string;
+    delete bodyForParse.ttsVoice;
+  }
   const parsed = UpdateSettingsBody.safeParse(bodyForParse);
   if (!parsed.success) {
     res.status(400).json({ error: parsed.error.message });
@@ -165,6 +181,7 @@ router.put("/settings", async (req, res) => {
 
   const updates = Object.entries(normalizedData);
   if (ttsTitleModeOverride !== undefined) updates.push(["ttsTitleMode", ttsTitleModeOverride]);
+  if (ttsVoiceOverride !== undefined) updates.push(["ttsVoice", ttsVoiceOverride]);
   const invalidNetworkSetting = updates.find(
     ([key, value]) => isNetworkSettingKey(key) && !isValidNetworkSetting(value),
   );
