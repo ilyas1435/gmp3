@@ -161,6 +161,17 @@ export default function Home() {
     if (dbSettings.ttsTitleMode != null) setTtsTitleMode(dbSettings.ttsTitleMode as "off" | "per-file" | "playlist-only");
   }, [settingsLoaded, dbSettings]);
 
+  // Keep the local TTS mode in sync with the server value so a change made in
+  // Settings → Performance is reflected here (and vice versa). This prevents
+  // one panel's stale local state from overwriting the other's save.
+  useEffect(() => {
+    if (!dbSettings) return;
+    const mode = dbSettings.ttsTitleMode as "off" | "per-file" | "playlist-only" | undefined;
+    if (mode && mode !== ttsTitleMode) {
+      setTtsTitleMode(mode);
+    }
+  }, [dbSettings, ttsTitleMode]);
+
   // Persist settings to DB on change (after initial hydration)
   useEffect(() => {
     if (!settingsApplied.current) return;

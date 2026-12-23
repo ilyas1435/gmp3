@@ -247,6 +247,9 @@ export const GetSettingsResponse = zod.object({
           .string()
           .regex(getSettingsResponseAudioProfilesItemColorRegExp)
           .optional(),
+        ttsTitleMode: zod
+          .enum(["off", "per-file", "playlist-only"])
+          .optional(),
       }),
     )
     .max(getSettingsResponseAudioProfilesMax)
@@ -460,6 +463,9 @@ export const UpdateSettingsBody = zod.object({
           .string()
           .regex(updateSettingsBodyAudioProfilesItemColorRegExp)
           .optional(),
+        ttsTitleMode: zod
+          .enum(["off", "per-file", "playlist-only"])
+          .optional(),
       }),
     )
     .max(updateSettingsBodyAudioProfilesMax)
@@ -644,6 +650,9 @@ export const UpdateSettingsResponse = zod.object({
         color: zod
           .string()
           .regex(updateSettingsResponseAudioProfilesItemColorRegExp)
+          .optional(),
+        ttsTitleMode: zod
+          .enum(["off", "per-file", "playlist-only"])
           .optional(),
       }),
     )

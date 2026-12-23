@@ -3340,14 +3340,63 @@ async function runArchiveConversion(jobId: number, url: string, job: Conversion)
 
   if (completed === 0) throw new Error(`All ${audioFiles.length} audio files failed to convert`);
 
+  // TTS announcements for archive.org jobs
+  let ttsMode = "off";
+  let ttsVoice: TtsVoice = DEFAULT_TTS_SETTINGS.ttsVoice;
+  try {
+    const srows = await db.select().from(settingsTable);
+    const smap: Record<string, unknown> = {};
+    for (const r of srows) smap[r.key] = r.value;
+    ttsMode = (smap.ttsTitleMode as string) || "off";
+    ttsVoice = (typeof smap.ttsVoice === "string" && isValidTtsVoice(smap.ttsVoice))
+      ? smap.ttsVoice
+      : DEFAULT_TTS_SETTINGS.ttsVoice;
+  } catch (e) {
+    console.warn("[TTS] failed to read settings:", e);
+  }
+
+  const firstValidFile = mp3Files.find(Boolean) || "";
+  const targetExt = (firstValidFile ? path.extname(firstValidFile).slice(1) : "") || "mp3";
+  const archiveTrackTitles = audioFiles.map((audioFile) => audioFile.replace(extractDir + "/", "").replace(/\.[^.]+$/, ""));
+
+  if (ttsMode === "per-file") {
+    for (let i = 0; i < mp3Files.length; i++) {
+      const file = mp3Files[i];
+      if (!file) continue;
+      const title = archiveTrackTitles[i] || `Track ${i + 1}`;
+      console.log("[TTS] archive per-file applying", { index: i, file, title, voice: ttsVoice });
+      const ttsOut = await applyTtsTitleToOutput(file, title, "per-file", targetExt, ttsVoice);
+      if (ttsOut !== file) safeUnlink(file);
+      mp3Files[i] = ttsOut;
+    }
+  }
+
   await db.update(conversionsTable)
     .set({ status: "zipping", statusLabel: "Creating ZIP archive...", progress: 90 })
     .where(eq(conversionsTable.id, jobId));
 
-  await createNamedZipAtomically(zipPath, audioFiles.map((audioFile, index) => ({
+  const zipEntries = audioFiles.map((audioFile, index) => ({
     path: mp3Files[index] ?? "",
-    name: `${numberedTrackName(index, audioFile.replace(extractDir + "/", "").replace(/\.[^.]+$/, ""))}.mp3`,
-  })));
+    name: `${numberedTrackName(index, archiveTrackTitles[index])}.mp3`,
+  }));
+
+  if (ttsMode === "playlist-only") {
+    const [current] = await db.select({ title: conversionsTable.title })
+      .from(conversionsTable)
+      .where(eq(conversionsTable.id, jobId));
+    const playlistTitle = (current?.title && current.title.trim())
+      ? current.title.trim()
+      : (job.title && job.title.trim() ? job.title.trim() : archiveName || "Playlist");
+    const ttsPath = path.join(path.dirname(zipPath), `${jobId}_000.${targetExt}`);
+    console.log("[TTS] archive playlist-only generating", { jobId, playlistTitle, ttsPath, voice: ttsVoice });
+    const generated = await generateTtsAudio(playlistTitle, ttsPath, "ar", ttsVoice);
+    if (generated) {
+      zipEntries.unshift({ path: generated, name: `000.${targetExt}` });
+      mp3Files.push(generated);
+    }
+  }
+
+  await createNamedZipAtomically(zipPath, zipEntries);
 
   const totalSize = (() => { try { return statSync(zipPath).size; } catch { return 0; } })();
   await db.update(conversionsTable)
@@ -3356,6 +3405,7 @@ async function runArchiveConversion(jobId: number, url: string, job: Conversion)
       statusLabel: `Done — ${completed} of ${audioFiles.length} tracks (${formatBytes(totalSize)})`,
       progress: 100, zipPath, fileSizeBytes: totalSize,
       processingStats: snapshotProcessingStats(processingStats),
+      ttsTitleMode: ttsMode !== "off" ? ttsMode : null,
       completedAt: new Date(),
     })
     .where(eq(conversionsTable.id, jobId));
@@ -3568,14 +3618,62 @@ async function runMultiUrlConversion(
     throw new Error(`All ${totalItems} URLs failed to download.\n${failureSummary ?? "No per-item error details were captured."}`);
   }
 
+  // TTS announcements for multi-url / channel jobs
+  let ttsMode = "off";
+  let ttsVoice: TtsVoice = DEFAULT_TTS_SETTINGS.ttsVoice;
+  try {
+    const srows = await db.select().from(settingsTable);
+    const smap: Record<string, unknown> = {};
+    for (const r of srows) smap[r.key] = r.value;
+    ttsMode = (smap.ttsTitleMode as string) || "off";
+    ttsVoice = (typeof smap.ttsVoice === "string" && isValidTtsVoice(smap.ttsVoice))
+      ? smap.ttsVoice
+      : DEFAULT_TTS_SETTINGS.ttsVoice;
+  } catch (e) {
+    console.warn("[TTS] failed to read settings:", e);
+  }
+
+  const firstValidFile = mp3Files.find(Boolean) || "";
+  const targetExt = (firstValidFile ? path.extname(firstValidFile).slice(1) : "") || "mp3";
+
+  if (ttsMode === "per-file") {
+    for (let i = 0; i < mp3Files.length; i++) {
+      const file = mp3Files[i];
+      if (!file) continue;
+      const title = trackTitles[i] || `Track ${i + 1}`;
+      console.log("[TTS] multi-url per-file applying", { index: i, file, title, voice: ttsVoice });
+      const ttsOut = await applyTtsTitleToOutput(file, title, "per-file", targetExt, ttsVoice);
+      if (ttsOut !== file) safeUnlink(file);
+      mp3Files[i] = ttsOut;
+    }
+  }
+
   await db.update(conversionsTable)
     .set({ status: "zipping", statusLabel: "Creating ZIP archive...", progress: 90 })
     .where(eq(conversionsTable.id, jobId));
 
-  await createNamedZipAtomically(zipPath, mp3Files.map((path, index) => ({
-    path,
+  const zipEntries = mp3Files.map((pathValue, index) => ({
+    path: pathValue ?? "",
     name: `${numberedTrackName(index, trackTitles[index])}.mp3`,
-  })));
+  }));
+
+  if (ttsMode === "playlist-only") {
+    const [current] = await db.select({ title: conversionsTable.title })
+      .from(conversionsTable)
+      .where(eq(conversionsTable.id, jobId));
+    const playlistTitle = (current?.title && current.title.trim())
+      ? current.title.trim()
+      : (job.title && job.title.trim() ? job.title.trim() : "Playlist");
+    const ttsPath = path.join(path.dirname(zipPath), `${jobId}_000.${targetExt}`);
+    console.log("[TTS] multi-url playlist-only generating", { jobId, playlistTitle, ttsPath, voice: ttsVoice });
+    const generated = await generateTtsAudio(playlistTitle, ttsPath, "ar", ttsVoice);
+    if (generated) {
+      zipEntries.unshift({ path: generated, name: `000.${targetExt}` });
+      mp3Files.push(generated);
+    }
+  }
+
+  await createNamedZipAtomically(zipPath, zipEntries);
   const totalSize = (() => { try { return statSync(zipPath).size; } catch { return 0; } })();
   const [finalJob] = await db.select({ title: conversionsTable.title })
     .from(conversionsTable)
@@ -3591,6 +3689,7 @@ async function runMultiUrlConversion(
       zipPath,
       fileSizeBytes: totalSize,
       processingStats: snapshotProcessingStats(processingStats),
+      ttsTitleMode: ttsMode !== "off" ? ttsMode : null,
       error: failureSummary,
       completedAt: new Date(),
     })
@@ -3964,13 +4063,12 @@ async function runConversionNow(jobId: number, downloadServer = "auto", audioLan
         for (let i = 0; i < mp3Files.length; i++) {
           const file = mp3Files[i];
           if (!file) continue;
-          // Re-fetch title from DB so edits made during conversion are honored.
-          const [current] = await db.select({ title: conversionsTable.title })
-            .from(conversionsTable)
-            .where(eq(conversionsTable.id, jobId));
-          const title = current?.title || trackTitles[i] || selected[i]?.entry?.title || "";
+          // Use the track's own title (not the parent playlist job title).
+          const title = trackTitles[i] || selected[i]?.entry?.title || "";
           console.log("[TTS] playlist per-file applying", { index: i, file, title, voice: ttsVoice });
-          mp3Files[i] = await applyTtsTitleToOutput(file, title, "per-file", targetExt, ttsVoice);
+          const ttsOut = await applyTtsTitleToOutput(file, title, "per-file", targetExt, ttsVoice);
+          if (ttsOut !== file) safeUnlink(file);
+          mp3Files[i] = ttsOut;
         }
       }
 
@@ -4133,7 +4231,11 @@ async function runConversionNow(jobId: number, downloadServer = "auto", audioLan
             .where(eq(conversionsTable.id, jobId));
           const title = current?.title || job.title || "";
           console.log("[TTS] single per-file applying", { jobId, title, voice: ttsVoice });
-          finalMp3 = await applyTtsTitleToOutput(finalMp3, title, "per-file", ext, ttsVoice);
+          const ttsOut = await applyTtsTitleToOutput(finalMp3, title, "per-file", ext, ttsVoice);
+          if (ttsOut !== finalMp3) {
+            safeUnlink(finalMp3);
+            finalMp3 = ttsOut;
+          }
         }
       } catch (e: any) {
         logger.warn({ jobId, err: e?.message }, "TTS title announcement skipped");
@@ -5109,10 +5211,18 @@ export async function applyTtsTitleToOutput(
   try {
     const ttsPath = outputPath.replace(/\.[^.]+$/, `.tts.${targetExt}`);
     const generated = await generateTtsAudio(title, ttsPath, "ar", voice);
-    if (!generated) return outputPath;
+    if (!generated) {
+      safeUnlink(ttsPath);
+      return outputPath;
+    }
     const merged = outputPath.replace(/\.[^.]+$/, `.ttsmerged.${targetExt}`);
     const ok = await concatAudioFiles([generated, outputPath], merged);
-    if (!ok) return outputPath;
+    safeUnlink(ttsPath);
+    safeUnlink(generated);
+    if (!ok) {
+      safeUnlink(merged);
+      return outputPath;
+    }
     return merged;
   } catch (err: any) {
     logger.warn({ err: err?.message, outputPath }, "TTS title announcement failed; using original audio");

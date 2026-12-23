@@ -164,6 +164,8 @@ export interface AudioProfile {
   audioLanguage: string;
   /** @pattern ^#[0-9a-fA-F]{6}$ */
   color?: string;
+  /** @enum {string} */
+  ttsTitleMode?: "off" | "per-file" | "playlist-only";
 }
 
 export interface Settings {

@@ -87,12 +87,27 @@ export function PerformanceSettingsPanel() {
   const [saveError, setSaveError] = useState("");
 
   useEffect(() => {
-    if (!settingsQuery.data || initialized.current) return;
+    if (!settingsQuery.data) return;
     const next = getPerformanceValues(settingsQuery.data);
-    initialized.current = true;
-    setValues(next);
-    setSavedValues(next);
-  }, [settingsQuery.data]);
+    // Sync TTS (mode + voice) from the server value whenever settings change, so
+    // edits made on the home page are reflected here too (and vice versa). Only
+    // touch TTS fields when they actually differ to avoid write-back loops.
+    if (next.ttsTitleMode !== values.ttsTitleMode || next.ttsVoice !== values.ttsVoice) {
+      setValues((current) => ({
+        ...current,
+        ttsTitleMode: next.ttsTitleMode,
+        ttsVoice: next.ttsVoice,
+      }));
+      setSavedValues((prev) =>
+        prev ? { ...prev, ttsTitleMode: next.ttsTitleMode, ttsVoice: next.ttsVoice } : prev,
+      );
+    }
+    if (!initialized.current) {
+      initialized.current = true;
+      setValues(next);
+      setSavedValues(next);
+    }
+  }, [settingsQuery.data, values.ttsTitleMode, values.ttsVoice]);
 
   const proxyUrl = values.youtubeProxyUrl.trim();
   const proxyUrlValid = !values.youtubeProxyEnabled || !proxyUrl || /^https?:\/\/|^socks5h?:\/\/|^socks4a?:\/\//i.test(proxyUrl);

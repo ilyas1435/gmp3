@@ -792,6 +792,9 @@ components:
         color:
           type: string
           pattern: "^#[0-9a-fA-F]{6}$"
+        ttsTitleMode:
+          type: string
+          enum: [off, per-file, playlist-only]
     ConversionGroup:
       type: object
       required: [id, name, color, conversionIds, createdAt, updatedAt]
