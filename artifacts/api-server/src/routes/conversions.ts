@@ -1,3 +1,4 @@
+import path from "node:path";
 import { Router, type IRouter } from "express";
 import { spawn, execFile, execFileSync } from "child_process";
 import { createHash } from "node:crypto";
@@ -3919,7 +3920,7 @@ async function runConversionNow(jobId: number, downloadServer = "auto", audioLan
           }
         }
 
-        if (trackDone) failedItems.delete(i);
+        if (completedItems.has(i)) failedItems.delete(i);
         await saveMultiCheckpoint(jobId, completedItems, completed, failed, totalItems, "tracks", failedItems, snapshotProcessingStats(processingStats))
           .catch((checkpointError) => {
             logger.warn({ jobId, item: i + 1, err: (checkpointError as Error).message }, "Could not save playlist track checkpoint");
@@ -3932,35 +3933,59 @@ async function runConversionNow(jobId: number, downloadServer = "auto", audioLan
         throw new Error(`All ${totalItems} tracks failed to download (likely paid/unavailable)`);
       }
 
-      // TTS playlist-only: generate 000.<ext> speaking the playlist title
+      // TTS announcements for playlist
+      let ttsMode = "off";
       try {
         const srows = await db.select().from(settingsTable);
         const smap: Record<string, unknown> = {};
         for (const r of srows) smap[r.key] = r.value;
-        if ((smap.ttsTitleMode as string) === "playlist-only") {
-          const playlistTitle = trackTitles[0] || job.title || "Playlist";
-          const ext = (mp3Files[0] || "").split(".").pop() || "mp3";
-          const ttsPath = (mp3Files[0] || zipPath).replace(/[^/\\]+$/, `000.${ext}`);
-          await generateTtsAudio(playlistTitle, ttsPath);
-          mp3Files.unshift(ttsPath);
+        ttsMode = (smap.ttsTitleMode as string) || "off";
+      } catch (e) {
+        console.warn("[TTS] failed to read settings:", e);
+      }
+
+      const firstValidFile = mp3Files.find(Boolean) || "";
+      const targetExt = (firstValidFile ? path.extname(firstValidFile).slice(1) : "") || "mp3";
+
+      if (ttsMode === "per-file") {
+        for (let i = 0; i < mp3Files.length; i++) {
+          const file = mp3Files[i];
+          if (!file) continue;
+          const title = trackTitles[i] || selected[i]?.entry?.title || "";
+          console.log("[TTS] playlist per-file applying", { index: i, file, title });
+          mp3Files[i] = await applyTtsTitleToOutput(file, title, "per-file", targetExt);
         }
-      } catch (e: any) {
-        logger.warn({ jobId, err: e?.message }, "TTS playlist-only announcement skipped");
       }
 
       await db.update(conversionsTable)
         .set({ status: "zipping", statusLabel: "Creating ZIP archive...", progress: 90 })
         .where(eq(conversionsTable.id, jobId));
 
-      await createNamedZipAtomically(zipPath, selected.map((item, index) => ({
+      const zipEntries = selected.map((item, index) => ({
         path: mp3Files[index] ?? "",
-        name: `${numberedTrackName(index, trackTitles[index] || item.entry.title || `track_${index + 1}`)}.mp3`,
-      })));
+        name: `${numberedTrackName(index, trackTitles[index] || item.entry.title || `track_${index + 1}`)}.${targetExt}`,
+      }));
+
+      if (ttsMode === "playlist-only") {
+        const playlistTitle = (job.title && job.title.trim()) ? job.title.trim() : "Playlist";
+        const ttsPath = path.join(path.dirname(zipPath), `${jobId}_000.${targetExt}`);
+        console.log("[TTS] playlist-only generating", { jobId, playlistTitle, ttsPath });
+        const generated = await generateTtsAudio(playlistTitle, ttsPath);
+        if (generated) {
+          zipEntries.unshift({
+            path: generated,
+            name: `000.${targetExt}`,
+          });
+          mp3Files.push(generated);
+        }
+      }
+
+      await createNamedZipAtomically(zipPath, zipEntries);
 
       const totalSize = (() => { try { return statSync(zipPath).size; } catch { return 0; } })();
 
       await db.update(conversionsTable)
-        .set({ status: "done", statusLabel: `Done — ${completed} of ${totalItems} tracks (${formatBytes(totalSize)})`, progress: 100, zipPath, fileSizeBytes: totalSize, processingStats: snapshotProcessingStats(processingStats), completedAt: new Date() })
+        .set({ status: "done", statusLabel: `Done — ${completed} of ${totalItems} tracks (${formatBytes(totalSize)})`, progress: 100, zipPath, fileSizeBytes: totalSize, ttsTitleMode: ttsMode !== "off" ? ttsMode : null, processingStats: snapshotProcessingStats(processingStats), completedAt: new Date() })
         .where(eq(conversionsTable.id, jobId));
   if (completed === totalItems) {
     for (const mp3 of mp3Files) safeUnlink(mp3);
@@ -4069,11 +4094,12 @@ async function runConversionNow(jobId: number, downloadServer = "auto", audioLan
       throwIfCancelled(jobId);
 
       // TTS title announcement (per-file mode)
+      let ttsMode = "off";
       try {
         const srows = await db.select().from(settingsTable);
         const smap: Record<string, unknown> = {};
         for (const r of srows) smap[r.key] = r.value;
-        const ttsMode = (smap.ttsTitleMode as string) || "off";
+        ttsMode = (smap.ttsTitleMode as string) || "off";
         if (ttsMode === "per-file") {
           const ext = finalMp3.split(".").pop() || "mp3";
           finalMp3 = await applyTtsTitleToOutput(finalMp3, job.title || "", "per-file", ext);
@@ -4084,7 +4110,7 @@ async function runConversionNow(jobId: number, downloadServer = "auto", audioLan
 
       const stat = statSync(finalMp3);
       await db.update(conversionsTable)
-        .set({ status: "done", statusLabel: `Done (${formatBytes(stat.size)})`, progress: 100, outputPath: finalMp3, fileSizeBytes: stat.size, processingStats: mergeSourceSize(job.processingStats, sourceRecord), completedAt: new Date() })
+        .set({ status: "done", statusLabel: `Done (${formatBytes(stat.size)})`, progress: 100, outputPath: finalMp3, fileSizeBytes: stat.size, ttsTitleMode: ttsMode === "per-file" ? "per-file" : null, processingStats: mergeSourceSize(job.processingStats, sourceRecord), completedAt: new Date() })
         .where(eq(conversionsTable.id, jobId));
       await reconcileSuccessfulPlaylistRetry(jobId).catch((error) => {
         logger.warn({ jobId, err: (error as Error).message }, "Could not update playlist after the retried item completed");

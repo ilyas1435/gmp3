@@ -1,6 +1,6 @@
 import { memo, useRef, useState } from "react";
 import type { Conversion } from "@workspace/api-client-react";
-import { FileAudio, Download, AlertCircle, CheckCircle2, Loader2, ListMusic, HardDrive, Archive, CheckCheck, X, Ban, Trash2, Pencil, Check, RotateCw, ChevronRight, Unlink } from "lucide-react";
+import { FileAudio, Download, AlertCircle, CheckCircle2, Loader2, ListMusic, HardDrive, Archive, CheckCheck, X, Ban, Trash2, Pencil, Check, RotateCw, ChevronRight, Unlink, Volume2 } from "lucide-react";
 import { ConversionStatsDialog } from "./ConversionStatsDialog";
 import { formatDistanceToNowStrict } from "date-fns";
 
@@ -192,6 +192,35 @@ export const ConversionCard = memo(function ConversionCard({
                   <h3 dir="rtl" className={`${titleClass} min-w-0 flex-1 text-right text-sm sm:text-base truncate`} title={displayTitle}>
                     {displayTitle}
                   </h3>
+                  {isDone && (() => {
+                    const ttsMode = (conversion as Conversion & { ttsTitleMode?: string | null }).ttsTitleMode;
+                    if (ttsMode === "per-file") {
+                      return (
+                        <span
+                          className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-primary/10 text-primary flex-shrink-0"
+                          title="Per-file TTS"
+                          aria-label="Per-file TTS"
+                          data-testid={`badge-tts-per-file-${conversion.id}`}
+                        >
+                          <Volume2 className="h-3 w-3" aria-hidden="true" />
+                        </span>
+                      );
+                    }
+                    if (ttsMode === "playlist-only") {
+                      return (
+                        <span
+                          className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-primary/10 text-primary flex-shrink-0"
+                          title="Playlist TTS"
+                          aria-label="Playlist TTS"
+                          data-testid={`badge-tts-playlist-${conversion.id}`}
+                        >
+                          <Volume2 className="h-3 w-3" aria-hidden="true" />
+                          <ListMusic className="h-3 w-3" aria-hidden="true" />
+                        </span>
+                      );
+                    }
+                    return null;
+                  })()}
                   {canRename && !isRenaming && (
                     <button
                       onClick={startEditing}

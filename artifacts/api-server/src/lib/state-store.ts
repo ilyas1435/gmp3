@@ -44,6 +44,7 @@ export interface Conversion {
   speed: number;
   downloadServer: string;
   audioLanguage: string;
+  ttsTitleMode?: string | null;
   selectedItems: number[] | null;
   playlistQueueHint: boolean;
   completedItems: number[] | null;

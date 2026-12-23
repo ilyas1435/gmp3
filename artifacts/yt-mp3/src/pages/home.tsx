@@ -33,9 +33,9 @@ import { shouldNotifyArchiveTerminalStatus } from "@/lib/archive-terminal-notice
 import { getDiskSpaceDisplay } from "@/lib/disk-space-display";
 import { isYouTubeCollectionUrl, parseConversionUrls } from "@/lib/conversion-urls";
 import {
-  Loader2, Music, Settings2, Link2, ChevronDown, History, ListVideo,
+  Loader2, Music, Settings2, Link2, ChevronDown, History, ListVideo, ListMusic,
   HardDrive, Trash2, Download, X, CheckSquare, Square, CheckCheck, Archive,
-  Headphones, ExternalLink, Moon, Sun, Languages, Clock3, TrendingUp, FolderPlus, FolderOpen, AlertCircle,
+  Headphones, ExternalLink, Moon, Sun, Languages, Clock3, TrendingUp, FolderPlus, FolderOpen, AlertCircle, Volume2,
 } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { Link } from "wouter";
@@ -105,6 +105,7 @@ const AUDIO_LANGUAGES = [
 
 export default function Home() {
   const { data: dbSettings, isSuccess: settingsLoaded } = useSettings();
+  const [ttsTitleMode, setTtsTitleMode] = useState(dbSettings?.ttsTitleMode ?? "off");
   const saveSettingsMutation = useSaveSettings();
   const { mutate: saveSettings } = saveSettingsMutation;
   const settingsApplied = useRef(false);
@@ -157,6 +158,7 @@ export default function Home() {
     if (dbSettings.audioLanguage) setAudioLanguage(dbSettings.audioLanguage);
     if (dbSettings.playlistDownloadMode) setPlaylistDownloadMode(dbSettings.playlistDownloadMode);
     setAudioProfiles(dbSettings.audioProfiles ?? []);
+    if (dbSettings.ttsTitleMode != null) setTtsTitleMode(dbSettings.ttsTitleMode as string);
   }, [settingsLoaded, dbSettings]);
 
   // Persist settings to DB on change (after initial hydration)
@@ -171,6 +173,7 @@ export default function Home() {
       channels,
       speed,
       audioLanguage,
+      ttsTitleMode,
     } as SettingsUpdate;
     if (settingsSaveTimer.current) return;
     settingsSaveTimer.current = setTimeout(() => {
@@ -186,6 +189,7 @@ export default function Home() {
     channels,
     speed,
     audioLanguage,
+    ttsTitleMode,
   ]);
 
   // Flush a pending save if the page unmounts inside the debounce window.
@@ -216,8 +220,9 @@ export default function Home() {
       channels: channels as AudioProfile["channels"],
       speed: speed as AudioProfile["speed"],
       audioLanguage,
+      ttsTitleMode,
       color: getAudioProfileColor({ bitrate }),
-    };
+    } as AudioProfile;
     const nextProfiles = [...audioProfiles];
     if (matchingIndex >= 0) nextProfiles[matchingIndex] = profile;
     else nextProfiles.push(profile);
@@ -241,7 +246,8 @@ export default function Home() {
       && profile.sampleRate === sampleRate
       && profile.channels === channels
       && profile.speed === speed
-      && profile.audioLanguage === audioLanguage,
+      && profile.audioLanguage === audioLanguage
+      && ((profile as any).ttsTitleMode ?? "off") === ttsTitleMode,
   );
 
   const applyAudioProfile = (profile: AudioProfile) => {
@@ -251,6 +257,7 @@ export default function Home() {
     setChannels(profile.channels);
     setSpeed(profile.speed);
     setAudioLanguage(profile.audioLanguage);
+    setTtsTitleMode(((profile as any).ttsTitleMode as string) || "off");
   };
 
   const markDownloaded = (id: number) => {
@@ -1016,8 +1023,29 @@ export default function Home() {
                   value={url}
                   onChange={(e) => setUrl(e.target.value)}
                   placeholder="Paste a link or multiple links"
-                  className="w-full pl-10 pr-4 py-2.5 sm:py-3 rounded-xl bg-background border border-border/80 text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-primary focus:ring-2 focus:ring-primary/20 transition-all text-sm resize-y min-h-11"
+                  className={`w-full pl-10 ${ttsTitleMode === "playlist-only" ? "pr-14" : ttsTitleMode === "per-file" ? "pr-10" : "pr-4"} py-2.5 sm:py-3 rounded-xl bg-background border border-border/80 text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-primary focus:ring-2 focus:ring-primary/20 transition-all text-sm resize-y min-h-11`}
                 />
+                {ttsTitleMode === "per-file" && (
+                  <div
+                    className="absolute inset-y-0 right-3 flex items-center text-muted-foreground"
+                    title="Per-file TTS active"
+                    aria-label="Per-file TTS active"
+                    data-testid="indicator-tts-per-file"
+                  >
+                    <Volume2 className="w-4 h-4" aria-hidden="true" />
+                  </div>
+                )}
+                {ttsTitleMode === "playlist-only" && (
+                  <div
+                    className="absolute inset-y-0 right-3 flex items-center gap-1 text-muted-foreground"
+                    title="Playlist TTS active"
+                    aria-label="Playlist TTS active"
+                    data-testid="indicator-tts-playlist"
+                  >
+                    <Volume2 className="w-4 h-4" aria-hidden="true" />
+                    <ListMusic className="w-4 h-4" aria-hidden="true" />
+                  </div>
+                )}
               </div>
               <button
                 type="submit"
@@ -1034,28 +1062,6 @@ export default function Home() {
                     : <Headphones className="h-4 w-4" aria-hidden="true" />}
                 <span>Go</span>
               </button>
-            </div>
-            <div className="flex items-center gap-2 mt-2 text-xs">
-              <label className="text-muted-foreground" htmlFor="tts-title-mode">TTS title</label>
-              <select
-                id="tts-title-mode"
-                data-testid="select-tts-title-mode"
-                className="rounded-md border border-border/80 bg-background text-foreground text-xs px-2 py-1"
-                defaultValue="off"
-                onChange={async (e) => {
-                  try {
-                    await fetch("/api/settings", {
-                      method: "PUT",
-                      headers: { "Content-Type": "application/json" },
-                      body: JSON.stringify({ ttsTitleMode: e.target.value }),
-                    });
-                  } catch {}
-                }}
-              >
-                <option value="off">Off</option>
-                <option value="per-file">Per-File Title</option>
-                <option value="playlist-only">Playlist Title Only</option>
-              </select>
             </div>
             <div className="flex flex-wrap items-center justify-end gap-2 mt-2 text-xs text-muted-foreground">
               {submittedUrlCount > 1 && (
@@ -1164,6 +1170,23 @@ export default function Home() {
                     <ChevronDown className="w-3.5 h-3.5 absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground pointer-events-none" />
                   </div>
                 </div>
+                  <div className="min-w-0 space-y-1.5 sm:col-span-2">
+                    <label className="block text-xs font-semibold text-foreground mb-1.5">TTS title mode</label>
+                    <span className="relative block">
+                      <select
+                        aria-label="TTS title mode"
+                        data-testid="select-tts-title-mode"
+                        value={ttsTitleMode}
+                        onChange={(event) => setTtsTitleMode(event.target.value)}
+                        className={selectClass}
+                      >
+                        <option value="off">Off</option>
+                        <option value="per-file">Per-File Title</option>
+                        <option value="playlist-only">Playlist Title Only</option>
+                      </select>
+                      <ChevronDown className="pointer-events-none absolute right-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
+                    </span>
+                  </div>
 
                 <div>
                   <label className="mb-1.5 flex items-center gap-1.5 text-xs font-semibold text-foreground">

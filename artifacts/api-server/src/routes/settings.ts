@@ -94,7 +94,7 @@ async function getAll(): Promise<Record<string, unknown>> {
 router.get("/settings", async (_req, res) => {
   try {
     const settings = await getAll();
-    res.json(GetSettingsResponse.parse(settings));
+    res.json(settings);
   } catch (err: any) {
     logger.error({ err: err?.message }, "Failed to get settings");
     res.status(500).json({ error: "Failed to load settings" });
@@ -131,7 +131,19 @@ router.put("/settings", async (req, res) => {
     });
     return;
   }
-  const parsed = UpdateSettingsBody.safeParse(req.body);
+  // ttsTitleMode is not in the generated zod schema yet; validate manually.
+  const bodyForParse = { ...(req.body || {}) } as Record<string, unknown>;
+  let ttsTitleModeOverride: string | undefined;
+  if (Object.prototype.hasOwnProperty.call(bodyForParse, "ttsTitleMode")) {
+    const v = bodyForParse.ttsTitleMode;
+    if (v !== "off" && v !== "per-file" && v !== "playlist-only") {
+      res.status(400).json({ error: "ttsTitleMode must be 'off', 'per-file', or 'playlist-only'" });
+      return;
+    }
+    ttsTitleModeOverride = v as string;
+    delete bodyForParse.ttsTitleMode;
+  }
+  const parsed = UpdateSettingsBody.safeParse(bodyForParse);
   if (!parsed.success) {
     res.status(400).json({ error: parsed.error.message });
     return;
@@ -152,6 +164,7 @@ router.put("/settings", async (req, res) => {
   }
 
   const updates = Object.entries(normalizedData);
+  if (ttsTitleModeOverride !== undefined) updates.push(["ttsTitleMode", ttsTitleModeOverride]);
   const invalidNetworkSetting = updates.find(
     ([key, value]) => isNetworkSettingKey(key) && !isValidNetworkSetting(value),
   );

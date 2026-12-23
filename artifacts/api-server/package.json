@@ -35,6 +35,7 @@
     "archiver": "^7.0.1",
     "cors": "^2",
     "express": "^5",
+    "node-edge-tts": "^1.2.12",
     "pino": "^9",
     "pino-http": "^10"
   },
