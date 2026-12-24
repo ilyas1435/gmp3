@@ -19,11 +19,11 @@ function normalizeTitleForSpeech(title: string): string {
     .replace(/https?:\/\/\S+/g, " ")
     .replace(/[\p{Emoji_Presentation}\p{Extended_Pictographic}]/gu, " ")
     .replace(/[_./\\|]+/g, " ")
-    .replace(/([\p{Script=Latin}])([\u0600-\u06FF])/gu, "$1 $2")
+    .replace(/([A-Za-z])([\u0600-\u06FF])/gu, "$1 $2")
     .replace(/([\u0600-\u06FF])([A-Za-z])/gu, "$1 $2")
     .replace(/([\p{L}])(\d)/gu, "$1 $2")
     .replace(/(\d)([\p{L}])/gu, "$1 $2")
-    .replace(/[^\p{L}\p{N}\s.,!?'\"(): -]/gu, " ")
+    .replace(/[^\p{L}\p{N}\s.,!?'"():\u002D]+/gu, " ")
     .replace(/\s+/g, " ")
     .trim();
 }
