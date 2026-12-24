@@ -248,7 +248,7 @@ export const GetSettingsResponse = zod.object({
           .regex(getSettingsResponseAudioProfilesItemColorRegExp)
           .optional(),
         ttsTitleMode: zod
-          .enum(["off", "per-file", "playlist-only"])
+          .enum(["off", "per-file", "playlist-only", "playlist-and-files"])
           .optional(),
       }),
     )
@@ -312,7 +312,7 @@ export const GetSettingsResponse = zod.object({
       "When on, the settings page polls for live system and process monitoring data.",
     ),
   ttsTitleMode: zod
-    .enum(["off", "per-file", "playlist-only"])
+    .enum(["off", "per-file", "playlist-only", "playlist-and-files"])
     .default("off")
     .describe(
       "When per-file, each converted file is prefixed with a TTS title announcement. When playlist-only, one announcement is prepended to the playlist ZIP.",
@@ -464,7 +464,7 @@ export const UpdateSettingsBody = zod.object({
           .regex(updateSettingsBodyAudioProfilesItemColorRegExp)
           .optional(),
         ttsTitleMode: zod
-          .enum(["off", "per-file", "playlist-only"])
+          .enum(["off", "per-file", "playlist-only", "playlist-and-files"])
           .optional(),
       }),
     )
@@ -652,7 +652,7 @@ export const UpdateSettingsResponse = zod.object({
           .regex(updateSettingsResponseAudioProfilesItemColorRegExp)
           .optional(),
         ttsTitleMode: zod
-          .enum(["off", "per-file", "playlist-only"])
+          .enum(["off", "per-file", "playlist-only", "playlist-and-files"])
           .optional(),
       }),
     )
@@ -716,7 +716,7 @@ export const UpdateSettingsResponse = zod.object({
       "When on, the settings page polls for live system and process monitoring data.",
     ),
   ttsTitleMode: zod
-    .enum(["off", "per-file", "playlist-only"])
+    .enum(["off", "per-file", "playlist-only", "playlist-and-files"])
     .default("off")
     .describe(
       "When per-file, each converted file is prefixed with a TTS title announcement. When playlist-only, one announcement is prepended to the playlist ZIP.",

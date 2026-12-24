@@ -77,7 +77,7 @@ export type YoutubeProxySettings = {
 };
 
 export type TtsSettings = {
-  ttsTitleMode: "off" | "per-file" | "playlist-only";
+  ttsTitleMode: "off" | "per-file" | "playlist-only" | "playlist-and-files";
   ttsVoice: TtsVoice;
 };
 
@@ -89,9 +89,9 @@ export type PlaylistSettings = {
 export const NETWORK_SETTING_KEYS = Object.keys(DEFAULT_DOWNLOAD_SETTINGS) as (keyof NetworkSettings)[];
 
 export const TTS_VOICES: Record<TtsVoice, { label: string; note: string }> = {
-  auto: { label: "تلقائي (عربي / إنجليزي)", note: "يكشف اللغة تلقائياً ويختار الصوت المناسب" },
+  auto: { label: "تلقائي (عربي / إنجليزي)", note: "يكشف اللغة تلقائياً؛ للنص المختلط يستخدم صوت متعدد اللغات لنطق أوضح" },
   hamed: { label: "Hamed (عربي دائمًا)", note: "صوت عربي ثابت (ar-SA-HamedNeural)" },
-  andrew: { label: "Andrew (متعدد اللغات)", note: "صوت متعدد اللغات يقرأ العربية والإنجليزية معًا (en-US-AndrewNeural)" },
+  andrew: { label: "Andrew (متعدد اللغات)", note: "صوت متعدد اللغات يقرأ العربية والإنجليزية معًا (en-US-AndrewMultilingualNeural)" },
 };
 
 export function isValidTtsVoice(value: unknown): value is TtsVoice {
@@ -199,11 +199,13 @@ export function readPlaylistSettings(values: Record<string, unknown>): PlaylistS
   };
 }
 
+export function isValidTtsTitleMode(value: unknown): value is TtsSettings["ttsTitleMode"] {
+  return value === "off" || value === "per-file" || value === "playlist-only" || value === "playlist-and-files";
+}
+
 export function readTtsSettings(values: Record<string, unknown>): TtsSettings {
   return {
-    ttsTitleMode: (values.ttsTitleMode === "off" || values.ttsTitleMode === "per-file" || values.ttsTitleMode === "playlist-only")
-      ? values.ttsTitleMode
-      : DEFAULT_TTS_SETTINGS.ttsTitleMode,
+    ttsTitleMode: isValidTtsTitleMode(values.ttsTitleMode) ? values.ttsTitleMode : DEFAULT_TTS_SETTINGS.ttsTitleMode,
     ttsVoice: isValidTtsVoice(values.ttsVoice) ? values.ttsVoice : DEFAULT_TTS_SETTINGS.ttsVoice,
   };
 }

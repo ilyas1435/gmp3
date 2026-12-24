@@ -142,8 +142,8 @@ router.put("/settings", async (req, res) => {
   let ttsTitleModeOverride: string | undefined;
   if (Object.prototype.hasOwnProperty.call(bodyForParse, "ttsTitleMode")) {
     const v = bodyForParse.ttsTitleMode;
-    if (v !== "off" && v !== "per-file" && v !== "playlist-only") {
-      res.status(400).json({ error: "ttsTitleMode must be 'off', 'per-file', or 'playlist-only'" });
+    if (v !== "off" && v !== "per-file" && v !== "playlist-only" && v !== "playlist-and-files") {
+      res.status(400).json({ error: "ttsTitleMode must be 'off', 'per-file', 'playlist-only', or 'playlist-and-files'" });
       return;
     }
     ttsTitleModeOverride = v as string;

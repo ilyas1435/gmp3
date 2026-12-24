@@ -11,7 +11,7 @@ type PerformanceValues = {
   aria2cSplits: number;
   youtubeProxyEnabled: boolean;
   youtubeProxyUrl: string;
-  ttsTitleMode: "off" | "per-file" | "playlist-only";
+  ttsTitleMode: "off" | "per-file" | "playlist-only" | "playlist-and-files";
   ttsVoice: "auto" | "hamed" | "andrew";
 };
 type SettingsSnapshot = NonNullable<ReturnType<typeof useSettings>["data"]>;
@@ -137,7 +137,7 @@ export function PerformanceSettingsPanel() {
   const handleSubmit = (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!settingsQuery.data || !isValid || !hasChanges || saveMutation.isPending) return;
-    const submitted: SettingsUpdate = { ...values, youtubeProxyUrl: values.youtubeProxyUrl.trim() };
+    const submitted = { ...values, youtubeProxyUrl: values.youtubeProxyUrl.trim() } as SettingsUpdate & { ttsTitleMode: PerformanceValues["ttsTitleMode"] };
     setSaveError("");
     setSavedMessage(false);
     saveMutation.mutate(
@@ -387,6 +387,7 @@ export function PerformanceSettingsPanel() {
               <option value="off">Off</option>
               <option value="per-file">Per file (announce each title)</option>
               <option value="playlist-only">Playlist only (announce playlist title)</option>
+              <option value="playlist-and-files">Playlist + files (playlist title, then each file)</option>
             </select>
           </div>
           <label className="block min-w-0 space-y-1">
@@ -404,7 +405,7 @@ export function PerformanceSettingsPanel() {
               <option value="andrew">Andrew (متعدد اللغات)</option>
             </select>
             <span className="block text-[10px] leading-4 text-muted-foreground">
-              <strong>تلقائي:</strong> يكشف اللغة ويختار الصوت تلقائياً・<strong>Hamed:</strong> صوت عربي ثابت・<strong>Andrew:</strong> متعدد اللغات، يقرأ العربية والإنجليزية معًا.
+              <strong>تلقائي:</strong> يكتشف اللغة؛ للنص المختلط (عربي/إنجليزي) يختار صوتًا متعدد اللغات لنطق أكثر اتساقًا・<strong>Hamed:</strong> عربي ثابت・<strong>Andrew:</strong> متعدد اللغات.
             </span>
           </label>
         </section>

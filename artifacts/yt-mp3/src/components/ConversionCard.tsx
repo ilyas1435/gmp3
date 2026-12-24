@@ -206,12 +206,12 @@ export const ConversionCard = memo(function ConversionCard({
                         </span>
                       );
                     }
-                    if (ttsMode === "playlist-only") {
+                    if (ttsMode === "playlist-only" || ttsMode === "playlist-and-files") {
                       return (
                         <span
                           className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-primary/10 text-primary flex-shrink-0"
-                          title="Playlist TTS"
-                          aria-label="Playlist TTS"
+                          title={ttsMode === "playlist-and-files" ? "Playlist + files TTS" : "Playlist TTS"}
+                          aria-label={ttsMode === "playlist-and-files" ? "Playlist and files TTS" : "Playlist TTS"}
                           data-testid={`badge-tts-playlist-${conversion.id}`}
                         >
                           <Volume2 className="h-3 w-3" aria-hidden="true" />

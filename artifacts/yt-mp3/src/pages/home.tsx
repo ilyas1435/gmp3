@@ -105,7 +105,7 @@ const AUDIO_LANGUAGES = [
 
 export default function Home() {
   const { data: dbSettings, isSuccess: settingsLoaded } = useSettings();
-  const [ttsTitleMode, setTtsTitleMode] = useState(dbSettings?.ttsTitleMode ?? "off");
+  const [ttsTitleMode, setTtsTitleMode] = useState<"off" | "per-file" | "playlist-only" | "playlist-and-files">((dbSettings?.ttsTitleMode as any) ?? "off");
   const saveSettingsMutation = useSaveSettings();
   const { mutate: saveSettings } = saveSettingsMutation;
   const settingsApplied = useRef(false);
@@ -158,7 +158,7 @@ export default function Home() {
     if (dbSettings.audioLanguage) setAudioLanguage(dbSettings.audioLanguage);
     if (dbSettings.playlistDownloadMode) setPlaylistDownloadMode(dbSettings.playlistDownloadMode);
     setAudioProfiles(dbSettings.audioProfiles ?? []);
-    if (dbSettings.ttsTitleMode != null) setTtsTitleMode(dbSettings.ttsTitleMode as "off" | "per-file" | "playlist-only");
+    if (dbSettings.ttsTitleMode != null) setTtsTitleMode(dbSettings.ttsTitleMode as "off" | "per-file" | "playlist-only" | "playlist-and-files");
   }, [settingsLoaded, dbSettings]);
 
   // Keep the local TTS mode in sync with the server value so a change made in
@@ -166,7 +166,7 @@ export default function Home() {
   // one panel's stale local state from overwriting the other's save.
   useEffect(() => {
     if (!dbSettings) return;
-    const mode = dbSettings.ttsTitleMode as "off" | "per-file" | "playlist-only" | undefined;
+    const mode = dbSettings.ttsTitleMode as "off" | "per-file" | "playlist-only" | "playlist-and-files" | undefined;
     if (mode && mode !== ttsTitleMode) {
       setTtsTitleMode(mode);
     }
@@ -268,7 +268,7 @@ export default function Home() {
     setChannels(profile.channels);
     setSpeed(profile.speed);
     setAudioLanguage(profile.audioLanguage);
-    setTtsTitleMode((((profile as any).ttsTitleMode as string) || "off") as "off" | "per-file" | "playlist-only");
+    setTtsTitleMode((((profile as any).ttsTitleMode as string) || "off") as "off" | "per-file" | "playlist-only" | "playlist-and-files");
   };
 
   const markDownloaded = (id: number) => {
@@ -1034,7 +1034,7 @@ export default function Home() {
                   value={url}
                   onChange={(e) => setUrl(e.target.value)}
                   placeholder="Paste a link or multiple links"
-                  className={`w-full pl-10 ${ttsTitleMode === "playlist-only" ? "pr-14" : ttsTitleMode === "per-file" ? "pr-10" : "pr-4"} py-2.5 sm:py-3 rounded-xl bg-background border border-border/80 text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-primary focus:ring-2 focus:ring-primary/20 transition-all text-sm resize-y min-h-11`}
+                  className={`w-full pl-10 ${(ttsTitleMode === "playlist-only" || ttsTitleMode === "playlist-and-files") ? "pr-14" : ttsTitleMode === "per-file" ? "pr-10" : "pr-4"} py-2.5 sm:py-3 rounded-xl bg-background border border-border/80 text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-primary focus:ring-2 focus:ring-primary/20 transition-all text-sm resize-y min-h-11`}
                 />
                 {ttsTitleMode === "per-file" && (
                   <div
@@ -1046,11 +1046,11 @@ export default function Home() {
                     <Volume2 className="w-4 h-4" aria-hidden="true" />
                   </div>
                 )}
-                {ttsTitleMode === "playlist-only" && (
+                {(ttsTitleMode === "playlist-only" || ttsTitleMode === "playlist-and-files") && (
                   <div
                     className="absolute inset-y-0 right-3 flex items-center gap-1 text-muted-foreground"
-                    title="Playlist TTS active"
-                    aria-label="Playlist TTS active"
+                    title={ttsTitleMode === "playlist-and-files" ? "Playlist + files TTS active" : "Playlist TTS active"}
+                    aria-label={ttsTitleMode === "playlist-and-files" ? "Playlist and files TTS active" : "Playlist TTS active"}
                     data-testid="indicator-tts-playlist"
                   >
                     <Volume2 className="w-4 h-4" aria-hidden="true" />
@@ -1188,12 +1188,13 @@ export default function Home() {
                         aria-label="TTS title mode"
                         data-testid="select-tts-title-mode"
                         value={ttsTitleMode}
-                        onChange={(event) => setTtsTitleMode(event.target.value as "off" | "per-file" | "playlist-only")}
+                        onChange={(event) => setTtsTitleMode(event.target.value as "off" | "per-file" | "playlist-only" | "playlist-and-files")}
                         className={selectClass}
                       >
                         <option value="off">Off</option>
                         <option value="per-file">Per-File Title</option>
                         <option value="playlist-only">Playlist Title Only</option>
+                        <option value="playlist-and-files">Playlist + Files (title then each file)</option>
                       </select>
                       <ChevronDown className="pointer-events-none absolute right-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
                     </span>

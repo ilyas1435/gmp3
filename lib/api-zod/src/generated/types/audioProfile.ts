@@ -27,5 +27,5 @@ export interface AudioProfile {
   /** @pattern ^#[0-9a-fA-F]{6}$ */
   color?: string;
   /** @enum {string} */
-  ttsTitleMode?: "off" | "per-file" | "playlist-only";
+  ttsTitleMode?: "off" | "per-file" | "playlist-only" | "playlist-and-files";
 }

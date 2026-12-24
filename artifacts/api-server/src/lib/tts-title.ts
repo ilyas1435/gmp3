@@ -5,21 +5,40 @@ import path from "node:path";
 
 const execFileAsync = promisify(execFile);
 
-export type TtsTitleMode = "off" | "per-file" | "playlist-only";
+export type TtsTitleMode = "off" | "per-file" | "playlist-only" | "playlist-and-files";
 export type TtsVoice = "auto" | "hamed" | "andrew";
 
 const TTS_VOICES: Record<TtsVoice, string> = {
   auto: "",   // auto-detect below
   hamed: "ar-SA-HamedNeural",
-  andrew: "en-US-AndrewNeural",
+  andrew: "en-US-AndrewMultilingualNeural",
 };
 
-export function sanitizeTitle(title: string): string {
+function normalizeTitleForSpeech(title: string): string {
   return title
-    .replace(/[\p{Emoji_Presentation}\p{Extended_Pictographic}]/gu, "")
-    .replace(/[^\p{L}\p{N}\s.,!?'"()-]/gu, " ")
+    .replace(/https?:\/\/\S+/g, " ")
+    .replace(/[\p{Emoji_Presentation}\p{Extended_Pictographic}]/gu, " ")
+    .replace(/[_./\\|]+/g, " ")
+    .replace(/([\p{Script=Latin}])([\u0600-\u06FF])/gu, "$1 $2")
+    .replace(/([\u0600-\u06FF])([A-Za-z])/gu, "$1 $2")
+    .replace(/([\p{L}])(\d)/gu, "$1 $2")
+    .replace(/(\d)([\p{L}])/gu, "$1 $2")
+    .replace(/[^\p{L}\p{N}\s.,!?'\"(): -]/gu, " ")
     .replace(/\s+/g, " ")
     .trim();
+}
+
+export function sanitizeTitle(title: string): string {
+  return normalizeTitleForSpeech(title);
+}
+
+function pickAutoVoice(sanitized: string): string {
+  const hasArabic = /[\u0600-\u06FF]/.test(sanitized);
+  const hasLatin = /[A-Za-z]/.test(sanitized);
+  // Mixed Arabic/English: use multilingual neural voice for consistent pronunciation.
+  if (hasArabic && hasLatin) return "en-US-AndrewMultilingualNeural";
+  if (hasArabic) return "ar-EG-ShakirNeural";
+  return "en-US-GuyNeural";
 }
 
 export async function generateTtsAudio(
@@ -31,30 +50,35 @@ export async function generateTtsAudio(
   let resolvedTitle = title;
   if (!resolvedTitle || !resolvedTitle.trim()) {
     const base = path.basename(outputPath, path.extname(outputPath));
-    resolvedTitle = base.replace(/^\d+(?:_\d+)?_/, "").replace(/\.tts$/i, "").replace(/_/g, " ").replace(/\b tts\b/gi, "").trim();
+    resolvedTitle = base.replace(/^\d+(?:_\d+)?_/, "").replace(/\.tts$/i, "").replace(/[_-]+/g, " ").replace(/\btts\b/gi, " ").trim();
   }
-  const sanitized = sanitizeTitle(resolvedTitle);
+  const sanitized = sanitizeTitle(resolvedTitle).slice(0, 280);
   if (!sanitized) return null;
   console.log("[TTS] generateTtsAudio called", { title: sanitized, outputPath, lang, voice });
   try {
     mkdirSync(path.dirname(outputPath), { recursive: true });
     const hasArabic = /[\u0600-\u06FF]/.test(sanitized);
-    const selectedVoice = voice === "auto"
-      ? (hasArabic ? "ar-EG-ShakirNeural" : "en-US-GuyNeural")
-      : TTS_VOICES[voice];
-    // en-US-AndrewNeural is a multilingual English voice: pass lang='en' so
-    // Edge TTS treats the input as multilingual and reads Arabic+English
-    // correctly. For 'hamed' (Arabic) and 'auto' keep the original lang.
-    const effectiveLang = voice === "andrew" ? "en" : lang;
+    const hasLatin = /[A-Za-z]/.test(sanitized);
+    const isMixed = hasArabic && hasLatin;
+    const selectedVoice = voice === "auto" ? pickAutoVoice(sanitized) : TTS_VOICES[voice];
+    // For mixed/Andrew use 'en' locale hint (multilingual voice reads both scripts).
+    // For explicit Arabic voice keep 'ar'; for auto Arabic-only keep 'ar'.
+    const effectiveLang = (voice === "andrew" || (voice === "auto" && isMixed))
+      ? "en"
+      : (voice === "hamed" ? "ar" : (hasArabic ? "ar" : "en"));
     try {
       // @ts-ignore
       const { EdgeTTS } = await import("node-edge-tts");
-      const tts = new EdgeTTS({ voice: selectedVoice });
+      const tts = new EdgeTTS({ voice: selectedVoice, lang: effectiveLang, outputFormat: "audio-24khz-48kbitrate-mono-mp3" });
       await tts.ttsPromise(sanitized, outputPath);
       return outputPath;
     } catch (edgeErr: any) {
       console.warn("[TTS] Edge TTS failed, falling back to Google", edgeErr?.message);
-      const url = `https://translate.google.com/translate_tts?ie=UTF-8&q=${encodeURIComponent(sanitized)}&tl=${effectiveLang}&client=tw-ob`;
+      // Google TTS is single-language; for mixed content prefer 'en' when Latin dominates, else 'ar'.
+      const latinCount = (sanitized.match(/[A-Za-z]/g) || []).length;
+      const arabicCount = (sanitized.match(/[\u0600-\u06FF]/g) || []).length;
+      const fallbackTl = isMixed ? (latinCount >= arabicCount ? "en" : "ar") : (hasArabic ? "ar" : (lang || "en"));
+      const url = `https://translate.google.com/translate_tts?ie=UTF-8&q=${encodeURIComponent(sanitized)}&tl=${fallbackTl}&client=tw-ob`;
       const res = await fetch(url);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const audio = Buffer.from(await res.arrayBuffer());
@@ -62,14 +86,10 @@ export async function generateTtsAudio(
       writeFileSync(tmpPath, audio);
       await execFileAsync("ffmpeg", [
         "-y",
-        "-i",
-        tmpPath,
-        "-af",
-        "asetrate=24000*0.82,aresample=24000,atempo=1.22",
-        "-codec:a",
-        "libmp3lame",
-        "-q:a",
-        "4",
+        "-i", tmpPath,
+        "-af", "atempo=1.0",
+        "-codec:a", "libmp3lame",
+        "-q:a", "4",
         outputPath,
       ]);
       try { unlinkSync(tmpPath); } catch {}
