@@ -28,6 +28,7 @@ import { ArchiveUploadResults } from "@/components/ArchiveUploadResults";
 import { useConversionGroups, useCreateGroup, useUpdateGroup, useDissolveGroup, useDeleteGroupContents, useArchiveGroup, errorMessage, GROUP_COLORS } from "@/hooks/use-conversion-groups";
 import { getVisibleHistoryIds, removeHiddenGroupSelections, toggleGroupSelection, updateExpandedGroupIds } from "@/lib/history-group-visibility";
 import { AudioProfilePicker } from "@/components/AudioProfilePicker";
+import { isOriginalQualityProfile, withOriginalQualityProfile } from "@/lib/audio-profiles";
 import { getAudioProfileColor } from "@/lib/audio-profile-colors";
 import { shouldNotifyArchiveTerminalStatus } from "@/lib/archive-terminal-notice";
 import { getDiskSpaceDisplay } from "@/lib/disk-space-display";
@@ -35,7 +36,7 @@ import { isYouTubeCollectionUrl, parseConversionUrls } from "@/lib/conversion-ur
 import {
   Loader2, Music, Settings2, Link2, ChevronDown, History, ListVideo, ListMusic,
   HardDrive, Trash2, Download, X, CheckSquare, Square, CheckCheck, Archive,
-  Headphones, ExternalLink, Moon, Sun, Languages, Clock3, TrendingUp, FolderPlus, FolderOpen, AlertCircle, Volume2,
+  Headphones, ExternalLink, Moon, Sun, Languages, Clock3, TrendingUp, FolderPlus, FolderOpen, AlertCircle, Volume2, VolumeX,
 } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { Link } from "wouter";
@@ -237,8 +238,14 @@ export default function Home() {
     if (ttsMode) saveSettings({ data: { ttsTitleMode: ttsMode } as SettingsUpdate });
   }, []);
 
+  const pickerProfiles = useMemo(() => withOriginalQualityProfile(audioProfiles), [audioProfiles]);
+  const isOriginalQualitySelected = isOriginalQualityProfile(selectedAudioProfileName);
+
   const saveAudioProfile = async (name: string) => {
     const normalizedName = name.trim();
+    if (isOriginalQualityProfile(normalizedName)) {
+      throw new Error("This is a built-in profile and cannot be overwritten.");
+    }
     const matchingIndex = audioProfiles.findIndex(
       (profile) => profile.name.trim().toLocaleLowerCase() === normalizedName.toLocaleLowerCase(),
     );
@@ -265,6 +272,7 @@ export default function Home() {
   };
 
   const deleteAudioProfile = async (name: string) => {
+    if (isOriginalQualityProfile(name)) return;
     const nextProfiles = audioProfiles.filter(
       (profile) => profile.name.trim().toLocaleLowerCase() !== name.trim().toLocaleLowerCase(),
     );
@@ -272,17 +280,23 @@ export default function Home() {
     setAudioProfiles(nextProfiles);
   };
 
-  const selectedAudioProfile = audioProfiles.find(
+  const selectedAudioProfile = pickerProfiles.find(
     (profile) => profile.name === selectedAudioProfileName
-      && profile.bitrate === bitrate
-      && profile.bitrateType === bitrateType
-      && profile.sampleRate === sampleRate
-      && profile.channels === channels
-      && profile.speed === speed
-      && profile.audioLanguage === audioLanguage,
+      && (isOriginalQualityProfile(profile)
+        || (profile.bitrate === bitrate
+          && profile.bitrateType === bitrateType
+          && profile.sampleRate === sampleRate
+          && profile.channels === channels
+          && profile.speed === speed
+          && profile.audioLanguage === audioLanguage)),
   );
 
   const applyAudioProfile = (profile: AudioProfile) => {
+    if (isOriginalQualityProfile(profile)) {
+      setSpeed(1);
+      setAudioLanguage("original");
+      return;
+    }
     setBitrate(profile.bitrate);
     setBitrateType(profile.bitrateType);
     setSampleRate(profile.sampleRate);
@@ -434,6 +448,7 @@ export default function Home() {
       {
         youtubeUrl: urlToConvert, bitrate, bitrateType, sampleRate, channels, speed,
         downloadServer, audioLanguage,
+        ...(isOriginalQualitySelected ? { originalQuality: true } : {}),
         ...(selectedItems ? { selectedItems } : {}),
         ...(sourceUrls && sourceUrls.length > 0 ? { sourceUrls } : {}),
         ...(title?.trim() ? { title: title.trim() } : {}),
@@ -1023,13 +1038,19 @@ export default function Home() {
           <div className="mb-2 flex min-w-0 flex-nowrap items-center gap-2">
             <span
               className="inline-flex min-w-0 flex-1 items-center truncate rounded-full border border-border/50 bg-muted/70 px-2.5 py-1 text-[10px] font-semibold text-muted-foreground sm:text-[11px]"
-              aria-label={`Current output settings: ${bitrate} kbps ${bitrateType.toUpperCase()}, ${sampleRate} hertz, ${channels === 1 ? "mono" : "stereo"}`}
-              title={`MP3 · ${bitrate} kbps · ${sampleRate.toLocaleString()} Hz · ${channels === 1 ? "Mono" : "Stereo"}`}
+              aria-label={isOriginalQualitySelected
+                ? "Current output settings: MP3 original quality"
+                : `Current output settings: ${bitrate} kbps ${bitrateType.toUpperCase()}, ${sampleRate} hertz, ${channels === 1 ? "mono" : "stereo"}`}
+              title={isOriginalQualitySelected
+                ? "MP3 · Original quality (ignores compression settings)"
+                : `MP3 · ${bitrate} kbps · ${sampleRate.toLocaleString()} Hz · ${channels === 1 ? "Mono" : "Stereo"}`}
             >
-              MP3 · {bitrate} kbps · {sampleRate.toLocaleString()} Hz · {channels === 1 ? "Mono" : "Stereo"}
+              {isOriginalQualitySelected
+                ? "MP3 · Original quality"
+                : `MP3 · ${bitrate} kbps · ${sampleRate.toLocaleString()} Hz · ${channels === 1 ? "Mono" : "Stereo"}`}
             </span>
             <AudioProfilePicker
-              profiles={audioProfiles}
+              profiles={pickerProfiles}
               current={{ bitrate, bitrateType, sampleRate, channels, speed, audioLanguage }}
               selectedProfileName={selectedAudioProfileName}
               onSelectedProfileNameChange={setSelectedAudioProfileName}
@@ -1038,8 +1059,8 @@ export default function Home() {
             />
           </div>
           <form onSubmit={handleSubmit} aria-label="Convert a link" data-testid="form-conversion">
-            <div className="flex flex-col gap-2.5 mb-3 sm:flex-row-reverse">
-              <div className="relative flex-1">
+            <div className="flex flex-wrap gap-2.5 mb-3 sm:flex-nowrap sm:flex-row-reverse">
+              <div className="relative w-full sm:w-auto sm:flex-1">
                 <div className="absolute inset-y-0 left-3.5 flex items-center pointer-events-none text-muted-foreground">
                   <Link2 className="w-4 h-4" />
                 </div>
@@ -1079,10 +1100,12 @@ export default function Home() {
                 )}
               </div>
               <div
-                className="flex h-11 shrink-0 items-center gap-1.5 self-start rounded-xl border border-border/80 bg-background pl-2.5 pr-2 text-muted-foreground sm:self-auto"
+                className="order-2 ml-auto flex h-11 shrink-0 items-center gap-1.5 self-start rounded-xl border border-border/80 bg-background pl-2.5 pr-2 text-muted-foreground sm:order-none sm:ml-0 sm:self-auto"
                 title="TTS title mode"
               >
-                <Volume2 className="h-4 w-4 shrink-0" aria-hidden="true" />
+                {ttsTitleMode === "off"
+                  ? <VolumeX className="h-4 w-4 shrink-0 opacity-70" aria-hidden="true" />
+                  : <Volume2 className="h-4 w-4 shrink-0" aria-hidden="true" />}
                 <span className="relative">
                   <select
                     aria-label="TTS title mode"
@@ -1105,7 +1128,7 @@ export default function Home() {
                 aria-label={submittedUrlCount > 1 ? "Convert links to ZIP" : "Convert to MP3"}
                 title={submittedUrlCount > 1 ? "Convert links to ZIP" : "Convert to MP3"}
                 disabled={isPending || isChecking || !url.trim()}
-                className="flex h-11 w-[92px] shrink-0 self-start items-center justify-center gap-2 rounded-xl bg-primary px-3 font-semibold text-primary-foreground transition-colors hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2"
+                className="flex h-11 w-[92px] shrink-0 self-start order-1 items-center justify-center gap-2 rounded-xl bg-primary px-3 font-semibold text-primary-foreground transition-colors hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 sm:order-none"
               >
                 {(isPending || isChecking)
                   ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
@@ -1140,6 +1163,7 @@ export default function Home() {
               {showAdvanced && (
                 <AudioProfileActions
                   selectedProfile={selectedAudioProfile}
+                  disableDelete={isOriginalQualitySelected}
                   isLoading={!settingsLoaded}
                   onSave={saveAudioProfile}
                   onDelete={deleteAudioProfile}

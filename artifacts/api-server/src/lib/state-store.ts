@@ -44,6 +44,7 @@ export interface Conversion {
   speed: number;
   downloadServer: string;
   audioLanguage: string;
+  originalQuality?: boolean | null;
   ttsTitleMode?: string | null;
   ttsVoice?: string | null;
   selectedItems: number[] | null;
@@ -168,7 +169,7 @@ export const conversionsTable = defineTable<Conversion>("conversions", [
   "id", "youtubeUrl", "sourceUrls", "bundleSourceIds", "title", "status",
   "sourceEntries", "failedItems", "retryOfConversionId", "retryOfItemIndex",
   "statusLabel", "progress", "bitrate", "bitrateType", "sampleRate", "channels",
-  "speed", "downloadServer", "audioLanguage", "selectedItems", "completedItems",
+  "speed", "downloadServer", "audioLanguage", "originalQuality", "selectedItems", "completedItems",
   "playlistQueueHint", "isPlaylist", "itemCount", "outputPath", "zipPath", "storageMode", "fileSizeBytes",
   "createdAt", "completedAt", "error", "processingStats", "ttsTitleMode", "ttsVoice",
 ]);

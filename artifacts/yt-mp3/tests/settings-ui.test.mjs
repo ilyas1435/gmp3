@@ -48,8 +48,9 @@ test("settings tabs expose summary, connection, advanced, performance, Archive.o
     ["cookies", "Cookies", "Cookies"],
     ["security", "Security", "Secure"],
     ["updates", "Updates", "Updates"],
+    ["monitoring", "Monitoring", "Monitor"],
   ]);
-  assert.equal(new Set(SETTINGS_TABS.map(({ testId }) => testId)).size, 8);
+  assert.equal(new Set(SETTINGS_TABS.map(({ testId }) => testId)).size, 9);
 });
 
 test("the updates panel is contained in its own compact settings tab", () => {

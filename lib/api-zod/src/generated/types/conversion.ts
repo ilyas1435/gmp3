@@ -34,6 +34,8 @@ export interface Conversion {
   channels: number;
   speed?: number;
   audioLanguage: string;
+  /** Preserve source quality when encoding MP3. */
+  originalQuality?: boolean;
   /** Zero-based completed item indexes for resumable jobs. */
   completedItems?: number[] | null;
   /** Persisted hint used to re-queue playlist jobs after restart. */

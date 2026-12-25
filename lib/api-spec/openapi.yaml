@@ -1067,6 +1067,9 @@ components:
         audioLanguage:
           type: string
           default: original
+        originalQuality:
+          type: boolean
+          description: Preserve source quality when encoding MP3.
         completedItems:
           type: array
           items:
@@ -1163,6 +1166,10 @@ components:
           enum: [auto, piped, invidious, best, android, android_testsuite, ios, tv, mweb, direct]
           default: auto
           description: Download backend preference.
+        originalQuality:
+          type: boolean
+          default: false
+          description: Preserve the downloaded source quality (ignore bitrate, sample rate, channels, speed, and compression level) when encoding MP3.
       required:
         - youtubeUrl
     PlaylistEntry:

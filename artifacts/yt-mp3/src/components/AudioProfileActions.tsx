@@ -23,6 +23,7 @@ import {
 interface AudioProfileActionsProps {
   selectedProfile?: AudioProfile;
   isLoading: boolean;
+  disableDelete?: boolean;
   onSave: (name: string) => Promise<void>;
   onDelete: (name: string) => Promise<void>;
   onSelectedProfileNameChange: (name: string) => void;
@@ -35,6 +36,7 @@ function describeError(error: unknown) {
 export function AudioProfileActions({
   selectedProfile,
   isLoading,
+  disableDelete = false,
   onSave,
   onDelete,
   onSelectedProfileNameChange,
@@ -99,7 +101,7 @@ export function AudioProfileActions({
         >
           <BookmarkPlus className="h-4 w-4" aria-hidden="true" />
         </button>
-        {selectedProfile && (
+        {selectedProfile && !disableDelete && (
           <button
             type="button"
             onClick={() => { setProfileError(""); setDeleteOpen(true); }}

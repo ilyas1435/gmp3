@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import type { AudioProfile } from "@workspace/api-client-react";
 import { Headphones } from "lucide-react";
 import { getAudioProfileColor } from "@/lib/audio-profile-colors";
+import { isOriginalQualityProfile } from "@/lib/audio-profiles";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 
 type AudioProfileValues = {
@@ -41,14 +42,18 @@ export function AudioProfilePicker({
   onSelect,
   onSelectedProfileNameChange,
 }: AudioProfilePickerProps) {
-  const selectedProfile = profiles.find(
-    (profile) => profile.name === selectedProfileName && sameAudioSettings(profile, current),
-  ) ?? profiles.find((profile) => sameAudioSettings(profile, current));
+  const selectedByName = profiles.find((profile) => profile.name === selectedProfileName);
+  const selectedProfile = selectedByName
+    && (isOriginalQualityProfile(selectedByName) || sameAudioSettings(selectedByName, current))
+    ? selectedByName
+    : profiles.find((profile) => !isOriginalQualityProfile(profile) && sameAudioSettings(profile, current));
 
   useEffect(() => {
     const selected = profiles.find((profile) => profile.name === selectedProfileName);
-    if (selected && sameAudioSettings(selected, current)) return;
-    const matching = profiles.find((profile) => sameAudioSettings(profile, current));
+    if (selected && (isOriginalQualityProfile(selected) || sameAudioSettings(selected, current))) return;
+    const matching = profiles.find(
+      (profile) => !isOriginalQualityProfile(profile) && sameAudioSettings(profile, current),
+    );
     if (matching?.name !== selectedProfileName) {
       onSelectedProfileNameChange(matching?.name ?? "");
     }

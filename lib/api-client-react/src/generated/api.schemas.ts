@@ -530,6 +530,8 @@ export interface Conversion {
   channels: number;
   speed?: number;
   audioLanguage: string;
+  /** Preserve source quality when encoding MP3. */
+  originalQuality?: boolean;
   /** Zero-based completed item indexes for resumable jobs. */
   completedItems?: number[] | null;
   /** Persisted hint used to re-queue playlist jobs after restart. */
@@ -647,6 +649,8 @@ export interface CreateConversionRequest {
   audioLanguage?: string;
   /** Download backend preference. */
   downloadServer?: CreateConversionRequestDownloadServer;
+  /** Preserve the downloaded source quality (ignore bitrate, sample rate, channels, speed, and compression level) when encoding MP3. */
+  originalQuality?: boolean;
 }
 
 /**

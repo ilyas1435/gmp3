@@ -33,4 +33,6 @@ export interface CreateConversionRequest {
   audioLanguage?: string;
   /** Download backend preference. */
   downloadServer?: CreateConversionRequestDownloadServer;
+  /** Preserve the downloaded source quality (ignore bitrate, sample rate, channels, speed, and compression level) when encoding MP3. */
+  originalQuality?: boolean;
 }

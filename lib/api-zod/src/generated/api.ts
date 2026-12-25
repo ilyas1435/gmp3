@@ -902,6 +902,7 @@ export const createConversionBodyChannelsDefault = 1;
 export const createConversionBodySpeedDefault = 1;
 export const createConversionBodyAudioLanguageDefault = `original`;
 export const createConversionBodyDownloadServerDefault = `auto`;
+export const createConversionBodyOriginalQualityDefault = false;
 
 export const CreateConversionBody = zod.object({
   youtubeUrl: zod.string(),
@@ -963,6 +964,12 @@ export const CreateConversionBody = zod.object({
     ])
     .default(createConversionBodyDownloadServerDefault)
     .describe("Download backend preference."),
+  originalQuality: zod
+    .boolean()
+    .default(createConversionBodyOriginalQualityDefault)
+    .describe(
+      "Preserve the downloaded source quality (ignore bitrate, sample rate, channels, speed, and compression level) when encoding MP3.",
+    ),
 });
 
 /**

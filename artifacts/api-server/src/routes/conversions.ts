@@ -1756,6 +1756,31 @@ function buildAtempoChain(speed: number): string {
   return filters.join(",");
 }
 
+type FfmpegJobSettings = {
+  bitrate: number;
+  bitrateType: string;
+  sampleRate: number;
+  channels: number;
+  speed: number;
+  originalQuality?: boolean | null;
+};
+
+// Original quality preserves the downloaded sample rate, channels, and tempo,
+// and encodes with libmp3lame's highest VBR quality (no bitrate cap).
+function getMp3EncodeArgs(job: FfmpegJobSettings): string[] {
+  if (job.originalQuality) {
+    return ["-codec:a", "libmp3lame", "-q:a", "0", "-compression_level", "0"];
+  }
+  const atempo = buildAtempoChain(job.speed);
+  return [
+    ...(atempo ? ["-filter:a", atempo] : []),
+    "-ar", job.sampleRate.toString(),
+    "-ac", job.channels === 1 ? "1" : "2",
+    ...getFfmpegBitrateArgs(job.bitrate, job.bitrateType),
+    ...ffmpegEncoderArgs(),
+  ];
+}
+
 // ─── yt-dlp wrappers ─────────────────────────────────────────────────────────
 
 // Hard-kill a probe process that overruns its budget. Without this a slow or
@@ -2163,12 +2188,10 @@ async function convertToMp3(
   jobId: number,
   rawFile: string,
   outputMp3: string,
-  job: { bitrate: number; bitrateType: string; sampleRate: number; channels: number; speed: number },
+  job: FfmpegJobSettings,
   onProgress?: (frac: number) => void,
   scope?: string,
 ): Promise<SourceSizeRecord> {
-  const atempo = buildAtempoChain(job.speed);
-  const filterArgs = atempo ? ["-filter:a", atempo] : [];
   const partialOutput = outputMp3.endsWith(".part.mp3")
     ? outputMp3
     : outputMp3.replace(/\.mp3$/i, ".part.mp3");
@@ -2176,11 +2199,7 @@ async function convertToMp3(
     ...ffmpegInputArgs(),
     "-i", rawFile,
     ...ffmpegOutputArgs(),
-    ...filterArgs,
-    "-ar", job.sampleRate.toString(),
-    "-ac", job.channels === 1 ? "1" : "2",
-    ...getFfmpegBitrateArgs(job.bitrate, job.bitrateType),
-    ...ffmpegEncoderArgs(),
+    ...getMp3EncodeArgs(job),
     "-y", partialOutput,
   ];
 
@@ -2569,23 +2588,17 @@ async function pipePipedStreamToMp3(
   audioUrl: string,
   duration: number,
   outputMp3: string,
-  job: { bitrate: number; bitrateType: string; sampleRate: number; channels: number; speed: number },
+  job: FfmpegJobSettings,
   onProgress?: (frac: number) => void,
   sourceFormat?: SourceFormatSample,
   scope?: string,
 ): Promise<SourceSizeRecord> {
-  const atempo = buildAtempoChain(job.speed);
-  const filterArgs = atempo ? ["-filter:a", atempo] : [];
   const partialOutput = outputMp3.replace(/\.mp3$/i, ".part.mp3");
   const ffArgs = [
     ...ffmpegInputArgs(),
     "-i", "pipe:0",
     ...ffmpegOutputArgs(),
-    ...filterArgs,
-    "-ar", job.sampleRate.toString(),
-    "-ac", job.channels === 1 ? "1" : "2",
-    ...getFfmpegBitrateArgs(job.bitrate, job.bitrateType),
-    ...ffmpegEncoderArgs(),
+    ...getMp3EncodeArgs(job),
     "-y", partialOutput,
   ];
 
@@ -2765,7 +2778,7 @@ async function streamYtDlpToMp3Attempt(
   jobId: number,
   url: string,
   outputMp3: string,
-  job: { bitrate: number; bitrateType: string; sampleRate: number; channels: number; speed: number },
+  job: FfmpegJobSettings,
   audioFormat: string,
   onProgress: ((pct: number) => void) | undefined,
   useCookies: boolean,
@@ -2776,18 +2789,13 @@ async function streamYtDlpToMp3Attempt(
   const metaPath = `${partialOutput}.meta`;
   const rawTemplate = `${partialOutput}.src.%(ext)s`;
   const tuning = getSiteDownloadTuning(true, networkSettings);
-  const atempo = buildAtempoChain(job.speed);
   // Everything about the encode except the input path is fixed up front. The
   // input is supplied after yt-dlp finishes so the FFmpeg permit is NOT held
   // for the whole transfer (that previously capped parallel downloads at
   // ffmpegConcurrency instead of playlistConcurrency).
   const ffEncodeArgs = [
     ...ffmpegOutputArgs(),
-    ...(atempo ? ["-filter:a", atempo] : []),
-    "-ar", job.sampleRate.toString(),
-    "-ac", job.channels === 1 ? "1" : "2",
-    ...getFfmpegBitrateArgs(job.bitrate, job.bitrateType),
-    ...ffmpegEncoderArgs(),
+    ...getMp3EncodeArgs(job),
     // Seekable file output is load-bearing: at the trailer the MP3 muxer
     // seeks back and finalizes the Xing header (frame count + TOC seek
     // table). Encoding VBR to a pipe skips that header entirely, so
@@ -3013,7 +3021,7 @@ export async function streamYtDlpToMp3(
   jobId: number,
   url: string,
   outputMp3: string,
-  job: { bitrate: number; bitrateType: string; sampleRate: number; channels: number; speed: number },
+  job: FfmpegJobSettings,
   audioFormat: string,
   onProgress?: (pct: number) => void,
   scope?: string,
@@ -4583,6 +4591,7 @@ router.post("/conversions", async (req, res) => {
     playlistQueueHint = false,
     downloadServer = "auto",
     audioLanguage = "original",
+    originalQuality = false,
   } = parsed.data as typeof parsed.data & { speed?: number; selectedItems?: number[] };
   const normalizedUrls = [...new Set(
     (Array.isArray(sourceUrls) ? sourceUrls : [youtubeUrl])
@@ -4622,6 +4631,7 @@ router.post("/conversions", async (req, res) => {
     bitrate, bitrateType, sampleRate, channels, speed,
     downloadServer,
     audioLanguage,
+    originalQuality: originalQuality === true,
     selectedItems: Array.isArray(selectedItems) && selectedItems.length > 0 ? selectedItems : null,
     playlistQueueHint: playlistQueueHint === true,
   }).returning();
@@ -4682,6 +4692,7 @@ router.post("/conversions/:id/items/:index/retry", async (req, res) => {
       bitrate: parent.bitrate, bitrateType: parent.bitrateType,
       sampleRate: parent.sampleRate, channels: parent.channels, speed: parent.speed,
       downloadServer: parent.downloadServer, audioLanguage: parent.audioLanguage,
+      originalQuality: parent.originalQuality ?? false,
       storageMode: parent.storageMode,
       retryOfConversionId: id, retryOfItemIndex: index,
     }).returning();
