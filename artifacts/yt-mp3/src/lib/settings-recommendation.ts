@@ -24,13 +24,13 @@ const MAX_FFMPEG_CONCURRENCY = 16;
 
 /**
  * Suggest settings that use the machine's CPU and RAM without exceeding the
- * API's valid ranges (1–16 FFmpeg conversions, 1–7 playlist items, 1–16
+ * API's valid ranges (1–16 FFmpeg conversions, 1–16 playlist items, 1–16
  * per-download connections).
  *
  * MP3 encoding with libmp3lame is single-threaded, so there is no per-job
  * thread count to tune: CPU parallelism comes from separate FFmpeg conversions
  * (`ffmpegConcurrency`). Each conversion uses one core up to 16, capped by a
- * ~450 MB RAM budget per job. Playlist downloads use 1–7 parallel items
+ * ~450 MB RAM budget per job. Playlist downloads use 1–16 parallel items
  * (~400 MB each). Fragment/aria2c connection counts are per-download network
  * settings, not CPU/RAM parallelism, and stay conservative (6, or 4 on tiny
  * hosts).
