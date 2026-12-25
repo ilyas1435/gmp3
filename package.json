@@ -11,6 +11,7 @@
     "update:cloudshell": "bash scripts/update-cloudshell.sh",
     "version:show": "cat VERSION",
     "clean:generated": "bash scripts/cleanup-generated.sh",
+    "release": "bash scripts/release.sh",
     "start": "bash scripts/cloudshell-start.sh",
     "start:verbose": "GMP3_LOG_REQUESTS=1 bash scripts/cloudshell-start.sh",
     "dev": "GMP3_MODE=dev bash scripts/cloudshell-start.sh",
