@@ -1419,7 +1419,7 @@ async function downloadArchiveOrgCompressToDir(
   jobId: number,
   source: ArchiveOrgCompressSource,
   extractDir: string,
-  onFileCompleted?: (targetPath: string) => void,
+  onFileCompleted?: (targetPath: string, index: number) => void,
 ): Promise<boolean> {
   if (!isAria2cAvailable()) return false;
   const ctrl = registerAborter(jobId);
@@ -1517,7 +1517,8 @@ async function downloadArchiveOrgCompressToDir(
         completed += file.sizeBytes ?? statSync(targetPath).size;
         if (onFileCompleted && !enqueuedFiles.has(targetPath)) {
           enqueuedFiles.add(targetPath);
-          try { onFileCompleted(targetPath); } catch {}
+          const idx = downloads.findIndex((d) => d.targetPath === targetPath);
+          try { onFileCompleted(targetPath, idx >= 0 ? idx : -1); } catch {}
         }
       } else if (existsSync(targetPath)) {
         try { completed += statSync(targetPath).size; } catch {}
@@ -1555,7 +1556,8 @@ async function downloadArchiveOrgCompressToDir(
     }
     if (onFileCompleted && !enqueuedFiles.has(targetPath)) {
       enqueuedFiles.add(targetPath);
-      try { onFileCompleted(targetPath); } catch {}
+      const idx = downloads.findIndex((d) => d.targetPath === targetPath);
+      try { onFileCompleted(targetPath, idx >= 0 ? idx : -1); } catch {}
     }
   }
   try { unlinkSync(inputFile); } catch {}
