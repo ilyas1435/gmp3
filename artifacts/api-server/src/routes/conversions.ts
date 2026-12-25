@@ -1190,19 +1190,41 @@ interface AriaDownloadOptions {
   onSummaryLine?: (line: string) => void;
 }
 
+/** Verify that outbound traffic is actually routed through Cloudflare WARP.
+ *  Fetches the Cloudflare trace endpoint and requires `warp=on` or
+ *  `warp=plus`. Throws if WARP is bypassed/disconnected so archive.org
+ *  downloads never leak outside the intended tunnel. */
+async function verifyWarpRouting(): Promise<void> {
+  let body = "";
+  try {
+    const res = await fetch("https://www.cloudflare.com/cdn-cgi/trace", {
+      signal: AbortSignal.timeout(10_000),
+    });
+    body = await res.text();
+  } catch (err) {
+    throw new Error(`Cloudflare WARP pre-flight failed: ${(err as Error).message}`);
+  }
+  if (!/warp=(on|plus)\b/.test(body)) {
+    throw new Error(
+      "Cloudflare WARP is not active (trace did not report warp=on/plus); aborting archive.org download to avoid bypassing WARP.",
+    );
+  }
+}
+
 /** Run one aria2c download (resumable, multi-connection) to an exact path. */
 function runAria2cDownload(
   jobId: number,
   url: string,
   targetPath: string,
   options: AriaDownloadOptions = {},
+  warpProxyUrl?: string,
 ): Promise<AriaDownloadOutcome> {
   const httpConnections = networkSettings.otherHttpConnections;
   const args = [
     "--no-conf=true",
     "-c",
-    `-x${httpConnections}`,
-    `-s${httpConnections}`,
+    `-x${Math.min(8, httpConnections)}`,
+    `-s${Math.min(8, httpConnections)}`,
     "-k1M",
     "--file-allocation=none",
     "--auto-file-renaming=false",
@@ -1217,6 +1239,7 @@ function runAria2cDownload(
     // Avoid aria2c's flaky async c-ares lookup under concurrent downloads.
     "--async-dns=false",
     ...(options.checksumMd5 ? [`--checksum=md5=${options.checksumMd5}`] : []),
+    ...(warpProxyUrl ? [`--all-proxy=${warpProxyUrl}`] : []),
     "-d", dirname(targetPath),
     "-o", basename(targetPath),
     url,
@@ -1280,13 +1303,19 @@ function downloadArchiveWithAria2c(
 ): Promise<ArchiveAriaOutcome> {
   if (!isAria2cAvailable()) return Promise.resolve("unavailable");
   if (activeJobs.get(jobId)?.cancelled) return Promise.reject(new Error("Cancelled"));
+  const warpProxyUrl = youtubeProxySettings.youtubeProxyEnabled
+    ? youtubeProxySettings.youtubeProxyUrl.trim() || undefined
+    : undefined;
   const lastPct = { value: -1 };
-  return runAria2cDownload(jobId, url, partialPath, {
-    onSummaryLine: (line) => {
-      const match = line.match(/\[#\w+\s+[^)]*\((\d+)%\)/);
-      if (match) reportArchiveDownloadProgress(jobId, Number(match[1]), lastPct);
-    },
-  }).then((outcome): ArchiveAriaOutcome => (outcome === "ok" ? "ok" : "failed"));
+  return (async () => {
+    await verifyWarpRouting();
+    return runAria2cDownload(jobId, url, partialPath, {
+      onSummaryLine: (line) => {
+        const match = line.match(/\[#\w+\s+[^)]*\((\d+)%\)/);
+        if (match) reportArchiveDownloadProgress(jobId, Number(match[1]), lastPct);
+      },
+    }, warpProxyUrl);
+  })().then((outcome): ArchiveAriaOutcome => (outcome === "ok" ? "ok" : "failed"));
 }
 
 function fileMd5Hex(filePath: string): Promise<string> {
@@ -1307,6 +1336,9 @@ async function downloadArchiveOrgFile(
   mkdirSync(dirname(targetPath), { recursive: true });
   const controlPath = `${targetPath}.aria2`;
 
+  // Cloudflare WARP pre-flight: ensure archive.org traffic stays tunneled.
+  await verifyWarpRouting();
+
   // Resume: trust only a complete file with no aria2c control file, and verify
   // its checksum when the metadata provides one.
   if (isNonEmptyFile(targetPath) && !existsSync(controlPath)) {
@@ -1314,9 +1346,13 @@ async function downloadArchiveOrgFile(
     if (sizeOk && (!file.md5 || await fileMd5Hex(targetPath) === file.md5)) return;
   }
 
+  const warpProxyUrl = youtubeProxySettings.youtubeProxyEnabled
+    ? youtubeProxySettings.youtubeProxyUrl.trim() || undefined
+    : undefined;
+
   for (let attempt = 0; attempt < 2; attempt += 1) {
     throwIfCancelled(jobId);
-    const outcome = await runAria2cDownload(jobId, file.url, targetPath, { checksumMd5: file.md5 });
+    const outcome = await runAria2cDownload(jobId, file.url, targetPath, { checksumMd5: file.md5 }, warpProxyUrl);
     throwIfCancelled(jobId);
     if (outcome === "ok") {
       if (file.sizeBytes !== null && (!isNonEmptyFile(targetPath) || statSync(targetPath).size !== file.sizeBytes)) {
