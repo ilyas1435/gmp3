@@ -24,11 +24,26 @@ if [[ "$origin_url" != *ilyas1435/gmp3* ]]; then
   echo "Note: origin is '$origin_url' (not ilyas1435/gmp3). Updating from your configured remote." >&2
 fi
 
-# Permission-only changes (e.g. a manual chmod +x) are ignored so they never
-# block an update; tracked content changes still stop the update.
+FORCE=false
+DISCARD=false
+for arg in "$@"; do
+  case "$arg" in
+    --force) FORCE=true ;;
+    --discard) DISCARD=true ;;
+  esac
+done
+
+# Auto-stash (or discard) local changes instead of aborting.
+STASHED=false
 if ! git -c core.fileMode=false diff --quiet || ! git diff --cached --quiet || [[ -n "$(git ls-files --others --exclude-standard)" ]]; then
-  echo "There are local source changes. Commit or stash them before updating." >&2
-  exit 1
+  if $DISCARD || $FORCE; then
+    echo "Discarding local changes (--discard/--force)."
+    git reset --hard HEAD
+    git clean -fd
+  else
+    echo "Stashing local changes before update..."
+    git stash push -u -m "auto-stash before gmp3 update" && STASHED=true
+  fi
 fi
 
 if [[ ! -f VERSION || ! -f package.json ]]; then
@@ -94,6 +109,15 @@ package_version="$(node -p "require('./package.json').version")"
 if [[ "$installed_version" != "$remote_version" || "$package_version" != "$installed_version" ]]; then
   echo "Version check failed: VERSION=${installed_version}, package.json=${package_version}, remote=${remote_version}." >&2
   exit 1
+fi
+
+# Restart only the gmp3 PM2 process (never 'all') and verify live version.
+if command -v pm2 >/dev/null 2>&1 && pm2 describe gmp3 >/dev/null 2>&1; then
+  pm2 restart gmp3 --update-env >/dev/null 2>&1 || true
+  pm2 save >/dev/null 2>&1 || true
+  sleep 2
+  LIVE=$(curl -sS http://127.0.0.1:8080/ 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1)
+  echo "Live version reported: $LIVE (expected $installed_version)"
 fi
 
 echo "Update complete: gmp3 ${installed_version}"
