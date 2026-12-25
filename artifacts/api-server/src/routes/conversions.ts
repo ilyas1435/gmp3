@@ -1480,6 +1480,8 @@ async function downloadArchiveOrgCompressToDir(
 
   const args = [
     "--no-conf=true",
+    `--user-agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36`,
+    "--check-certificate=false",
     "-i", inputFile,
     `-j${fileConcurrency}`, `-x${perFileConns}`, `-s${perFileConns}`, "-k1M",
     "--min-split-size=1M",
@@ -1495,7 +1497,7 @@ async function downloadArchiveOrgCompressToDir(
     "--connect-timeout=15",
     "--async-dns=false",
     ...(warpProxyUrl && /^https?:\/\//i.test(warpProxyUrl) ? [`--all-proxy=${warpProxyUrl}`] : []),
-    "--console-log-level=notice",
+    "--console-log-level=error",
     "--summary-interval=0",
     "--enable-color=false",
   ];
