@@ -1078,6 +1078,27 @@ export default function Home() {
                   </div>
                 )}
               </div>
+              <div
+                className="flex h-11 shrink-0 items-center gap-1.5 self-start rounded-xl border border-border/80 bg-background pl-2.5 pr-2 text-muted-foreground sm:self-auto"
+                title="TTS title mode"
+              >
+                <Volume2 className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <span className="relative">
+                  <select
+                    aria-label="TTS title mode"
+                    data-testid="select-tts-title-mode"
+                    value={ttsTitleMode}
+                    onChange={(event) => setTtsTitleMode(event.target.value as "off" | "per-file" | "playlist-only" | "playlist-and-files")}
+                    className="h-10 w-[116px] cursor-pointer appearance-none truncate bg-transparent pl-0.5 pr-5 text-xs font-medium text-foreground outline-none"
+                  >
+                    <option value="off">Off</option>
+                    <option value="per-file">Per-file</option>
+                    <option value="playlist-only">Playlist</option>
+                    <option value="playlist-and-files">Playlist + files</option>
+                  </select>
+                  <ChevronDown className="pointer-events-none absolute right-0 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
+                </span>
+              </div>
               <button
                 type="submit"
                 data-testid="button-start-conversion"
@@ -1201,25 +1222,6 @@ export default function Home() {
                     <ChevronDown className="w-3.5 h-3.5 absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground pointer-events-none" />
                   </div>
                 </div>
-                  <div className="min-w-0 space-y-1.5 sm:col-span-2">
-                    <label className="block text-xs font-semibold text-foreground mb-1.5">TTS title mode</label>
-                    <span className="relative block">
-                      <select
-                        aria-label="TTS title mode"
-                        data-testid="select-tts-title-mode"
-                        value={ttsTitleMode}
-                        onChange={(event) => setTtsTitleMode(event.target.value as "off" | "per-file" | "playlist-only" | "playlist-and-files")}
-                        className={selectClass}
-                      >
-                        <option value="off">Off</option>
-                        <option value="per-file">Per-File Title</option>
-                        <option value="playlist-only">Playlist Title Only</option>
-                        <option value="playlist-and-files">Playlist + Files (title then each file)</option>
-                      </select>
-                      <ChevronDown className="pointer-events-none absolute right-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
-                    </span>
-                  </div>
-
                 <div>
                   <label className="mb-1.5 flex items-center gap-1.5 text-xs font-semibold text-foreground">
                     <Languages className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />
