@@ -229,7 +229,7 @@ export const COOKIES_FILE = join(process.cwd(), "cookies.txt");
 // Shell may only have two weak vCPUs, so downloads get limited headroom and
 // FFmpeg conversion jobs are capped at two by default.
 const PLAYLIST_CONCURRENCY = MAX_PLAYLIST_CONCURRENCY; // hard cap for playlist items
-const CHANNEL_CONCURRENCY = 2;
+const CHANNEL_CONCURRENCY = 16;
 let activePlaylistConcurrency: number = DEFAULT_PLAYLIST_SETTINGS.playlistConcurrency;
 const channelConcurrency = () => Math.min(activePlaylistConcurrency, CHANNEL_CONCURRENCY);
 // Configurable through Settings → Performance. Defaults avoid saturating a
