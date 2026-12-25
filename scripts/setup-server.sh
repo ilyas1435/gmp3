@@ -5,6 +5,7 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+DRY_RUN=false
 for arg in "$@"; do
   case "$arg" in --dry-run) DRY_RUN=true ;; esac
 done
