@@ -1454,6 +1454,10 @@ async function downloadArchiveOrgCompressToDir(
     .filter((item): item is { file: ArchiveOrgCompressFile; targetPath: string } => item.targetPath !== null);
   if (downloads.length === 0) return false;
 
+  const httpConnections = Math.max(1, networkSettings.otherHttpConnections);
+  const fileConcurrency = Math.max(1, Math.min(8, httpConnections));
+  const perFileConns = Math.max(1, Math.min(4, Math.ceil(httpConnections / fileConcurrency)));
+
   // Build an aria2c input file for a single batched process.
   const inputFile = join(extractDir, ".gmp3-aria2-input.txt");
   const lines: string[] = [];
@@ -1475,7 +1479,7 @@ async function downloadArchiveOrgCompressToDir(
   const args = [
     "--no-conf=true",
     "-i", inputFile,
-    "-j8", "-x2", "-s2", "-k1M",
+    `-j${fileConcurrency}`, `-x${perFileConns}`, `-s${perFileConns}`, "-k1M",
     "--min-split-size=1M",
     "--file-allocation=none",
     "--auto-file-renaming=false",
@@ -1489,48 +1493,56 @@ async function downloadArchiveOrgCompressToDir(
     "--async-dns=false",
     ...(warpProxyUrl && /^https?:\/\//i.test(warpProxyUrl) ? [`--all-proxy=${warpProxyUrl}`] : []),
     "--console-log-level=warn",
-    "--summary-interval=1",
+    "--summary-interval=0",
     "--download-result=hide",
     "--enable-color=false",
   ];
 
+  const hasAllSizes = downloads.every((item) => item.file.sizeBytes !== null);
+  const totalBytes = downloads.reduce((sum, item) => sum + (item.file.sizeBytes ?? 0), 0);
+  const lastPct = { value: -1 };
+
   logger.info(
-    { jobId, identifier: source.identifier, files: downloads.length },
+    { jobId, identifier: source.identifier, files: downloads.length, fileConcurrency, perFileConns },
     "Downloading Archive.org item files via single batched aria2c process",
   );
 
+  const progressTimer = setInterval(() => {
+    let completed = 0;
+    for (const { file, targetPath } of downloads) {
+      if (isNonEmptyFile(targetPath) && !existsSync(`${targetPath}.aria2`)) {
+        completed += file.sizeBytes ?? statSync(targetPath).size;
+      } else if (existsSync(targetPath)) {
+        try { completed += statSync(targetPath).size; } catch {}
+      }
+    }
+    const pct = hasAllSizes && totalBytes > 0
+      ? (completed / totalBytes) * 100
+      : (downloads.filter(({ targetPath }) => isNonEmptyFile(targetPath) && !existsSync(`${targetPath}.aria2`)).length / downloads.length) * 100;
+    reportArchiveDownloadProgress(jobId, pct, lastPct);
+  }, 1000);
+
   await new Promise<void>((resolve, reject) => {
     const proc = registerProc(jobId, spawn("aria2c", args, { stdio: ["ignore", "pipe", "pipe"] }));
-    let lineBuffer = "";
     let stderrTail = "";
-    const consume = (line: string) => {
-      const m = line.match(/\[#\w+\s+[^)]*\((\d+)%\)/);
-      // progress is per-file; aggregate roughly by completed files is not tracked here
-    };
-    proc.stdout?.setEncoding("utf8");
-    proc.stdout?.on("data", (chunk: string) => {
-      lineBuffer += chunk;
-      const lines2 = lineBuffer.split("\n");
-      lineBuffer = lines2.pop() ?? "";
-      for (const l of lines2) consume(l);
-    });
     proc.stderr?.setEncoding("utf8");
     proc.stderr?.on("data", (chunk: string) => { stderrTail = (stderrTail + chunk).slice(-2000); });
-    proc.on("error", (err) => reject(err));
+    proc.on("error", (err) => { clearInterval(progressTimer); reject(err); });
     proc.on("close", (code) => {
+      clearInterval(progressTimer);
       if (activeJobs.get(jobId)?.cancelled) { reject(new Error("Cancelled")); return; }
       if (code === 0) { resolve(); return; }
       reject(new Error(`aria2c batch failed (code ${code}): ${stderrTail.slice(-200)}`));
     });
   });
 
-  // Verify all files present
   for (const { file, targetPath } of downloads) {
     if (!isNonEmptyFile(targetPath)) {
       throw new Error(`Archive.org file "${file.name}" missing after batch download`);
     }
   }
   try { unlinkSync(inputFile); } catch {}
+  reportArchiveDownloadProgress(jobId, 100, lastPct);
   throwIfCancelled(jobId);
   return true;
 }
