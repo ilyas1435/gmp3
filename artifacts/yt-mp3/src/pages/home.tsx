@@ -111,6 +111,8 @@ export default function Home() {
   const settingsApplied = useRef(false);
   const settingsSaveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pendingSettings = useRef<SettingsUpdate | null>(null);
+  const ttsTitleSaveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingTtsTitleMode = useRef<"off" | "per-file" | "playlist-only" | "playlist-and-files" | null>(null);
 
   const [darkMode, setDarkMode] = useState(getInitialDark);
 
@@ -162,17 +164,18 @@ export default function Home() {
   }, [settingsLoaded, dbSettings]);
 
   // Keep the local TTS mode in sync with the server value so a change made in
-  // Settings → Performance is reflected here (and vice versa). This prevents
-  // one panel's stale local state from overwriting the other's save.
+  // Settings → Performance is reflected here (and vice versa). Depend on the
+  // scalar server value so unrelated settings refetches (e.g. saving an audio
+  // profile) never clobber an in-flight local TTS change.
+  const serverTtsTitleMode = dbSettings?.ttsTitleMode as
+    | "off" | "per-file" | "playlist-only" | "playlist-and-files" | undefined;
   useEffect(() => {
-    if (!dbSettings) return;
-    const mode = dbSettings.ttsTitleMode as "off" | "per-file" | "playlist-only" | "playlist-and-files" | undefined;
-    if (mode && mode !== ttsTitleMode) {
-      setTtsTitleMode(mode);
+    if (serverTtsTitleMode && serverTtsTitleMode !== ttsTitleMode) {
+      setTtsTitleMode(serverTtsTitleMode);
     }
-  }, [dbSettings]);
+  }, [serverTtsTitleMode]);
 
-  // Persist settings to DB on change (after initial hydration)
+  // Persist audio settings to DB on change (after initial hydration)
   useEffect(() => {
     if (!settingsApplied.current) return;
     // Debounce: sliders and selects fired a PUT (and a full state write on the
@@ -184,7 +187,6 @@ export default function Home() {
       channels,
       speed,
       audioLanguage,
-      ttsTitleMode,
     } as SettingsUpdate;
     if (settingsSaveTimer.current) return;
     settingsSaveTimer.current = setTimeout(() => {
@@ -200,10 +202,24 @@ export default function Home() {
     channels,
     speed,
     audioLanguage,
-    ttsTitleMode,
   ]);
 
-  // Flush a pending save if the page unmounts inside the debounce window.
+  // TTS title mode is a standalone setting (not part of audio profiles). Save
+  // it independently so applying/saving a profile can never overwrite it.
+  useEffect(() => {
+    if (!settingsApplied.current) return;
+    if (ttsTitleMode === (serverTtsTitleMode ?? "off")) return;
+    pendingTtsTitleMode.current = ttsTitleMode;
+    if (ttsTitleSaveTimer.current) return;
+    ttsTitleSaveTimer.current = setTimeout(() => {
+      ttsTitleSaveTimer.current = null;
+      const mode = pendingTtsTitleMode.current;
+      pendingTtsTitleMode.current = null;
+      if (mode) saveSettings({ data: { ttsTitleMode: mode } as SettingsUpdate });
+    }, 400);
+  }, [ttsTitleMode, serverTtsTitleMode]);
+
+  // Flush pending saves if the page unmounts inside the debounce window.
   useEffect(() => () => {
     if (settingsSaveTimer.current) {
       clearTimeout(settingsSaveTimer.current);
@@ -212,6 +228,13 @@ export default function Home() {
     const data = pendingSettings.current;
     pendingSettings.current = null;
     if (data) saveSettings({ data });
+    if (ttsTitleSaveTimer.current) {
+      clearTimeout(ttsTitleSaveTimer.current);
+      ttsTitleSaveTimer.current = null;
+    }
+    const ttsMode = pendingTtsTitleMode.current;
+    pendingTtsTitleMode.current = null;
+    if (ttsMode) saveSettings({ data: { ttsTitleMode: ttsMode } as SettingsUpdate });
   }, []);
 
   const saveAudioProfile = async (name: string) => {
@@ -231,7 +254,6 @@ export default function Home() {
       channels: channels as AudioProfile["channels"],
       speed: speed as AudioProfile["speed"],
       audioLanguage,
-      ttsTitleMode,
       color: getAudioProfileColor({ bitrate }),
     } as AudioProfile;
     const nextProfiles = [...audioProfiles];
@@ -257,8 +279,7 @@ export default function Home() {
       && profile.sampleRate === sampleRate
       && profile.channels === channels
       && profile.speed === speed
-      && profile.audioLanguage === audioLanguage
-      && ((profile as any).ttsTitleMode ?? "off") === ttsTitleMode,
+      && profile.audioLanguage === audioLanguage,
   );
 
   const applyAudioProfile = (profile: AudioProfile) => {
@@ -268,7 +289,6 @@ export default function Home() {
     setChannels(profile.channels);
     setSpeed(profile.speed);
     setAudioLanguage(profile.audioLanguage);
-    setTtsTitleMode((((profile as any).ttsTitleMode as string) || "off") as "off" | "per-file" | "playlist-only" | "playlist-and-files");
   };
 
   const markDownloaded = (id: number) => {

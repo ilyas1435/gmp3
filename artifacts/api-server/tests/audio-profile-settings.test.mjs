@@ -41,7 +41,7 @@ const compiled = await build({
       });
       builder.onLoad({ filter: /.*/, namespace: "settings-test-stub" }, (args) => ({
         contents: args.path === "./conversions"
-          ? "export const setCookiesEnabled = () => {}; export const setNetworkSettings = () => {}; export const setPlaylistConcurrency = () => {}; export const setFfmpegSettings = () => {}; export const setAria2cSettings = () => {};"
+          ? "export const setCookiesEnabled = () => {}; export const setNetworkSettings = () => {}; export const setPlaylistConcurrency = () => {}; export const setFfmpegSettings = () => {}; export const setAria2cSettings = () => {}; export const setYoutubeProxySettings = () => {};"
           : "export const logger = { error: () => {} };",
         loader: "js",
       }));
@@ -269,4 +269,45 @@ test("profile edits keep their saved color and deleting a profile removes it", a
   const deletion = await request("PUT", { audioProfiles: [] });
   assert.equal(deletion.status, 200);
   assert.deepEqual(deletion.body.audioProfiles, []);
+});
+
+test("TTS title setting is saved independently from audio profiles", async () => {
+  // Standalone TTS mode
+  const tts = await request("PUT", { ttsTitleMode: "playlist-and-files", ttsVoice: "andrew" });
+  assert.equal(tts.status, 200);
+  assert.equal(tts.body.ttsTitleMode, "playlist-and-files");
+  assert.equal(tts.body.ttsVoice, "andrew");
+
+  // Legacy profile carrying its own ttsTitleMode must not override the standalone one,
+  // and ttsTitleMode is stripped from the stored profile.
+  const legacyProfile = {
+    name: "Legacy",
+    bitrate: 24,
+    bitrateType: "vbr",
+    sampleRate: 11025,
+    channels: 1,
+    speed: 1,
+    audioLanguage: "original",
+    color: "#8b5cf6",
+    ttsTitleMode: "off",
+  };
+  const saved = await request("PUT", { audioProfiles: [legacyProfile] });
+  assert.equal(saved.status, 200);
+  assert.equal(saved.body.ttsTitleMode, "playlist-and-files");
+  assert.equal(saved.body.audioProfiles[0].ttsTitleMode, undefined);
+
+  // Also verify a previously persisted profile with legacy ttsTitleMode is cleaned on read.
+  const persisted = JSON.parse(await readFile(stateFile, "utf8"));
+  const profilesRow = persisted.settings.find((row) => row.key === "audioProfiles");
+  profilesRow.value[0].ttsTitleMode = "off";
+  await writeFile(stateFile, JSON.stringify(persisted));
+  const freshServer = await startServer(loadRouter());
+  try {
+    const response = await fetch(`http://127.0.0.1:${freshServer.address().port}/settings`);
+    const body = await response.json();
+    assert.equal(body.ttsTitleMode, "playlist-and-files");
+    assert.equal(body.audioProfiles[0].ttsTitleMode, undefined);
+  } finally {
+    await new Promise((resolve) => freshServer.close(resolve));
+  }
 });

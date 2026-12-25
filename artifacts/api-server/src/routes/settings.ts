@@ -87,6 +87,16 @@ async function getAll(): Promise<Record<string, unknown>> {
   Object.assign(result, readAria2cSettings(result));
   Object.assign(result, readTtsSettings(result));
   Object.assign(result, readYoutubeProxySettings(result));
+  // TTS title settings are standalone (not part of audio profiles). Drop any
+  // legacy ttsTitleMode stored inside saved profiles so old profiles can never
+  // override the standalone value.
+  if (Array.isArray(result.audioProfiles)) {
+    result.audioProfiles = (result.audioProfiles as unknown[]).map((profile) => {
+      if (!profile || typeof profile !== "object") return profile;
+      const { ttsTitleMode: _legacyTts, ...rest } = profile as Record<string, unknown>;
+      return rest;
+    });
+  }
   if (!isArchiveUploadMode(result.archiveUploadMode)) {
     result.archiveUploadMode = DEFAULT_ARCHIVE_UPLOAD_MODE;
   }
@@ -167,10 +177,10 @@ router.put("/settings", async (req, res) => {
   const normalizedData = parsed.data.audioProfiles
     ? {
         ...parsed.data,
-        audioProfiles: parsed.data.audioProfiles.map((profile) => ({
-          ...profile,
-          name: profile.name.trim(),
-        })),
+        audioProfiles: parsed.data.audioProfiles.map((profile) => {
+          const { ttsTitleMode: _legacyTts, ...rest } = profile as typeof profile & { ttsTitleMode?: unknown };
+          return { ...rest, name: profile.name.trim() };
+        }),
       }
     : parsed.data;
   const profileNames = normalizedData.audioProfiles?.map((profile) => profile.name.toLowerCase());

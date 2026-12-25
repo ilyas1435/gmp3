@@ -41,8 +41,12 @@ else
 fi
 
 echo "== [release] git commit + push =="
-git add VERSION package.json dist artifacts lib 2>/dev/null || true
-git commit -m "Release $NEW" >/dev/null 2>&1 || true
+git add VERSION package.json artifacts lib
+if git diff --cached --quiet; then
+  echo "No changes staged to commit."
+else
+  git commit -m "Release $NEW"
+fi
 git push origin main
 
 echo "== [release] done: $NEW =="
