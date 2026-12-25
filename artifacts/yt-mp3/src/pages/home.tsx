@@ -170,7 +170,7 @@ export default function Home() {
     if (mode && mode !== ttsTitleMode) {
       setTtsTitleMode(mode);
     }
-  }, [dbSettings, ttsTitleMode]);
+  }, [dbSettings]);
 
   // Persist settings to DB on change (after initial hydration)
   useEffect(() => {

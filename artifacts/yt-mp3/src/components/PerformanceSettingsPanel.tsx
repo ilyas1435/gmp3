@@ -107,7 +107,7 @@ export function PerformanceSettingsPanel() {
       setValues(next);
       setSavedValues(next);
     }
-  }, [settingsQuery.data, values.ttsTitleMode, values.ttsVoice]);
+  }, [settingsQuery.data]);
 
   const proxyUrl = values.youtubeProxyUrl.trim();
   const proxyUrlValid = !values.youtubeProxyEnabled || !proxyUrl || /^https?:\/\/|^socks5h?:\/\/|^socks4a?:\/\//i.test(proxyUrl);
@@ -116,7 +116,7 @@ export function PerformanceSettingsPanel() {
     && Number.isInteger(values.ffmpegConcurrency) && values.ffmpegConcurrency >= 1 && values.ffmpegConcurrency <= 16
     && Number.isInteger(values.aria2cSplits) && values.aria2cSplits >= 1 && values.aria2cSplits <= 16
     && proxyUrlValid
-    && (values.ttsTitleMode === "off" || values.ttsTitleMode === "per-file" || values.ttsTitleMode === "playlist-only")
+    && (values.ttsTitleMode === "off" || values.ttsTitleMode === "per-file" || values.ttsTitleMode === "playlist-only" || values.ttsTitleMode === "playlist-and-files")
     && (values.ttsVoice === "auto" || values.ttsVoice === "hamed" || values.ttsVoice === "andrew");
 
   const updateValue = <K extends keyof PerformanceValues>(
