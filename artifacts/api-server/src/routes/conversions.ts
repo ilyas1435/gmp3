@@ -1767,9 +1767,24 @@ type FfmpegJobSettings = {
 
 // Original quality preserves the downloaded sample rate, channels, and tempo,
 // and encodes with libmp3lame's highest VBR quality (no bitrate cap).
-function getMp3EncodeArgs(job: FfmpegJobSettings): string[] {
+function getOriginalQualityMp3Args(sourceBitrateKbps?: number): string[] {
+  // Match LAME VBR quality to the downloaded source bitrate instead of forcing
+  // -q:a 0 (~245 kbps), which nearly doubles 96–128 kbps AAC/Opus sources.
+  // Source sample rate, channels, and speed are preserved (no -ar/-ac/atempo).
+  let q = "4"; // ~165 kbps VBR balanced fallback when source bitrate is unknown
+  if (sourceBitrateKbps != null && sourceBitrateKbps > 0) {
+    if (sourceBitrateKbps <= 64) q = "7";
+    else if (sourceBitrateKbps <= 104) q = "5";
+    else if (sourceBitrateKbps <= 144) q = "4";
+    else if (sourceBitrateKbps <= 200) q = "2";
+    else q = "0";
+  }
+  return ["-codec:a", "libmp3lame", "-q:a", q, "-compression_level", "0"];
+}
+
+function getMp3EncodeArgs(job: FfmpegJobSettings, sourceBitrateKbps?: number): string[] {
   if (job.originalQuality) {
-    return ["-codec:a", "libmp3lame", "-q:a", "0", "-compression_level", "0"];
+    return getOriginalQualityMp3Args(sourceBitrateKbps);
   }
   const atempo = buildAtempoChain(job.speed);
   return [
@@ -2195,11 +2210,12 @@ async function convertToMp3(
   const partialOutput = outputMp3.endsWith(".part.mp3")
     ? outputMp3
     : outputMp3.replace(/\.mp3$/i, ".part.mp3");
+  const sourceBitrateKbps = sourceFormatByPath.get(rawFile)?.bitrateKbps;
   const ffArgs = [
     ...ffmpegInputArgs(),
     "-i", rawFile,
     ...ffmpegOutputArgs(),
-    ...getMp3EncodeArgs(job),
+    ...getMp3EncodeArgs(job, sourceBitrateKbps),
     "-y", partialOutput,
   ];
 
@@ -2598,7 +2614,7 @@ async function pipePipedStreamToMp3(
     ...ffmpegInputArgs(),
     "-i", "pipe:0",
     ...ffmpegOutputArgs(),
-    ...getMp3EncodeArgs(job),
+    ...getMp3EncodeArgs(job, sourceFormat?.bitrateKbps),
     "-y", partialOutput,
   ];
 
@@ -2793,17 +2809,7 @@ async function streamYtDlpToMp3Attempt(
   // input is supplied after yt-dlp finishes so the FFmpeg permit is NOT held
   // for the whole transfer (that previously capped parallel downloads at
   // ffmpegConcurrency instead of playlistConcurrency).
-  const ffEncodeArgs = [
-    ...ffmpegOutputArgs(),
-    ...getMp3EncodeArgs(job),
-    // Seekable file output is load-bearing: at the trailer the MP3 muxer
-    // seeks back and finalizes the Xing header (frame count + TOC seek
-    // table). Encoding VBR to a pipe skips that header entirely, so
-    // players that don't scan the file mis-estimate the duration from
-    // the first frame's bitrate and seeking lands past EOF (stock phone
-    // players stop; VLC & co. work because they rescan every frame).
-    "-y", partialOutput,
-  ];
+
   const ytArgs = [
     "--no-playlist",
     "-f", audioFormat,
@@ -2929,6 +2935,21 @@ async function streamYtDlpToMp3Attempt(
 
     // Encode now; the FFmpeg permit is held for the conversion only, not the
     // download, so several tracks can download at once.
+    const sourceBitrateKbps = metadata.sourceFormat?.bitrateKbps
+      ?? (metadata.duration && metadata.duration > 0
+        ? toKbps((downloadedBytes * 8) / metadata.duration / 1000)
+        : undefined);
+    const ffEncodeArgs = [
+      ...ffmpegOutputArgs(),
+      ...getMp3EncodeArgs(job, sourceBitrateKbps),
+      // Seekable file output is load-bearing: at the trailer the MP3 muxer
+      // seeks back and finalizes the Xing header (frame count + TOC seek
+      // table). Encoding VBR to a pipe skips that header entirely, so
+      // players that don't scan the file mis-estimate the duration from
+      // the first frame's bitrate and seeking lands past EOF (stock phone
+      // players stop; VLC & co. work because they rescan every frame).
+      "-y", partialOutput,
+    ];
     const ffArgs = [
       ...ffmpegInputArgs(null),
       "-i", rawFile,

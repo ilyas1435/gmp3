@@ -1,10 +1,9 @@
-import { randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
+import { createHmac, randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
 import type { Request, Response, NextFunction } from "express";
 import { jsonState as db, settingsTable, upsertSettings } from "./state-store";
 
 const COOKIE_NAME = "gmp3_access";
 const SESSION_TTL_MS = 1000 * 60 * 60 * 24 * 30; // 30 days
-const sessions = new Map<string, number>(); // token -> expiresAt
 
 type AuthConfig = {
   enabled: boolean;
@@ -13,11 +12,8 @@ type AuthConfig = {
 
 function now() { return Date.now(); }
 
-function cleanSessions() {
-  const t = now();
-  for (const [token, exp] of sessions) {
-    if (exp <= t) sessions.delete(token);
-  }
+function sessionSignature(payload: string, secret: string): string {
+  return createHmac("sha256", secret).update(`gmp3-session:${payload}`).digest("hex");
 }
 
 function parseCookies(header: string | undefined): Record<string, string> {
@@ -78,7 +74,6 @@ export async function disableAccessPassword(): Promise<void> {
     { key: "accessPasswordEnabled", value: false },
     { key: "accessPasswordHash", value: "" },
   ]);
-  sessions.clear();
 }
 
 export async function enableAccessPassword(): Promise<{ ok: boolean; error?: string }> {
@@ -90,10 +85,12 @@ export async function enableAccessPassword(): Promise<{ ok: boolean; error?: str
   return { ok: true };
 }
 
-export function createAccessSession(res: Response): void {
-  cleanSessions();
-  const token = randomBytes(32).toString("hex");
-  sessions.set(token, now() + SESSION_TTL_MS);
+export async function createAccessSession(res: Response): Promise<void> {
+  const cfg = await getAccessAuthConfig();
+  const secret = cfg.passwordHash;
+  if (!secret) return;
+  const payload = `${now() + SESSION_TTL_MS}.${randomBytes(16).toString("hex")}`;
+  const token = `${payload}.${sessionSignature(payload, secret)}`;
   res.cookie(COOKIE_NAME, token, {
     httpOnly: true,
     sameSite: "lax",
@@ -103,24 +100,29 @@ export function createAccessSession(res: Response): void {
   });
 }
 
-export function clearAccessSession(req: Request, res: Response): void {
-  const cookies = parseCookies(req.headers.cookie);
-  const token = cookies[COOKIE_NAME];
-  if (token) sessions.delete(token);
+export function clearAccessSession(_req: Request, res: Response): void {
   res.clearCookie(COOKIE_NAME, { path: "/" });
 }
 
-export function hasValidAccessSession(req: Request): boolean {
-  cleanSessions();
+export async function hasValidAccessSession(req: Request): Promise<boolean> {
   const cookies = parseCookies(req.headers.cookie);
   const token = cookies[COOKIE_NAME];
   if (!token) return false;
-  const exp = sessions.get(token);
-  if (!exp) return false;
-  if (exp <= now()) { sessions.delete(token); return false; }
-  // sliding refresh
-  sessions.set(token, now() + SESSION_TTL_MS);
-  return true;
+  const parts = token.split(".");
+  if (parts.length !== 3) return false;
+  const [expiryRaw, nonce, sig] = parts;
+  const expiresAt = Number(expiryRaw);
+  if (!Number.isFinite(expiresAt) || expiresAt <= now()) return false;
+  const cfg = await getAccessAuthConfig();
+  const secret = cfg.passwordHash;
+  if (!secret) return false;
+  const expected = sessionSignature(`${expiryRaw}.${nonce}`, secret);
+  if (sig.length !== expected.length) return false;
+  try {
+    return timingSafeEqual(Buffer.from(sig), Buffer.from(expected));
+  } catch {
+    return false;
+  }
 }
 
 export async function verifyAccessPassword(password: string): Promise<boolean> {
@@ -148,7 +150,7 @@ export async function accessAuthMiddleware(req: Request, res: Response, next: Ne
     const urlPath = (req.path || req.url || "").split("?")[0];
     if (isAccessAuthExempt(urlPath)) { next(); return; }
 
-    if (hasValidAccessSession(req)) { next(); return; }
+    if (await hasValidAccessSession(req)) { next(); return; }
 
     res.status(401).json({ error: "Authentication required", code: "AUTH_REQUIRED" });
   } catch (err) {

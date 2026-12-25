@@ -28,7 +28,7 @@ import { ArchiveUploadResults } from "@/components/ArchiveUploadResults";
 import { useConversionGroups, useCreateGroup, useUpdateGroup, useDissolveGroup, useDeleteGroupContents, useArchiveGroup, errorMessage, GROUP_COLORS } from "@/hooks/use-conversion-groups";
 import { getVisibleHistoryIds, removeHiddenGroupSelections, toggleGroupSelection, updateExpandedGroupIds } from "@/lib/history-group-visibility";
 import { AudioProfilePicker } from "@/components/AudioProfilePicker";
-import { isOriginalQualityProfile, withOriginalQualityProfile } from "@/lib/audio-profiles";
+import { isOriginalQualityProfile, ORIGINAL_QUALITY_PROFILE_NAME, withOriginalQualityProfile } from "@/lib/audio-profiles";
 import { getAudioProfileColor } from "@/lib/audio-profile-colors";
 import { shouldNotifyArchiveTerminalStatus } from "@/lib/archive-terminal-notice";
 import { getDiskSpaceDisplay } from "@/lib/disk-space-display";
@@ -135,6 +135,7 @@ export default function Home() {
   const [playlistDownloadMode, setPlaylistDownloadMode] = useState<PlaylistDownloadMode>("all");
   const [audioProfiles, setAudioProfiles] = useState<AudioProfile[]>([]);
   const [selectedAudioProfileName, setSelectedAudioProfileName] = useState("");
+  const [settingsHydrated, setSettingsHydrated] = useState(false);
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [confirmDeleteKey, setConfirmDeleteKey] = useState<string | null>(null);
   const [downloadedIds, setDownloadedIds] = useState<Set<number>>(loadDownloaded);
@@ -161,7 +162,11 @@ export default function Home() {
     if (dbSettings.audioLanguage) setAudioLanguage(dbSettings.audioLanguage);
     if (dbSettings.playlistDownloadMode) setPlaylistDownloadMode(dbSettings.playlistDownloadMode);
     setAudioProfiles(dbSettings.audioProfiles ?? []);
+    if (dbSettings.originalQuality === true) {
+      setSelectedAudioProfileName(ORIGINAL_QUALITY_PROFILE_NAME);
+    }
     if (dbSettings.ttsTitleMode != null) setTtsTitleMode(dbSettings.ttsTitleMode as "off" | "per-file" | "playlist-only" | "playlist-and-files");
+    setSettingsHydrated(true);
   }, [settingsLoaded, dbSettings]);
 
   // Keep the local TTS mode in sync with the server value so a change made in
@@ -293,10 +298,12 @@ export default function Home() {
 
   const applyAudioProfile = (profile: AudioProfile) => {
     if (isOriginalQualityProfile(profile)) {
+      saveSettings({ data: { originalQuality: true } as SettingsUpdate });
       setSpeed(1);
       setAudioLanguage("original");
       return;
     }
+    saveSettings({ data: { originalQuality: false } as SettingsUpdate });
     setBitrate(profile.bitrate);
     setBitrateType(profile.bitrateType);
     setSampleRate(profile.sampleRate);
@@ -1054,7 +1061,7 @@ export default function Home() {
               current={{ bitrate, bitrateType, sampleRate, channels, speed, audioLanguage }}
               selectedProfileName={selectedAudioProfileName}
               onSelectedProfileNameChange={setSelectedAudioProfileName}
-              isLoading={!settingsLoaded}
+              isLoading={!settingsHydrated}
               onSelect={applyAudioProfile}
             />
           </div>

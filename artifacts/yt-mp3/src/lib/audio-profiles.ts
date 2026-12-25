@@ -1,6 +1,6 @@
 import type { AudioProfile } from "@workspace/api-client-react";
 
-export const ORIGINAL_QUALITY_PROFILE_NAME = "الجودة الأصلية (original 💿)";
+export const ORIGINAL_QUALITY_PROFILE_NAME = "original 💿";
 
 export const ORIGINAL_QUALITY_PROFILE = {
   name: ORIGINAL_QUALITY_PROFILE_NAME,

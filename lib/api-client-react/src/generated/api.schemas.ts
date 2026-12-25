@@ -210,6 +210,8 @@ export interface Settings {
   googleShellMode: boolean;
   /** When on, the settings page polls for live system and process monitoring data. */
   monitoringEnabled: boolean;
+  /** When true, the built-in original quality profile is selected. */
+  originalQuality?: boolean;
   /**
    * @minimum 0
    * @maximum 9
@@ -359,6 +361,8 @@ export interface SettingsUpdate {
   googleShellMode?: boolean;
   /** When on, the settings page polls for live system and process monitoring data. */
   monitoringEnabled?: boolean;
+  /** When true, the built-in original quality profile is selected. */
+  originalQuality?: boolean;
   /**
    * @minimum 0
    * @maximum 9

@@ -308,6 +308,12 @@ export const GetSettingsResponse = zod.object({
     .describe(
       "When on, the settings page polls for live system and process monitoring data.",
     ),
+  originalQuality: zod
+    .boolean()
+    .default(false)
+    .describe(
+      "When true, the built-in original quality profile is selected.",
+    ),
   ttsTitleMode: zod
     .enum(["off", "per-file", "playlist-only", "playlist-and-files"])
     .default("off")
@@ -501,6 +507,12 @@ export const UpdateSettingsBody = zod.object({
     .optional()
     .describe(
       "When on, the settings page polls for live system and process monitoring data.",
+    ),
+  originalQuality: zod
+    .boolean()
+    .optional()
+    .describe(
+      "When true, the built-in original quality profile is selected.",
     ),
   ffmpegCompressionLevel: zod
     .number()
@@ -705,6 +717,12 @@ export const UpdateSettingsResponse = zod.object({
     .default(false)
     .describe(
       "When on, the settings page polls for live system and process monitoring data.",
+    ),
+  originalQuality: zod
+    .boolean()
+    .default(false)
+    .describe(
+      "When true, the built-in original quality profile is selected.",
     ),
   ttsTitleMode: zod
     .enum(["off", "per-file", "playlist-only", "playlist-and-files"])

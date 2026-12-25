@@ -44,7 +44,7 @@ function clearLoginFailures(req: any) {
 
 router.get("/security/status", async (req, res) => {
   const status = await getAccessAuthStatus();
-  res.json({ ...status, authenticated: hasValidAccessSession(req) });
+  res.json({ ...status, authenticated: await hasValidAccessSession(req) });
 });
 
 router.post("/security/login", async (req, res) => {
@@ -71,7 +71,7 @@ router.post("/security/login", async (req, res) => {
     return;
   }
   clearLoginFailures(req);
-  createAccessSession(res);
+  await createAccessSession(res);
   const nextStatus = await getAccessAuthStatus();
   res.json({ ok: true, ...nextStatus, authenticated: true });
 });
@@ -97,7 +97,7 @@ router.post("/security/password", async (req, res) => {
 
   const cfg = await getAccessAuthConfig();
   // If already enabled, require an authenticated session OR correct current password.
-  if (cfg.enabled && !hasValidAccessSession(req)) {
+  if (cfg.enabled && !(await hasValidAccessSession(req))) {
     const ok = currentPassword ? await verifyAccessPassword(currentPassword) : false;
     if (!ok) {
       res.status(401).json({ error: "Current password is required" });
@@ -106,17 +106,17 @@ router.post("/security/password", async (req, res) => {
   }
 
   await setAccessPassword(password); // stores hash + enables
-  createAccessSession(res); // avoid locking the user out right after setting it
+  await createAccessSession(res); // avoid locking the user out right after setting it
 
   const status = await getAccessAuthStatus();
-  res.json({ ok: true, ...status, authenticated: hasValidAccessSession(req) });
+  res.json({ ok: true, ...status, authenticated: await hasValidAccessSession(req) });
 });
 
 router.post("/security/enable", async (req, res) => {
   const cfg = await getAccessAuthConfig();
   if (cfg.enabled) {
     const status = await getAccessAuthStatus();
-    res.json({ ok: true, ...status, authenticated: hasValidAccessSession(req) });
+    res.json({ ok: true, ...status, authenticated: await hasValidAccessSession(req) });
     return;
   }
   // enabling requires a password already set; when disabled this endpoint is reachable
@@ -127,7 +127,7 @@ router.post("/security/enable", async (req, res) => {
       res.status(401).json({ error: "Incorrect password" });
       return;
     }
-    createAccessSession(res);
+    await createAccessSession(res);
   }
   const result = await enableAccessPassword();
   if (!result.ok) {
@@ -135,12 +135,12 @@ router.post("/security/enable", async (req, res) => {
     return;
   }
   const status = await getAccessAuthStatus();
-  res.json({ ok: true, ...status, authenticated: hasValidAccessSession(req) });
+  res.json({ ok: true, ...status, authenticated: await hasValidAccessSession(req) });
 });
 
 router.post("/security/disable", async (req, res) => {
   const cfg = await getAccessAuthConfig();
-  if (cfg.enabled && !hasValidAccessSession(req)) {
+  if (cfg.enabled && !(await hasValidAccessSession(req))) {
     const password = typeof req.body?.password === "string" ? req.body.password : "";
     const ok = password ? await verifyAccessPassword(password) : false;
     if (!ok) {

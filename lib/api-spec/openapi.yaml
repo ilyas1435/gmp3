@@ -623,6 +623,10 @@ components:
           type: boolean
           default: false
           description: Route new downloads to the ephemeral /tmp filesystem instead of persistent storage.
+        originalQuality:
+          type: boolean
+          default: false
+          description: When true, the built-in original quality profile is selected.
         ffmpegCompressionLevel:
           type: integer
           minimum: 0
@@ -705,6 +709,9 @@ components:
         googleShellMode:
           type: boolean
           description: Route new downloads to the ephemeral /tmp filesystem instead of persistent storage.
+        originalQuality:
+          type: boolean
+          description: When true, the built-in original quality profile is selected.
         ffmpegCompressionLevel:
           type: integer
           minimum: 0

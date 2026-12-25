@@ -49,6 +49,7 @@ export function AudioProfilePicker({
     : profiles.find((profile) => !isOriginalQualityProfile(profile) && sameAudioSettings(profile, current));
 
   useEffect(() => {
+    if (isLoading) return;
     const selected = profiles.find((profile) => profile.name === selectedProfileName);
     if (selected && (isOriginalQualityProfile(selected) || sameAudioSettings(selected, current))) return;
     const matching = profiles.find(
@@ -58,6 +59,7 @@ export function AudioProfilePicker({
       onSelectedProfileNameChange(matching?.name ?? "");
     }
   }, [
+    isLoading,
     profiles,
     current.audioLanguage,
     current.bitrate,

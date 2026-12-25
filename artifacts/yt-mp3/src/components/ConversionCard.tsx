@@ -244,9 +244,13 @@ export const ConversionCard = memo(function ConversionCard({
             </div>
 
             <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-muted-foreground">
-              <span className="flex items-center gap-1" title="Bitrate">
+              <span
+                className="flex items-center gap-1"
+                title={conversion.originalQuality ? "Original quality" : "Bitrate"}
+                data-testid={`text-conversion-quality-${conversion.id}`}
+              >
                 <FileAudio className="h-3 w-3" />
-                {conversion.bitrate} kbps ({bitrateLabel})
+                {conversion.originalQuality ? "Original quality" : `${conversion.bitrate} kbps (${bitrateLabel})`}
               </span>
               {conversion.isPlaylist && (
                 <span className="inline-flex items-center gap-1" title={isGroupArchive ? "Files in group ZIP" : "Tracks"}>

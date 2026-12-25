@@ -58,6 +58,7 @@ const ALLOWED_KEYS = new Set([
   "monitoringEnabled",
   "ttsTitleMode",
   "ttsVoice",
+  "originalQuality",
 ]);
 
 async function getAll(): Promise<Record<string, unknown>> {
@@ -73,6 +74,7 @@ async function getAll(): Promise<Record<string, unknown>> {
     monitoringEnabled: false,
     ttsTitleMode: "off",
     ttsVoice: DEFAULT_TTS_SETTINGS.ttsVoice,
+    originalQuality: false,
   };
   for (const row of rows) {
     // Drop the legacy setting permanently; libmp3lame is single-threaded so
@@ -169,6 +171,16 @@ router.put("/settings", async (req, res) => {
     ttsVoiceOverride = v as string;
     delete bodyForParse.ttsVoice;
   }
+  let originalQualityOverride: boolean | undefined;
+  if (Object.prototype.hasOwnProperty.call(bodyForParse, "originalQuality")) {
+    const v = bodyForParse.originalQuality;
+    if (typeof v !== "boolean") {
+      res.status(400).json({ error: "originalQuality must be true or false" });
+      return;
+    }
+    originalQualityOverride = v;
+    delete bodyForParse.originalQuality;
+  }
   const parsed = UpdateSettingsBody.safeParse(bodyForParse);
   if (!parsed.success) {
     res.status(400).json({ error: parsed.error.message });
@@ -192,6 +204,7 @@ router.put("/settings", async (req, res) => {
   const updates = Object.entries(normalizedData);
   if (ttsTitleModeOverride !== undefined) updates.push(["ttsTitleMode", ttsTitleModeOverride]);
   if (ttsVoiceOverride !== undefined) updates.push(["ttsVoice", ttsVoiceOverride]);
+  if (originalQualityOverride !== undefined) updates.push(["originalQuality", originalQualityOverride]);
   const invalidNetworkSetting = updates.find(
     ([key, value]) => isNetworkSettingKey(key) && !isValidNetworkSetting(value),
   );
