@@ -1195,12 +1195,17 @@ interface AriaDownloadOptions {
  *  `warp=plus`. Throws if WARP is bypassed/disconnected so archive.org
  *  downloads never leak outside the intended tunnel. */
 async function verifyWarpRouting(): Promise<void> {
+  const proxyUrl = youtubeProxySettings.youtubeProxyEnabled
+    ? youtubeProxySettings.youtubeProxyUrl.trim()
+    : "";
+  const bridgeUrl = /^socks5h?:\/\//i.test(proxyUrl) ? "http://127.0.0.1:8118" : proxyUrl;
+  const effectiveProxy = bridgeUrl || proxyUrl;
   let body = "";
   try {
-    const res = await fetch("https://www.cloudflare.com/cdn-cgi/trace", {
-      signal: AbortSignal.timeout(10_000),
-    });
-    body = await res.text();
+    const args = ["-sS", "--max-time", "10"];
+    if (effectiveProxy) args.push("--proxy", effectiveProxy);
+    args.push("https://www.cloudflare.com/cdn-cgi/trace");
+    body = execFileSync("curl", args, { encoding: "utf8", timeout: 12_000 });
   } catch (err) {
     throw new Error(`Cloudflare WARP pre-flight failed: ${(err as Error).message}`);
   }
@@ -1304,7 +1309,9 @@ function downloadArchiveWithAria2c(
   if (!isAria2cAvailable()) return Promise.resolve("unavailable");
   if (activeJobs.get(jobId)?.cancelled) return Promise.reject(new Error("Cancelled"));
   const warpProxyUrl = youtubeProxySettings.youtubeProxyEnabled
-    ? youtubeProxySettings.youtubeProxyUrl.trim() || undefined
+    ? (/^socks5h?:\/\//i.test(youtubeProxySettings.youtubeProxyUrl.trim())
+        ? "http://127.0.0.1:8118"
+        : youtubeProxySettings.youtubeProxyUrl.trim() || undefined)
     : undefined;
   const lastPct = { value: -1 };
   return (async () => {
@@ -1347,7 +1354,9 @@ async function downloadArchiveOrgFile(
   }
 
   const warpProxyUrl = youtubeProxySettings.youtubeProxyEnabled
-    ? youtubeProxySettings.youtubeProxyUrl.trim() || undefined
+    ? (/^socks5h?:\/\//i.test(youtubeProxySettings.youtubeProxyUrl.trim())
+        ? "http://127.0.0.1:8118"
+        : youtubeProxySettings.youtubeProxyUrl.trim() || undefined)
     : undefined;
 
   for (let attempt = 0; attempt < 2; attempt += 1) {
