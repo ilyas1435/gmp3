@@ -1239,7 +1239,7 @@ function runAria2cDownload(
     // Avoid aria2c's flaky async c-ares lookup under concurrent downloads.
     "--async-dns=false",
     ...(options.checksumMd5 ? [`--checksum=md5=${options.checksumMd5}`] : []),
-    ...(warpProxyUrl ? [`--all-proxy=${warpProxyUrl}`] : []),
+    ...(warpProxyUrl && /^https?:\/\//i.test(warpProxyUrl) ? [`--all-proxy=${warpProxyUrl}`] : []),
     "-d", dirname(targetPath),
     "-o", basename(targetPath),
     url,
@@ -4309,6 +4309,23 @@ async function runConversionNow(jobId: number, downloadServer = "auto", audioLan
         logger.warn({ jobId, err: e?.message }, "TTS title announcement skipped");
       }
 
+      // Mid-download rename support: if the user renamed the task while the
+      // download/conversion was in flight, re-read the latest title and rename
+      // the finished file so the on-disk name matches the new custom title.
+      try {
+        const [fresh] = await db.select().from(conversionsTable).where(eq(conversionsTable.id, jobId));
+        const freshTitle = (fresh?.title ?? "").trim();
+        if (freshTitle && freshTitle !== (job.title ?? "")) {
+          const renamedPath = join(dirname(finalMp3), `${jobId}_${sanitizeFilename(freshTitle)}.mp3`);
+          if (renamedPath !== finalMp3 && !existsSync(renamedPath)) {
+            renameSync(finalMp3, renamedPath);
+            finalMp3 = renamedPath;
+          }
+        }
+      } catch (e: any) {
+        logger.warn({ jobId, err: e?.message }, "Mid-download rename skipped");
+      }
+
       const stat = statSync(finalMp3);
       await db.update(conversionsTable)
         .set({ status: "done", statusLabel: `Done (${formatBytes(stat.size)})`, progress: 100, outputPath: finalMp3, fileSizeBytes: stat.size, ttsTitleMode: (ttsMode === "per-file" || ttsMode === "playlist-and-files") ? ttsMode : null, processingStats: mergeSourceSize(job.processingStats, sourceRecord), completedAt: new Date() })
@@ -4775,9 +4792,20 @@ router.patch("/conversions/:id", async (req, res) => {
   if (typeof title !== "string" || !title.trim()) {
     res.status(400).json({ error: "title (non-empty string) required" }); return;
   }
+  const trimmed = title.trim();
+  // If the job already has an on-disk output file, rename it to match the new
+  // title so the saved filename reflects the user's custom name.
+  const [existing] = await db.select().from(conversionsTable).where(eq(conversionsTable.id, id));
+  if (existing?.outputPath && existsSync(existing.outputPath)) {
+    const newPath = join(dirname(existing.outputPath), `${id}_${sanitizeFilename(trimmed)}.mp3`);
+    if (newPath !== existing.outputPath && !existsSync(newPath)) {
+      try { renameSync(existing.outputPath, newPath); } catch {}
+      await db.update(conversionsTable).set({ outputPath: newPath }).where(eq(conversionsTable.id, id));
+    }
+  }
   const [updated] = await db
     .update(conversionsTable)
-    .set({ title: title.trim() })
+    .set({ title: trimmed })
     .where(eq(conversionsTable.id, id))
     .returning();
   if (!updated) { res.status(404).json({ error: "Not found" }); return; }
