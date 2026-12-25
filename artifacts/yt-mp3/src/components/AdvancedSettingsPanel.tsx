@@ -59,7 +59,7 @@ export function AdvancedSettingsPanel() {
   const hasChanges = !!savedValues && !sameValues(values, savedValues);
   const validConcurrency = Number.isInteger(values.playlistConcurrency)
     && values.playlistConcurrency >= 1
-    && values.playlistConcurrency <= 7;
+    && values.playlistConcurrency <= 16;
 
   const updateValue = <K extends keyof AdvancedSettingsValues>(
     key: K,

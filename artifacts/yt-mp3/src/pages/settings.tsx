@@ -63,7 +63,6 @@ const SETTINGS_TAB_ICONS = {
 const THEME_KEY = "mp3conv-theme";
 const SETTING_KEYS = [
   "youtubeFragmentConcurrency",
-  "otherFragmentConcurrency",
   "otherHttpConnections",
 ] as const;
 type SettingKey = (typeof SETTING_KEYS)[number];
@@ -76,12 +75,6 @@ const fields: { key: SettingKey; label: string; detail: string; testId: string }
     label: "Fragment concurrency",
     detail: "Parallel fragments (-N) for fragmented/HLS/live YouTube streams; normal audio is one file",
     testId: "input-youtube-fragment-concurrency",
-  },
-  {
-    key: "otherFragmentConcurrency",
-    label: "Fragment concurrency",
-    detail: "Parallel fragments (-N) for fragmented/HLS streams on other sites",
-    testId: "input-other-fragment-concurrency",
   },
   {
     key: "otherHttpConnections",
@@ -125,7 +118,6 @@ export default function Settings() {
   const googleShellMode = settingsQuery.data?.googleShellMode ?? false;
   const [values, setValues] = useState<Values>({
     youtubeFragmentConcurrency: "",
-    otherFragmentConcurrency: "",
     otherHttpConnections: "",
   });
   const [savedValues, setSavedValues] = useState<Values | null>(null);
@@ -165,7 +157,6 @@ export default function Settings() {
     if (!settings || initialized.current) return;
     const next = {
       youtubeFragmentConcurrency: String(settings.youtubeFragmentConcurrency),
-      otherFragmentConcurrency: String(settings.otherFragmentConcurrency),
       otherHttpConnections: String(settings.otherHttpConnections),
     };
     initialized.current = true;
@@ -206,7 +197,6 @@ export default function Settings() {
       {
         data: {
           youtubeFragmentConcurrency: Number(values.youtubeFragmentConcurrency),
-          otherFragmentConcurrency: Number(values.otherFragmentConcurrency),
           otherHttpConnections: Number(values.otherHttpConnections),
         },
       },
@@ -214,8 +204,7 @@ export default function Settings() {
         onSuccess: (settings) => {
           const next = {
             youtubeFragmentConcurrency: String(settings.youtubeFragmentConcurrency),
-            otherFragmentConcurrency: String(settings.otherFragmentConcurrency),
-            otherHttpConnections: String(settings.otherHttpConnections),
+                  otherHttpConnections: String(settings.otherHttpConnections),
           };
           setValues(next);
           setSavedValues(next);

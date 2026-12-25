@@ -19,7 +19,7 @@ export type RecommendedSettings = {
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
 const TRACK_RAM_MB = 400;
 const CONVERSION_RAM_MB = 450;
-const MAX_PLAYLIST_CONCURRENCY = 7;
+const MAX_PLAYLIST_CONCURRENCY = 16;
 const MAX_FFMPEG_CONCURRENCY = 16;
 
 /**
@@ -49,7 +49,7 @@ export function recommendSettings(machine: MachineInfo): RecommendedSettings {
   const ffmpegConcurrency = clamp(Math.min(byCores, byRamConversions), 1, MAX_FFMPEG_CONCURRENCY);
   const ffmpegCompressionLevel = 9; // Fastest libmp3lame algorithm quality
   const ffmpegLowCpuMode = cores <= 2 || ramMB < 2048;
-  const aria2cEnabled = cores >= 2 && ramMB >= 2048;
+  const aria2cEnabled = false;
   const aria2cSplits = 4;
   const perDownload = cores >= 4 ? 6 : 4;
 
