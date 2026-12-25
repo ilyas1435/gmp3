@@ -3451,7 +3451,7 @@ async function runArchiveConversion(jobId: number, url: string, job: Conversion)
   let failed = 0;
   let processingStats: ProcessingStats = job.processingStats ?? { startedAt: Date.now(), sources: {} };
 
-  await runConcurrent(audioFiles, ffmpegSettings.ffmpegConcurrency, async (audioFile, i) => {
+  const convertTrack = async (audioFile: string, i: number): Promise<void> => {
     throwIfCancelled(jobId);
     const rel = audioFile.replace(extractDir + "/", "").replace(/\.[^.]+$/, "");
     const safeName = sanitizeFilename(`${String(i + 1).padStart(3, "0")}_${rel}`);
@@ -3492,7 +3492,9 @@ async function runArchiveConversion(jobId: number, url: string, job: Conversion)
     if (checkpointSaved && completedItems.has(i) && isNonEmptyFile(outputMp3)) {
       safeUnlink(audioFile);
     }
-  });
+  };
+
+  await runConcurrent(audioFiles, ffmpegSettings.ffmpegConcurrency, convertTrack);
 
   throwIfCancelled(jobId);
 
