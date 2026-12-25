@@ -410,40 +410,6 @@ export function PerformanceSettingsPanel() {
           </label>
         </section>
 
-        <section className="space-y-2" aria-label="Simple performance presets">
-          <div className="flex items-center gap-2">
-            <Zap className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
-            <span className="text-xs font-semibold">Simple performance presets</span>
-          </div>
-          <p className="text-[10px] leading-4 text-muted-foreground">
-            Recommendations for the concurrent conversion limit and the aria2c downloader. They apply to this
-            panel only and leave the playlist download concurrency setting untouched.
-          </p>
-          <div className="grid gap-2 sm:grid-cols-3">
-            {PERFORMANCE_PRESETS.map((preset) => (
-              <button
-                key={preset.id}
-                type="button"
-                onClick={() => applyPreset(preset)}
-                disabled={saveMutation.isPending}
-                data-testid={`preset-${preset.id}`}
-                className={`flex min-w-0 flex-col items-start gap-1 rounded-lg border p-2.5 text-left transition-colors hover:border-primary/50 hover:bg-primary/5 disabled:cursor-not-allowed disabled:opacity-50 ${
-                  preset.recommended ? "border-primary/50 bg-primary/5" : "border-border/60 bg-card"
-                }`}
-              >
-                <span className="flex items-center gap-1 text-[11px] font-semibold">
-                  {preset.recommended && <span className="rounded bg-primary px-1 text-[9px] text-primary-foreground">REC</span>}
-                  {preset.label}
-                </span>
-                <span className="text-[10px] leading-4 text-muted-foreground">{preset.note}</span>
-              </button>
-            ))}
-          </div>
-          <p className="text-[10px] leading-4 text-amber-600 dark:text-amber-500" role="note">
-            Warning: aria2c values above 4 give no speed gain and increase 403 risk.
-          </p>
-        </section>
-
         <div className="flex flex-col gap-2 border-t border-border/60 pt-2 sm:flex-row sm:items-center sm:justify-between">
           <div className="min-h-5 text-xs" aria-live="polite">
             {saveError && <span role="alert" className="text-destructive" data-testid="status-performance-settings-error-save">{saveError}</span>}
