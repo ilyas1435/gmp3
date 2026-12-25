@@ -1418,6 +1418,7 @@ async function downloadArchiveOrgCompressToDir(
   jobId: number,
   source: ArchiveOrgCompressSource,
   extractDir: string,
+  onFileCompleted?: (targetPath: string) => void,
 ): Promise<boolean> {
   if (!isAria2cAvailable()) return false;
   const ctrl = registerAborter(jobId);
@@ -1507,11 +1508,16 @@ async function downloadArchiveOrgCompressToDir(
     "Downloading Archive.org item files via single batched aria2c process",
   );
 
+  const enqueuedFiles = new Set<string>();
   const progressTimer = setInterval(() => {
     let completed = 0;
     for (const { file, targetPath } of downloads) {
       if (isNonEmptyFile(targetPath) && !existsSync(`${targetPath}.aria2`)) {
         completed += file.sizeBytes ?? statSync(targetPath).size;
+        if (onFileCompleted && !enqueuedFiles.has(targetPath)) {
+          enqueuedFiles.add(targetPath);
+          try { onFileCompleted(targetPath); } catch {}
+        }
       } else if (existsSync(targetPath)) {
         try { completed += statSync(targetPath).size; } catch {}
       }
@@ -1539,6 +1545,10 @@ async function downloadArchiveOrgCompressToDir(
   for (const { file, targetPath } of downloads) {
     if (!isNonEmptyFile(targetPath)) {
       throw new Error(`Archive.org file "${file.name}" missing after batch download`);
+    }
+    if (onFileCompleted && !enqueuedFiles.has(targetPath)) {
+      enqueuedFiles.add(targetPath);
+      try { onFileCompleted(targetPath); } catch {}
     }
   }
   try { unlinkSync(inputFile); } catch {}
