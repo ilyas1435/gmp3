@@ -42,7 +42,7 @@ export const DEFAULT_FFMPEG_SETTINGS = {
 
 export const MAX_NETWORK_SETTING = 16;
 export const MAX_ARIA2C_SPLITS = 16;
-export const MAX_PLAYLIST_CONCURRENCY = 7;
+export const MAX_PLAYLIST_CONCURRENCY = 16;
 export const MAX_FFMPEG_COMPRESSION_LEVEL = 9;
 export const MAX_FFMPEG_CONCURRENCY = 16;
 

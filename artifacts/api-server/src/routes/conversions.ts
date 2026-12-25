@@ -1455,8 +1455,8 @@ async function downloadArchiveOrgCompressToDir(
   if (downloads.length === 0) return false;
 
   const httpConnections = Math.max(1, networkSettings.otherHttpConnections);
-  const fileConcurrency = Math.max(1, Math.min(8, httpConnections));
-  const perFileConns = Math.max(1, Math.min(4, Math.ceil(httpConnections / fileConcurrency)));
+  const fileConcurrency = httpConnections;
+  const perFileConns = 1;
 
   // Build an aria2c input file for a single batched process.
   const inputFile = join(extractDir, ".gmp3-aria2-input.txt");

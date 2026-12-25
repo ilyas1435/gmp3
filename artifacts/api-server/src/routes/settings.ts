@@ -222,7 +222,7 @@ router.put("/settings", async (req, res) => {
   if (invalidPlaylistSetting) {
     res.status(400).json({
       error: invalidPlaylistSetting[0] === "playlistConcurrency"
-        ? "playlistConcurrency must be a whole number between 1 and 7"
+        ? "playlistConcurrency must be a whole number between 1 and 16"
         : "playlistDownloadMode must be 'all' or 'select'",
     });
     return;
