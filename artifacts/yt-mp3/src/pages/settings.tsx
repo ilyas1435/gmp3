@@ -383,7 +383,7 @@ export default function Settings() {
           </div>
         </header>
 
-        <Tabs defaultValue="connection" className="mt-1.5 text-xs" data-testid="settings-tabs">
+        <Tabs defaultValue="overview" className="mt-1.5 text-xs" data-testid="settings-tabs">
           <TabsList aria-label="Settings sections" className="grid h-auto min-h-10 w-full grid-cols-4 sm:grid-cols-7 gap-0.5 rounded-lg p-0.5">
             {SETTINGS_TABS.map((tab) => {
               const Icon = SETTINGS_TAB_ICONS[tab.value];
@@ -593,7 +593,7 @@ export default function Settings() {
 
           <TabsContent
             forceMount
-            value="summary"
+            value="overview"
             className="hidden data-[state=active]:block mt-3"
             data-testid="panel-settings-summary-tab"
           >
@@ -604,7 +604,7 @@ export default function Settings() {
 
           <TabsContent
             forceMount
-            value="advanced"
+            value="speed"
             className="hidden data-[state=active]:block mt-3"
             data-testid="panel-settings-advanced-tab"
           >
@@ -615,7 +615,7 @@ export default function Settings() {
 
           <TabsContent
             forceMount
-            value="performance"
+            value="speed"
             className="hidden data-[state=active]:block mt-3"
             data-testid="panel-settings-performance-tab"
           >
@@ -808,7 +808,7 @@ export default function Settings() {
 
           <TabsContent
             forceMount
-            value="updates"
+            value="system"
             className="hidden data-[state=active]:block mt-2"
             data-testid="panel-settings-updates"
           >
@@ -819,7 +819,7 @@ export default function Settings() {
 
           <TabsContent
             forceMount
-            value="monitoring"
+            value="system"
             className="hidden data-[state=active]:block mt-2 space-y-2"
             data-testid="panel-settings-monitoring"
           >

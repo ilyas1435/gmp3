@@ -51,7 +51,7 @@ test("settings tabs expose overview, speed, sources and system destinations", ()
 test("the updates panel is contained in its own compact settings tab", () => {
   assert.match(settingsSource, /grid-cols-4 sm:grid-cols-7/);
   assert.match(settingsSource, /aria-label=\{tab\.label\}[\s\S]*tab\.mobileLabel/);
-  assert.match(settingsSource, /<TabsContent[\s\S]*?value="updates"[\s\S]*?data-testid="panel-settings-updates"\s*>[\s\S]*?<UpdatePanel \/>[\s\S]*?<\/TabsContent>/);
+  assert.match(settingsSource, /<TabsContent[\s\S]*?value="system"[\s\S]*?data-testid="panel-settings-updates"\s*>[\s\S]*?<UpdatePanel \/>[\s\S]*?<\/TabsContent>/);
   assert.doesNotMatch(settingsSource, /<\/Tabs>\s*<div[^>]*>\s*<UpdatePanel \/>/);
 });
 
@@ -193,7 +193,7 @@ test("connection save status reports saving, success, failure and invalid values
 
 test("playlist and YouTube preferences live in Advanced settings, not the converter", () => {
   assert.match(homeSource, /useState<PlaylistDownloadMode>\("all"\)/);
-  assert.match(settingsSource, /value="advanced"[\s\S]*?data-testid="panel-settings-advanced-tab"/);
+  assert.match(settingsSource, /value="speed"[\s\S]*?data-testid="panel-settings-advanced-tab"/);
   assert.match(advancedSettingsSource, /data-testid="select-playlist-download-mode"/);
   assert.match(advancedSettingsSource, /data-testid="select-playlist-concurrency"/);
   assert.match(advancedSettingsSource, /<StorageCleanupPanel \/>/);
@@ -207,7 +207,7 @@ test("playlist and YouTube preferences live in Advanced settings, not the conver
 });
 
 test("FFmpeg CPU limits live in their own Performance tab without the removed threads control", () => {
-  assert.match(settingsSource, /value="performance"[\s\S]*?data-testid="panel-settings-performance-tab"/);
+  assert.match(settingsSource, /value="speed"[\s\S]*?data-testid="panel-settings-performance-tab"/);
   assert.match(settingsSource, /<PerformanceSettingsPanel \/>/);
   assert.doesNotMatch(performanceSettingsSource, /select-ffmpeg-threads|ffmpegThreads|Threads per conversion/);
   assert.match(performanceSettingsSource, /data-testid="select-ffmpeg-compression-level"/);
