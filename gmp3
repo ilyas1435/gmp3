@@ -23,7 +23,15 @@ ensure_pnpm() {
 command="${1:-start}"
 case "$command" in
   install|setup)
-    exec bash "$SCRIPT_DIR/scripts/cloudshell-setup.sh"
+    # Delegate environment/system setup to the cross-distro setup-server.sh.
+    # Forward flags like --skip-infra / --dry-run.
+    INFRA_ARGS=()
+    for a in "${@:2}"; do INFRA_ARGS+=("$a"); done
+    bash "$SCRIPT_DIR/scripts/setup-server.sh" "${INFRA_ARGS[@]}" || true
+    ensure_pnpm
+    pnpm install --frozen-lockfile
+    pnpm build
+    echo "Install complete. Run: source ~/.bashrc && gmp3 start"
     ;;
   start)
     ensure_pnpm

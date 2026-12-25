@@ -4,24 +4,18 @@ Paste a YouTube video, playlist, channel, or several links and get MP3 files (or
 
 ## Quick start (any Linux)
 
-Requirements: a Linux with a supported package manager (apt/dnf/pacman/zypper/apk), Node.js 20.19+ or 22.12+, and sudo/root (the installer uses it for system packages). `gmp3 install` installs ffmpeg, aria2, Python 3, unzip and curl automatically. It does not upgrade Node.js — use nvm/fnm if yours is older.
+One-liner deploy from GitHub (installs all system deps, WARP+Privoxy, edge-tts, deno, builds, and starts):
 
 ```bash
-git clone https://github.com/ilyas1435/gmp3.git
-cd gmp3
-./gmp3 install
-source ~/.bashrc
-gmp3 start
+git clone https://github.com/ilyas1435/gmp3.git && cd gmp3 && ./gmp3 install && source ~/.bashrc && gmp3 start
 ```
 
-Open the URL it prints (default `http://localhost:8080`). If `gmp3` isn't found, run `source ~/.bashrc` or use `./gmp3`.
+`./gmp3 install` delegates to `scripts/setup-server.sh` (cross-distro, environment-aware; supports `--skip-infra` and `--dry-run`), then runs `pnpm install --frozen-lockfile`, `pnpm build`, and PM2/service startup. Auto-configured dependencies: Node 22, pnpm 10.26.1, PM2, ffmpeg, yt-dlp + deno, aria2c, unzip, curl, git, python3 + edge-tts (global + project .venv), privoxy HTTP bridge on :8118, Cloudflare WARP proxy on :40000. Use `gmp3 doctor` to verify.
 
-Useful commands:
-
-- `gmp3 doctor` — check Node/pnpm/ffmpeg/aria2/Python/unzip and report problems
-- `gmp3 update` — pull the latest, refresh deps + yt-dlp, clean and rebuild
-- `gmp3 update-yt-dlp` — update only yt-dlp
-- `gmp3 version` — print the version
+```bash
+gmp3 doctor   # verify edge-tts, deno, privoxy, warp-cli, WARP routing
+gmp3 update   # pull + refresh deps + yt-dlp + rebuild
+```
 
 ## How to use
 

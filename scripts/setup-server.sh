@@ -4,7 +4,7 @@
 # or user-space fallback (Cloud Shell / containers).
 set -euo pipefail
 
-DRY_RUN=false
+SCRIPT_DIR="$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 for arg in "$@"; do
   case "$arg" in --dry-run) DRY_RUN=true ;; esac
 done
@@ -196,34 +196,19 @@ else
   fi
 fi
 
-# --- Fail2ban (only on systemd hosts) ---
-if $HAS_SYSTEMD; then
-  cat > /tmp/jail.local <<'EOF'
-[DEFAULT]
-bantime = 24h
-findtime = 10m
-maxretry = 3
-
-[sshd]
-enabled = true
-port = ssh
-logpath = %(sshd_log)s
-backend = %(sshd_backend)s
-
-[recidive]
-enabled = true
-logpath = /var/log/fail2ban.log
-banaction = %(banaction_allports)s
-bantime = 30d
-findtime = 1d
-maxretry = 2
-EOF
-  run "$SUDO cp /tmp/jail.local /etc/fail2ban/jail.local"
-  run "$SUDO systemctl enable fail2ban 2>/dev/null || true"
-  run "$SUDO systemctl restart fail2ban 2>/dev/null || true"
-else
-  log "Skipping fail2ban (no systemd / ephemeral environment)."
+# --- Python + edge-tts ---
+run "$SUDO apt-get install -y -qq python3 python3-pip python3-venv 2>/dev/null || $SUDO dnf install -y python3 python3-pip 2>/dev/null || $SUDO yum install -y python3 python3-pip 2>/dev/null || $SUDO pacman -S --noconfirm python python-pip 2>/dev/null || $SUDO apk add --no-cache python3 py3-pip 2>/dev/null || true"
+# global edge-tts
+run "python3 -m pip install --upgrade edge-tts 2>/dev/null || pip3 install --upgrade edge-tts 2>/dev/null || true"
+# project venv
+if [[ -d "$SCRIPT_DIR/../artifacts/api-server" ]]; then
+  VENV_DIR="$SCRIPT_DIR/../artifacts/api-server/.venv"
+  if [[ ! -d "$VENV_DIR" ]]; then
+    run "python3 -m venv \"$VENV_DIR\""
+  fi
+  run "\"$VENV_DIR/bin/pip\" install --upgrade edge-tts 2>/dev/null || true"
 fi
+# fail2ban removed (SSH hardening is separate from app setup)
 
 # --- Health checks ---
 log "Running health checks..."

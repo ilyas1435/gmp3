@@ -57,10 +57,21 @@ check_tool aria2c "aria2"
 check_tool python3 "Python 3"
 check_tool unzip "unzip"
 check_tool curl "curl"
+check_tool edge-tts "edge-tts"
+check_tool deno "deno"
+check_tool privoxy "privoxy"
+check_tool warp-cli "warp-cli"
 if command -v yt-dlp >/dev/null 2>&1; then
   ok "yt-dlp ($(yt-dlp --version 2>/dev/null || echo present))"
 else
   warn "yt-dlp not on PATH (the app uses its bundled binary)"
+fi
+
+# WARP routing through privoxy bridge
+if curl -sS --max-time 10 --proxy http://127.0.0.1:8118 https://www.cloudflare.com/cdn-cgi/trace 2>/dev/null | grep -qE "warp=(on|plus)"; then
+  ok "Cloudflare WARP routing via privoxy bridge (warp=on/plus)"
+else
+  warn "Cloudflare WARP not reporting warp=on/plus through 127.0.0.1:8118"
 fi
 
 if [[ "$FAILED" -eq 0 ]]; then
