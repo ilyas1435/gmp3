@@ -1244,9 +1244,10 @@ function runAria2cDownload(
     "--enable-color=false",
     "--download-result=hide",
     "--console-log-level=warn",
-    "--max-tries=5",
+    "--max-tries=8",
     "--retry-wait=2",
-    "--connect-timeout=30",
+    "--timeout=30",
+    "--connect-timeout=15",
     // Avoid aria2c's flaky async c-ares lookup under concurrent downloads.
     "--async-dns=false",
     ...(options.checksumMd5 ? [`--checksum=md5=${options.checksumMd5}`] : []),
@@ -1457,7 +1458,7 @@ async function downloadArchiveOrgCompressToDir(
 
   const httpConnections = Math.max(1, networkSettings.otherHttpConnections);
   const fileConcurrency = httpConnections;
-  const perFileConns = 1;
+  const perFileConns = Math.max(1, Math.min(4, Math.ceil(httpConnections / fileConcurrency)));
 
   // Build an aria2c input file for a single batched process.
   const inputFile = join(extractDir, ".gmp3-aria2-input.txt");
@@ -1488,14 +1489,14 @@ async function downloadArchiveOrgCompressToDir(
     "--enable-http-keep-alive=true",
     "--enable-http-pipelining=true",
     "--http-accept-gzip=true",
-    "--max-tries=5",
+    "--max-tries=8",
     "--retry-wait=2",
-    "--connect-timeout=30",
+    "--timeout=30",
+    "--connect-timeout=15",
     "--async-dns=false",
     ...(warpProxyUrl && /^https?:\/\//i.test(warpProxyUrl) ? [`--all-proxy=${warpProxyUrl}`] : []),
-    "--console-log-level=warn",
+    "--console-log-level=notice",
     "--summary-interval=0",
-    "--download-result=hide",
     "--enable-color=false",
   ];
 
@@ -1538,6 +1539,12 @@ async function downloadArchiveOrgCompressToDir(
       clearInterval(progressTimer);
       if (activeJobs.get(jobId)?.cancelled) { reject(new Error("Cancelled")); return; }
       if (code === 0) { resolve(); return; }
+      const succeeded = downloads.filter(({ targetPath }) => isNonEmptyFile(targetPath) && !existsSync(`${targetPath}.aria2`)).length;
+      if (succeeded > 0) {
+        logger.warn({ jobId, code, succeeded, total: downloads.length, stderr: stderrTail.slice(-500) }, "aria2c batch partially failed; proceeding with completed files");
+        resolve();
+        return;
+      }
       reject(new Error(`aria2c batch failed (code ${code}): ${stderrTail.slice(-200)}`));
     });
   });
