@@ -151,7 +151,7 @@ export function AdvancedSettingsPanel() {
                 disabled={!settingsQuery.data || saveMutation.isPending}
                 className={selectClass}
               >
-                {[1, 2, 3, 4, 5, 6, 7].map((count) => (
+                {Array.from({ length: 16 }, (_, i) => i + 1).map((count) => (
                   <option key={count} value={count}>{count} at a time</option>
                 ))}
               </select>
