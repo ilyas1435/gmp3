@@ -54,15 +54,10 @@ function PanelLoading() {
 }
 
 const SETTINGS_TAB_ICONS = {
-  summary: ListChecks,
-  connection: Network,
-  advanced: Settings2,
-  performance: Cpu,
-  archive: Archive,
-  cookies: Cookie,
-  security: Shield,
-  updates: RefreshCw,
-  monitoring: Activity,
+  overview: ListChecks,
+  speed: Cpu,
+  sources: Archive,
+  system: Shield,
 } satisfies Record<SettingsTab, typeof Network>;
 
 const THEME_KEY = "mp3conv-theme";
@@ -409,7 +404,7 @@ export default function Settings() {
             })}
           </TabsList>
 
-          <TabsContent value="connection" className="mt-1.5 space-y-1.5">
+          <TabsContent value="overview" className="mt-1.5 space-y-1.5">
             <section className="border-b border-border/50 pb-2 pt-0.5">
               <div className="mb-0.5 flex items-center gap-1.5 text-[9px] font-semibold uppercase tracking-[0.12em] text-primary">
                 <SlidersHorizontal className="h-3 w-3" aria-hidden="true" />
@@ -629,7 +624,7 @@ export default function Settings() {
             </Suspense>
           </TabsContent>
 
-          <TabsContent forceMount value="archive" className="hidden data-[state=active]:block mt-2 space-y-2" data-testid="panel-settings-archive">
+          <TabsContent forceMount value="sources" className="hidden data-[state=active]:block mt-2 space-y-2" data-testid="panel-settings-archive">
             <section className="space-y-1">
               <h2 className="text-base font-bold tracking-tight">Archive.org backup</h2>
               <p className="text-[11px] leading-4 text-muted-foreground">Manage the credentials used when you back up audio files.</p>
@@ -640,7 +635,7 @@ export default function Settings() {
             </Suspense>
           </TabsContent>
 
-          <TabsContent forceMount value="cookies" className="hidden data-[state=active]:block mt-2 space-y-2" data-testid="panel-settings-cookies">
+          <TabsContent forceMount value="sources" className="hidden data-[state=active]:block mt-2 space-y-2" data-testid="panel-settings-cookies">
             <section className="space-y-1">
               <h2 className="text-base font-bold tracking-tight">YouTube cookies</h2>
               <p className="text-[11px] leading-4 text-muted-foreground">Choose whether conversions use your saved cookies file.</p>
@@ -693,7 +688,7 @@ export default function Settings() {
             </Suspense>
           </TabsContent>
 
-          <TabsContent forceMount value="security" className="hidden data-[state=active]:block mt-2 space-y-2" data-testid="panel-settings-security">
+          <TabsContent forceMount value="system" className="hidden data-[state=active]:block mt-2 space-y-2" data-testid="panel-settings-security">
             <section className="space-y-1">
               <h2 className="text-base font-bold tracking-tight">Security</h2>
               <p className="text-[11px] leading-4 text-muted-foreground">

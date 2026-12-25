@@ -1,13 +1,8 @@
 export const SETTINGS_TABS = [
-  { value: "summary", label: "Summary", mobileLabel: "Summary", testId: "tab-settings-summary" },
-  { value: "connection", label: "Connection", mobileLabel: "Connect", testId: "tab-settings-connection" },
-  { value: "advanced", label: "Advanced", mobileLabel: "Advanced", testId: "tab-settings-advanced" },
-  { value: "performance", label: "Performance", mobileLabel: "Perf", testId: "tab-settings-performance" },
-  { value: "archive", label: "Archive.org", mobileLabel: "Archive", testId: "tab-settings-archive" },
-  { value: "cookies", label: "Cookies", mobileLabel: "Cookies", testId: "tab-settings-cookies" },
-  { value: "security", label: "Security", mobileLabel: "Secure", testId: "tab-settings-security" },
-  { value: "updates", label: "Updates", mobileLabel: "Updates", testId: "tab-settings-updates" },
-  { value: "monitoring", label: "Monitoring", mobileLabel: "Monitor", testId: "tab-settings-monitoring" },
+  { value: "overview", label: "Overview & General", mobileLabel: "Overview", testId: "tab-settings-overview" },
+  { value: "speed", label: "Speed & Concurrency", mobileLabel: "Speed", testId: "tab-settings-speed" },
+  { value: "sources", label: "Sources & Proxy", mobileLabel: "Sources", testId: "tab-settings-sources" },
+  { value: "system", label: "System & Updates", mobileLabel: "System", testId: "tab-settings-system" },
 ] as const;
 
 export type SettingsTab = (typeof SETTINGS_TABS)[number]["value"];

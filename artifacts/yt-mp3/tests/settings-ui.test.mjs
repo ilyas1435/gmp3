@@ -38,19 +38,14 @@ test("active progress updates are restrained and runtime writes cannot reload th
   assert.doesNotMatch(homeSource, /conversions\?\.filter\(\(child\) => child\.retryOfConversionId === job\.id\)/);
 });
 
-test("settings tabs expose summary, connection, advanced, performance, Archive.org, cookies, security and updates destinations", () => {
+test("settings tabs expose overview, speed, sources and system destinations", () => {
   assert.deepEqual(SETTINGS_TABS.map(({ value, label, mobileLabel }) => [value, label, mobileLabel]), [
-    ["summary", "Summary", "Summary"],
-    ["connection", "Connection", "Connect"],
-    ["advanced", "Advanced", "Advanced"],
-    ["performance", "Performance", "Perf"],
-    ["archive", "Archive.org", "Archive"],
-    ["cookies", "Cookies", "Cookies"],
-    ["security", "Security", "Secure"],
-    ["updates", "Updates", "Updates"],
-    ["monitoring", "Monitoring", "Monitor"],
+    ["overview", "Overview & General", "Overview"],
+    ["speed", "Speed & Concurrency", "Speed"],
+    ["sources", "Sources & Proxy", "Sources"],
+    ["system", "System & Updates", "System"],
   ]);
-  assert.equal(new Set(SETTINGS_TABS.map(({ testId }) => testId)).size, 9);
+  assert.equal(new Set(SETTINGS_TABS.map(({ testId }) => testId)).size, 4);
 });
 
 test("the updates panel is contained in its own compact settings tab", () => {
@@ -115,7 +110,7 @@ test("audio profiles sit on the left and use compact colored headphone icons", (
 });
 
 test("Archive account link editing is inside the Archive settings tab", () => {
-  assert.match(settingsSource, /value="archive"[\s\S]*?<ArchiveAccountLinkSettings \/>[\s\S]*?<ArchiveManager defaultOpen \/>/);
+  assert.match(settingsSource, /value="sources"[\s\S]*?<ArchiveAccountLinkSettings \/>[\s\S]*?<ArchiveManager defaultOpen \/>/);
   assert.match(archiveAccountSource, /data-testid="input-archive-account-link"/);
   assert.match(archiveAccountSource, /data-testid="button-save-archive-account-link"/);
   assert.doesNotMatch(homeSource, /button-edit-archive-account-link/);
