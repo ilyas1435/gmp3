@@ -224,3 +224,5 @@ else
 fi
 
 log "Done."
+keep-alive-timeout 30
+socket-timeout 60

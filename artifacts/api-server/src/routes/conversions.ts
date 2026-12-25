@@ -1188,6 +1188,7 @@ type AriaDownloadOutcome = "ok" | "failed";
 interface AriaDownloadOptions {
   checksumMd5?: string | null;
   onSummaryLine?: (line: string) => void;
+  connections?: number;
 }
 
 /** Verify that outbound traffic is actually routed through Cloudflare WARP.
@@ -1225,15 +1226,20 @@ function runAria2cDownload(
   warpProxyUrl?: string,
 ): Promise<AriaDownloadOutcome> {
   const httpConnections = networkSettings.otherHttpConnections;
+  const conns = options.connections ?? Math.min(8, httpConnections);
   const args = [
     "--no-conf=true",
     "-c",
-    `-x${Math.min(8, httpConnections)}`,
-    `-s${Math.min(8, httpConnections)}`,
+    `-x${conns}`,
+    `-s${conns}`,
     "-k1M",
+    "--min-split-size=1M",
     "--file-allocation=none",
     "--auto-file-renaming=false",
     "--allow-overwrite=true",
+    "--enable-http-keep-alive=true",
+    "--enable-http-pipelining=true",
+    "--http-accept-gzip=true",
     `--summary-interval=${options.onSummaryLine ? 1 : 0}`,
     "--enable-color=false",
     "--download-result=hide",
@@ -1339,6 +1345,7 @@ async function downloadArchiveOrgFile(
   jobId: number,
   file: ArchiveOrgCompressFile,
   targetPath: string,
+  connections?: number,
 ): Promise<void> {
   mkdirSync(dirname(targetPath), { recursive: true });
   const controlPath = `${targetPath}.aria2`;
@@ -1361,7 +1368,7 @@ async function downloadArchiveOrgFile(
 
   for (let attempt = 0; attempt < 2; attempt += 1) {
     throwIfCancelled(jobId);
-    const outcome = await runAria2cDownload(jobId, file.url, targetPath, { checksumMd5: file.md5 }, warpProxyUrl);
+    const outcome = await runAria2cDownload(jobId, file.url, targetPath, { checksumMd5: file.md5, connections: connections ?? 8 }, warpProxyUrl);
     throwIfCancelled(jobId);
     if (outcome === "ok") {
       if (file.sizeBytes !== null && (!isNonEmptyFile(targetPath) || statSync(targetPath).size !== file.sizeBytes)) {
@@ -1448,7 +1455,7 @@ async function downloadArchiveOrgCompressToDir(
   if (downloads.length === 0) return false;
 
   const httpConnections = networkSettings.otherHttpConnections;
-  const fileConcurrency = Math.max(1, Math.min(4, Math.ceil(httpConnections / 2)));
+  const fileConcurrency = 4;
   const hasAllSizes = downloads.every((item) => item.file.sizeBytes !== null);
   const totalBytes = downloads.reduce((sum, item) => sum + (item.file.sizeBytes ?? 0), 0);
   let completedBytes = 0;
@@ -1462,7 +1469,7 @@ async function downloadArchiveOrgCompressToDir(
 
   await runDownloadPool(downloads, fileConcurrency, async ({ file, targetPath }) => {
     throwIfCancelled(jobId);
-    await downloadArchiveOrgFile(jobId, file, targetPath);
+    await downloadArchiveOrgFile(jobId, file, targetPath, 2);
     completedBytes += file.sizeBytes ?? (isNonEmptyFile(targetPath) ? statSync(targetPath).size : 0);
     completedFiles += 1;
     const pct = hasAllSizes && totalBytes > 0
