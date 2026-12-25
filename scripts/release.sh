@@ -33,11 +33,17 @@ node -e "const fs=require('fs');const p=JSON.parse(fs.readFileSync('package.json
 echo "== [release] build =="
 pnpm build
 
-echo "== [release] pm2 restart (if exists) =="
+echo "== [release] pm2 restart gmp3 (by name, never 'all') =="
 if command -v pm2 >/dev/null 2>&1 && pm2 describe gmp3 >/dev/null 2>&1; then
-  pm2 restart ecosystem.config.cjs --update-env >/dev/null 2>&1 && echo "pm2 restarted" || echo "pm2 restart skipped (not running)"
+  pm2 restart gmp3 --update-env >/dev/null 2>&1 && echo "pm2 gmp3 restarted" || echo "pm2 restart skipped (not running)"
+  sleep 2
+  LIVE=$(curl -sS http://127.0.0.1:8080/ 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1)
+  echo "Live version reported: $LIVE (expected $NEW)"
+  if [[ "$LIVE" != "$NEW" ]]; then
+    echo "WARNING: live version mismatch" >&2
+  fi
 else
-  echo "pm2 not available or app not managed — skipping restart"
+  echo "pm2 not available or gmp3 app not managed — skipping restart"
 fi
 
 echo "== [release] git commit + push =="

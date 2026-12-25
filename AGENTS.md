@@ -34,3 +34,11 @@
 ## Repo conventions worth preserving
 - Prefer workspace `catalog:` versions and existing package boundaries; add shared API contracts in `lib/api-zod` / `lib/api-spec` rather than duplicating shapes ad hoc.
 - There are no `.github` workflows or Cursor/Copilot instruction files in this repo; this file is the local agent instruction source.
+
+## Mandatory Post-Change Deployment Checklist (every update)
+
+After any code change, before reporting completion:
+1. Bump `VERSION` and root `package.json` version together (use `pnpm release <patch|minor|major>` or `./scripts/release.sh`).
+2. Run `pnpm typecheck` and `pnpm build` — both must pass.
+3. Restart PM2: `pm2 restart gmp3 --update-env` (NEVER `pm2 restart all` — it kills the OpenCode web service), then `pm2 save`.
+4. Verify live deployment: `curl -s http://127.0.0.1:8080/ | grep -o '2\.0\.[0-9]*'` (or check `/api/healthz` + frontend header) must report the new version. Do not claim done until the live server reports the new version.
