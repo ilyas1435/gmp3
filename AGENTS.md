@@ -1,5 +1,7 @@
 # AGENTS.md
 
+**Version: 2.0.2** — keep `VERSION` and root `package.json` version in sync (bumped together via `pnpm release`).
+
 ## What this repo is
 - Small pnpm workspace (see `pnpm-workspace.yaml`) for **mp3Coffee/gmp3**: a personal YouTube/audio-to-MP3 web app aimed at Google Cloud Shell.
 - Main pieces: `artifacts/api-server` (Express API, JSON-file state, download/convert/archive logic), `artifacts/yt-mp3` (React/Vite UI), `lib/api-zod` (shared Zod schemas/types), `lib/api-client-react` (React Query client helpers), `lib/api-spec/openapi.yaml`.
@@ -13,7 +15,8 @@
 - PM2: after `pnpm build`, `pm2 start ecosystem.config.cjs` runs the single API process (cwd must be `artifacts/api-server`) serving both UI and API.
 - Build: `pnpm build` (builds `@workspace/yt-mp3` then `@workspace/api-server`).
 - Typecheck: `pnpm typecheck` (runs root `tsc --build` for libs, then api-server and yt-mp3 typechecks).
-- Update (main/origin-ilyas1435/gmp3 only, clean tree required): `./gmp3 update` / `pnpm update:cloudshell`.
+- Update (main/origin-ilyas1435/gmp3 only, clean tree required): `./gmp3 update` / `pnpm update:cloudshell` — pulls latest, refreshes deps + yt-dlp, cleans and rebuilds. Aborts if the tree has uncommitted changes.
+- Release (always bump → build → pm2 restart → commit → push): `pnpm release <patch|minor|major>` (`./scripts/release.sh <patch|minor|major>`). Bumps `VERSION` + `package.json` in sync, runs `pnpm typecheck` + `pnpm build`, restarts pm2 app `gmp3` if managed, then commits and pushes to `origin main`.
 - Clean generated artifacts only: `pnpm clean:generated` (removes `dist/` and `*.tsbuildinfo`; keeps runtime data, `node_modules`, pnpm store, cookies, credentials, yt-dlp).
 
 ## Tests / focused verification
