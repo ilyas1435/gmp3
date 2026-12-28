@@ -79,7 +79,7 @@ export function recommendSettings(machine: MachineInfo): RecommendedSettings {
     notes.push(`FFmpeg concurrency is RAM-limited to ${ffmpegConcurrency} (about ${CONVERSION_RAM_MB} MB per conversion).`);
   }
   if (playlistConcurrency >= MAX_PLAYLIST_CONCURRENCY) {
-    notes.push("Playlist concurrency is at the safe maximum of 7 to avoid YouTube throttling.");
+    notes.push("Playlist concurrency is at the safe maximum of 16 to avoid YouTube throttling.");
   } else if (byRamTracks < byCores) {
     notes.push(`Playlist concurrency is RAM-limited to ${playlistConcurrency} (about ${TRACK_RAM_MB} MB per download).`);
   }

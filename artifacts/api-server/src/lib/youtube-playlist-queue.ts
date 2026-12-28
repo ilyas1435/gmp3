@@ -1,3 +1,5 @@
+import { MAX_PLAYLIST_CONCURRENCY } from "./download-settings";
+
 type QueueTask<T> = () => Promise<T>;
 
 interface QueueEntry {
@@ -22,8 +24,8 @@ export class YouTubePlaylistQueue {
   }
 
   setConcurrency(value: number): void {
-    if (!Number.isInteger(value) || value < 1 || value > 7) {
-      throw new RangeError("Playlist concurrency must be a whole number between 1 and 7.");
+    if (!Number.isInteger(value) || value < 1 || value > MAX_PLAYLIST_CONCURRENCY) {
+      throw new RangeError(`Playlist concurrency must be a whole number between 1 and ${MAX_PLAYLIST_CONCURRENCY}.`);
     }
     this.concurrency = value;
     this.drain();

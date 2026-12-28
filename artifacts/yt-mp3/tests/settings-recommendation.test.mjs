@@ -5,7 +5,7 @@ import { recommendSettings } from "../src/lib/settings-recommendation.ts";
 test("16-core / 12 GB host recommendation maximizes CPU and RAM safely", () => {
   const { values, rationale, notes } = recommendSettings({ cpuCount: 16, totalMemoryMB: 11951 });
   assert.equal(values.ffmpegConcurrency, 16);
-  assert.equal(values.playlistConcurrency, 7);
+  assert.equal(values.playlistConcurrency, 16);
   assert.equal(values.ffmpegCompressionLevel, 9);
   assert.equal(values.ffmpegLowCpuMode, false);
   assert.equal(values.aria2cEnabled, true);
@@ -68,7 +68,7 @@ test("missing or invalid machine values fall back safely", () => {
     assert.equal(Number.isFinite(values.ffmpegConcurrency), true);
     assert.equal(Number.isFinite(values.playlistConcurrency), true);
     assert.ok(values.ffmpegConcurrency >= 1 && values.ffmpegConcurrency <= 16);
-    assert.ok(values.playlistConcurrency >= 1 && values.playlistConcurrency <= 7);
+    assert.ok(values.playlistConcurrency >= 1 && values.playlistConcurrency <= 16);
     assert.equal(values.ffmpegCompressionLevel, 9);
     assert.equal("ffmpegThreads" in values, false);
     assert.doesNotMatch(rationale, /NaN|undefined/);
@@ -80,7 +80,7 @@ test("recommendations stay within API limits for varied machines", () => {
     for (const ramMB of [512, 1024, 2048, 3000, 4096, 8192, 11951, 65536]) {
       const { values } = recommendSettings({ cpuCount: cores, totalMemoryMB: ramMB });
       assert.ok(Number.isInteger(values.ffmpegConcurrency) && values.ffmpegConcurrency >= 1 && values.ffmpegConcurrency <= 16);
-      assert.ok(Number.isInteger(values.playlistConcurrency) && values.playlistConcurrency >= 1 && values.playlistConcurrency <= 7);
+      assert.ok(Number.isInteger(values.playlistConcurrency) && values.playlistConcurrency >= 1 && values.playlistConcurrency <= 16);
       assert.ok(Number.isInteger(values.ffmpegCompressionLevel) && values.ffmpegCompressionLevel >= 0 && values.ffmpegCompressionLevel <= 9);
       assert.ok(Number.isInteger(values.aria2cSplits) && values.aria2cSplits >= 1 && values.aria2cSplits <= 16);
       for (const key of ["youtubeFragmentConcurrency", "otherFragmentConcurrency", "otherHttpConnections"]) {

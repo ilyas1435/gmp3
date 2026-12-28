@@ -202,7 +202,7 @@ export interface Settings {
   playlistDownloadMode: SettingsPlaylistDownloadMode;
   /**
    * @minimum 1
-   * @maximum 7
+   * @maximum 16
    */
   playlistConcurrency: number;
   archiveUploadMode: SettingsArchiveUploadMode;
@@ -353,7 +353,7 @@ export interface SettingsUpdate {
   playlistDownloadMode?: SettingsUpdatePlaylistDownloadMode;
   /**
    * @minimum 1
-   * @maximum 7
+   * @maximum 16
    */
   playlistConcurrency?: number;
   archiveUploadMode?: SettingsUpdateArchiveUploadMode;

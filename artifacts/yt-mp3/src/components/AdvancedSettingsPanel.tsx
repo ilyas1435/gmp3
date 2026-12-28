@@ -14,7 +14,7 @@ type SettingsSnapshot = NonNullable<ReturnType<typeof useSettings>["data"]>;
 const DEFAULT_VALUES: AdvancedSettingsValues = {
   downloadServer: "best",
   playlistDownloadMode: "all",
-  playlistConcurrency: 2,
+  playlistConcurrency: 7,
 };
 
 function getAdvancedValues(settings: SettingsSnapshot): AdvancedSettingsValues {
@@ -22,7 +22,7 @@ function getAdvancedValues(settings: SettingsSnapshot): AdvancedSettingsValues {
     // Older saved client-specific choices now use yt-dlp's automatic defaults.
     downloadServer: "best",
     playlistDownloadMode: settings.playlistDownloadMode ?? "all",
-    playlistConcurrency: settings.playlistConcurrency ?? 2,
+    playlistConcurrency: settings.playlistConcurrency ?? 7,
   };
 }
 
