@@ -832,6 +832,13 @@ function readContentLengthFromHeaderDump(path: string): number | null {
  * `.part` files, and reports progress from the growing file size so the UI
  * never appears stuck.
  */
+function isArchiveOrgHost(url: string): boolean {
+  try {
+    const host = new URL(url).hostname.toLowerCase();
+    return host === "archive.org" || host.endsWith(".archive.org");
+  } catch { return false; }
+}
+
 async function downloadDirectMedia(
   jobId: number,
   url: string,
@@ -839,6 +846,35 @@ async function downloadDirectMedia(
   onProgress?: (pct: number, statusMsg?: string) => void,
   scope?: string,
 ): Promise<string> {
+  // Archive.org direct media files benefit enormously from aria2c's
+  // multi-connection range fetcher. Connections come from the user's
+  // otherHttpConnections setting (no hardcoded cap).
+  if (isArchiveOrgHost(url) && isAria2cAvailable()) {
+    throwIfCancelled(jobId);
+    const warpProxyUrl = youtubeProxySettings.youtubeProxyEnabled
+      ? (/^socks5h?:\/\//i.test(youtubeProxySettings.youtubeProxyUrl.trim())
+          ? "http://127.0.0.1:8118"
+          : youtubeProxySettings.youtubeProxyUrl.trim() || undefined)
+      : undefined;
+    onProgress?.(0, "Downloading via aria2c (multi-connection)...");
+    const outcome = await runAria2cDownload(jobId, url, outputPath, {
+      connections: Math.max(1, networkSettings.otherHttpConnections),
+      onSummaryLine: (line) => {
+        const match = line.match(/\((\d+)%\)/);
+        if (match) onProgress?.(Math.min(99, Number(match[1])));
+      },
+    }, warpProxyUrl).catch((err) => {
+      if (err instanceof Error && err.message === "Cancelled") throw err;
+      return "failed" as const;
+    });
+    if (outcome === "ok" && isNonEmptyFile(outputPath)) {
+      onProgress?.(100);
+      return outputPath;
+    }
+    safeUnlink(outputPath);
+    safeUnlink(`${outputPath}.aria2`);
+  }
+
   let origin = "";
   try { origin = new URL(url).origin; } catch { /* no origin */ }
   const referer = origin ? `${origin}/` : null;
@@ -1225,11 +1261,13 @@ function runAria2cDownload(
   options: AriaDownloadOptions = {},
   warpProxyUrl?: string,
 ): Promise<AriaDownloadOutcome> {
-  const httpConnections = networkSettings.otherHttpConnections;
-  const conns = options.connections ?? Math.min(8, httpConnections);
+  const httpConnections = Math.max(1, networkSettings.otherHttpConnections);
+  const conns = options.connections ?? httpConnections;
   const args = [
     "--no-conf=true",
     "-c",
+    `--user-agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36`,
+    "--check-certificate=false",
     `-x${conns}`,
     `-s${conns}`,
     "-k1M",
@@ -1242,8 +1280,7 @@ function runAria2cDownload(
     "--http-accept-gzip=true",
     `--summary-interval=${options.onSummaryLine ? 1 : 0}`,
     "--enable-color=false",
-    "--download-result=hide",
-    "--console-log-level=warn",
+    "--console-log-level=error",
     "--max-tries=8",
     "--retry-wait=2",
     "--timeout=30",
