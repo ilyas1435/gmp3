@@ -169,18 +169,11 @@ export default function Home() {
     setSettingsHydrated(true);
   }, [settingsLoaded, dbSettings]);
 
-  // Keep the local TTS mode in sync with the server value so a change made in
-  // Settings → Performance is reflected here (and vice versa). Depend on the
-  // scalar server value so unrelated settings refetches (e.g. saving an audio
-  // profile) never clobber an in-flight local TTS change.
+  // Local TTS mode is hydrated once above and then persisted on change. Do not
+  // continuously mirror the server value here: a stale/older response can
+  // otherwise flip the select back to "off" while the save is in flight.
   const serverTtsTitleMode = dbSettings?.ttsTitleMode as
     | "off" | "per-file" | "playlist-only" | "playlist-and-files" | undefined;
-  useEffect(() => {
-    if (!serverTtsTitleMode) return;
-    // Never overwrite a local TTS choice that is still debouncing/saving.
-    if (ttsTitleSaveTimer.current || pendingTtsTitleMode.current) return;
-    setTtsTitleMode((current) => (current === serverTtsTitleMode ? current : serverTtsTitleMode));
-  }, [serverTtsTitleMode]);
 
   // Persist audio settings to DB on change (after initial hydration)
   useEffect(() => {

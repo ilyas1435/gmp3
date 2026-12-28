@@ -139,11 +139,17 @@ export function PerformanceSettingsPanel() {
   const handleSubmit = (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!settingsQuery.data || !isValid || !hasChanges || saveMutation.isPending) return;
-    const submitted = { ...values, youtubeProxyUrl: values.youtubeProxyUrl.trim() } as SettingsUpdate & { ttsTitleMode: PerformanceValues["ttsTitleMode"] };
+    const submitted: Record<string, unknown> = { ...values, youtubeProxyUrl: values.youtubeProxyUrl.trim() };
+    // Only send TTS fields when actually edited here so an older panel state
+    // cannot overwrite a newer TTS choice saved from the home page.
+    if (savedValues) {
+      if (values.ttsTitleMode === savedValues.ttsTitleMode) delete submitted.ttsTitleMode;
+      if (values.ttsVoice === savedValues.ttsVoice) delete submitted.ttsVoice;
+    }
     setSaveError("");
     setSavedMessage(false);
     saveMutation.mutate(
-      { data: submitted },
+      { data: submitted as unknown as SettingsUpdate & { ttsTitleMode: PerformanceValues["ttsTitleMode"] } },
       {
         onSuccess: (settings) => {
           const next = getPerformanceValues(settings);
