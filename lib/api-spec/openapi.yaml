@@ -613,7 +613,7 @@ components:
         playlistConcurrency:
           type: integer
           minimum: 1
-          maximum: 7
+          maximum: 16
           default: 7
         archiveUploadMode:
           type: string
@@ -702,7 +702,7 @@ components:
         playlistConcurrency:
           type: integer
           minimum: 1
-          maximum: 7
+          maximum: 16
         archiveUploadMode:
           type: string
           enum: [normal, playlist]

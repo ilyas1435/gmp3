@@ -148,7 +148,7 @@ export const getSettingsResponseOtherHttpConnectionsMax = 16;
 
 export const getSettingsResponsePlaylistDownloadModeDefault = `all`;
 export const getSettingsResponsePlaylistConcurrencyDefault = 2;
-export const getSettingsResponsePlaylistConcurrencyMax = 7;
+export const getSettingsResponsePlaylistConcurrencyMax = 16;
 
 export const getSettingsResponseArchiveUploadModeDefault = `normal`;
 
@@ -369,7 +369,7 @@ export const updateSettingsBodyOtherFragmentConcurrencyMax = 16;
 
 export const updateSettingsBodyOtherHttpConnectionsMax = 16;
 
-export const updateSettingsBodyPlaylistConcurrencyMax = 7;
+export const updateSettingsBodyPlaylistConcurrencyMax = 16;
 
 export const UpdateSettingsBody = zod.object({
   bitrate: zod
@@ -558,7 +558,7 @@ export const updateSettingsResponseOtherHttpConnectionsMax = 16;
 
 export const updateSettingsResponsePlaylistDownloadModeDefault = `all`;
 export const updateSettingsResponsePlaylistConcurrencyDefault = 2;
-export const updateSettingsResponsePlaylistConcurrencyMax = 7;
+export const updateSettingsResponsePlaylistConcurrencyMax = 16;
 
 export const updateSettingsResponseArchiveUploadModeDefault = `normal`;
 
