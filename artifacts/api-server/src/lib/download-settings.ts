@@ -212,8 +212,10 @@ export function readTtsSettings(values: Record<string, unknown>): TtsSettings {
 
 export function getSiteDownloadTuning(isYoutube: boolean, settings: NetworkSettings) {
   return {
+    // Non-YouTube sites expose a single visible connection setting; keep the
+    // legacy otherFragmentConcurrency key readable but derive it here.
     fragmentConcurrency: isYoutube
       ? settings.youtubeFragmentConcurrency
-      : settings.otherFragmentConcurrency,
+      : settings.otherHttpConnections,
   };
 }

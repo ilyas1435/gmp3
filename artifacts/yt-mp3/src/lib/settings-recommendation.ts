@@ -58,7 +58,6 @@ export function recommendSettings(machine: MachineInfo): RecommendedSettings {
     ffmpegConcurrency,
     ffmpegLowCpuMode,
     youtubeFragmentConcurrency: perDownload,
-    otherFragmentConcurrency: perDownload,
     otherHttpConnections: perDownload,
     playlistConcurrency,
     aria2cEnabled,
@@ -71,15 +70,14 @@ export function recommendSettings(machine: MachineInfo): RecommendedSettings {
   const rationale = `${cores} CPU core(s) and ${ramGB.toFixed(1)} GB RAM → ${playlistConcurrency} parallel playlist downloads, ${ffmpegConcurrency} concurrent MP3 conversions (${conversionBudget}; libmp3lame is single-threaded), compression level ${ffmpegCompressionLevel} (fastest), Low-CPU mode ${ffmpegLowCpuMode ? "on" : "off"}.`;
 
   const notes: string[] = [];
-  if (aria2cEnabled) notes.push("aria2c on with 4 splits — the useful maximum; more adds no speed and raises 403 risk.");
-  else notes.push("aria2c left off (low CPU/RAM or to avoid 403s); native yt-dlp is safest.");
+  notes.push("aria2c left off by default; native yt-dlp is safest for YouTube.");
   if (ffmpegLowCpuMode) notes.push("Low-CPU FFmpeg mode enabled for this host.");
   else notes.push("MP3 encoding (libmp3lame) is single-threaded; concurrent conversion processes are the real CPU parallelism, so the limit scales up to 16.");
   if (ffmpegConcurrency < byCores) {
     notes.push(`FFmpeg concurrency is RAM-limited to ${ffmpegConcurrency} (about ${CONVERSION_RAM_MB} MB per conversion).`);
   }
   if (playlistConcurrency >= MAX_PLAYLIST_CONCURRENCY) {
-    notes.push("Playlist concurrency is at the safe maximum of 16 to avoid YouTube throttling.");
+    notes.push("Playlist concurrency is at the maximum of 16; lower it if YouTube throttles.");
   } else if (byRamTracks < byCores) {
     notes.push(`Playlist concurrency is RAM-limited to ${playlistConcurrency} (about ${TRACK_RAM_MB} MB per download).`);
   }

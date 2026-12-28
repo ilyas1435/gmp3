@@ -8,10 +8,10 @@ test("16-core / 12 GB host recommendation maximizes CPU and RAM safely", () => {
   assert.equal(values.playlistConcurrency, 16);
   assert.equal(values.ffmpegCompressionLevel, 9);
   assert.equal(values.ffmpegLowCpuMode, false);
-  assert.equal(values.aria2cEnabled, true);
+  assert.equal(values.aria2cEnabled, false);
   assert.equal(values.aria2cSplits, 4);
   assert.equal(values.youtubeFragmentConcurrency, 6);
-  assert.equal(values.otherFragmentConcurrency, 6);
+  assert.equal("otherFragmentConcurrency" in values, false);
   assert.equal(values.otherHttpConnections, 6);
   assert.equal("ffmpegThreads" in values, false);
   assert.match(rationale, /16 CPU core\(s\)/);
@@ -27,7 +27,7 @@ test("RAM limits concurrent conversions while playlist concurrency stays at the 
   assert.equal(values.ffmpegConcurrency, 6);
   assert.equal(values.playlistConcurrency, 7);
   assert.equal(values.ffmpegLowCpuMode, false);
-  assert.equal(values.aria2cEnabled, true);
+  assert.equal(values.aria2cEnabled, false);
   assert.equal(notes.some((note) => /RAM-limited/i.test(note)), true);
 });
 
@@ -37,10 +37,10 @@ test("two-core / 2 GB host stays low-CPU with limited parallelism", () => {
   assert.equal(values.playlistConcurrency, 2);
   assert.equal(values.ffmpegCompressionLevel, 9);
   assert.equal(values.ffmpegLowCpuMode, true);
-  assert.equal(values.aria2cEnabled, true);
+  assert.equal(values.aria2cEnabled, false);
   assert.equal(values.aria2cSplits, 4);
   assert.equal(values.youtubeFragmentConcurrency, 4);
-  assert.equal(values.otherFragmentConcurrency, 4);
+  assert.equal("otherFragmentConcurrency" in values, false);
   assert.equal(values.otherHttpConnections, 4);
   assert.equal("ffmpegThreads" in values, false);
 });
@@ -83,7 +83,8 @@ test("recommendations stay within API limits for varied machines", () => {
       assert.ok(Number.isInteger(values.playlistConcurrency) && values.playlistConcurrency >= 1 && values.playlistConcurrency <= 16);
       assert.ok(Number.isInteger(values.ffmpegCompressionLevel) && values.ffmpegCompressionLevel >= 0 && values.ffmpegCompressionLevel <= 9);
       assert.ok(Number.isInteger(values.aria2cSplits) && values.aria2cSplits >= 1 && values.aria2cSplits <= 16);
-      for (const key of ["youtubeFragmentConcurrency", "otherFragmentConcurrency", "otherHttpConnections"]) {
+      assert.equal("otherFragmentConcurrency" in values, false);
+      for (const key of ["youtubeFragmentConcurrency", "otherHttpConnections"]) {
         assert.ok(Number.isInteger(values[key]) && values[key] >= 1 && values[key] <= 16);
       }
       assert.equal(typeof values.ffmpegLowCpuMode, "boolean");

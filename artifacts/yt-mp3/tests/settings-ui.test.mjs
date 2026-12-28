@@ -10,6 +10,7 @@ import {
 const settingsSource = await readFile(new URL("../src/pages/settings.tsx", import.meta.url), "utf8");
 const advancedSettingsSource = await readFile(new URL("../src/components/AdvancedSettingsPanel.tsx", import.meta.url), "utf8");
 const performanceSettingsSource = await readFile(new URL("../src/components/PerformanceSettingsPanel.tsx", import.meta.url), "utf8");
+const networkSettingsSource = await readFile(new URL("../src/components/NetworkSettingsPanel.tsx", import.meta.url), "utf8");
 const updatePanelSource = await readFile(new URL("../src/components/UpdatePanel.tsx", import.meta.url), "utf8");
 const profilePickerSource = await readFile(new URL("../src/components/AudioProfilePicker.tsx", import.meta.url), "utf8");
 const profileActionsSource = await readFile(new URL("../src/components/AudioProfileActions.tsx", import.meta.url), "utf8");
@@ -38,21 +39,23 @@ test("active progress updates are restrained and runtime writes cannot reload th
   assert.doesNotMatch(homeSource, /conversions\?\.filter\(\(child\) => child\.retryOfConversionId === job\.id\)/);
 });
 
-test("settings tabs expose overview, speed, sources and system destinations", () => {
+test("settings tabs expose general, network, conversion and archive-system destinations", () => {
   assert.deepEqual(SETTINGS_TABS.map(({ value, label, mobileLabel }) => [value, label, mobileLabel]), [
-    ["overview", "Overview & General", "Overview"],
-    ["speed", "Speed & Concurrency", "Speed"],
-    ["sources", "Sources & Proxy", "Sources"],
-    ["system", "System & Updates", "System"],
+    ["general", "General", "General"],
+    ["network", "Network", "Network"],
+    ["conversion", "Conversion", "Convert"],
+    ["archive-system", "Archive & System", "System"],
   ]);
   assert.equal(new Set(SETTINGS_TABS.map(({ testId }) => testId)).size, 4);
 });
 
-test("the updates panel is contained in its own compact settings tab", () => {
-  assert.match(settingsSource, /grid-cols-4 sm:grid-cols-7/);
+test("updates and monitoring are collapsed sections inside Archive & System", () => {
+  assert.match(settingsSource, /grid h-auto min-h-10 w-full grid-cols-4/);
   assert.match(settingsSource, /aria-label=\{tab\.label\}[\s\S]*tab\.mobileLabel/);
-  assert.match(settingsSource, /<TabsContent[\s\S]*?value="system"[\s\S]*?data-testid="panel-settings-updates"\s*>[\s\S]*?<UpdatePanel \/>[\s\S]*?<\/TabsContent>/);
-  assert.doesNotMatch(settingsSource, /<\/Tabs>\s*<div[^>]*>\s*<UpdatePanel \/>/);
+  assert.match(settingsSource, /value="archive-system"[\s\S]*?data-testid="panel-settings-updates"[\s\S]*?<UpdatePanel \/>/);
+  assert.match(settingsSource, /data-testid="panel-settings-monitoring"[\s\S]*?<MonitoringPanel \/>/);
+  assert.equal((settingsSource.match(/value="general"/g) ?? []).length, 1);
+  assert.equal((settingsSource.match(/value="archive-system"/g) ?? []).length, 1);
 });
 
 test("manual version checks, errors and command copying remain available", () => {
@@ -85,9 +88,9 @@ test("audio language is placed beside speed in the responsive advanced grid", ()
 
 test("settings and update cards use compact sizing and wrap long errors", () => {
   assert.match(settingsSource, /mx-auto max-w-3xl/);
-  assert.match(settingsSource, /text-\[10px\] leading-3\.5/);
+  assert.match(settingsSource, /text-\[10px\]/);
   assert.match(settingsSource, /\[overflow-wrap:anywhere\]/);
-  assert.match(settingsSource, /h-7 w-12 rounded-md/);
+  assert.match(networkSettingsSource, /h-9 w-16 rounded-md/);
   assert.match(updatePanelSource, /min-w-0 w-full rounded-lg/);
   assert.match(updatePanelSource, /break-words \[overflow-wrap:anywhere\]/);
   assert.match(updatePanelSource, /Installed: \{current\}/);
@@ -109,8 +112,8 @@ test("audio profiles sit on the left and use compact colored headphone icons", (
   assert.match(homeSource, /button-toggle-advanced-settings/);
 });
 
-test("Archive account link editing is inside the Archive settings tab", () => {
-  assert.match(settingsSource, /value="sources"[\s\S]*?<ArchiveAccountLinkSettings \/>[\s\S]*?<ArchiveManager defaultOpen \/>/);
+test("Archive account link editing is inside the Archive & System tab", () => {
+  assert.match(settingsSource, /value="archive-system"[\s\S]*?<ArchiveAccountLinkSettings \/>[\s\S]*?<ArchiveManager defaultOpen \/>/);
   assert.match(archiveAccountSource, /data-testid="input-archive-account-link"/);
   assert.match(archiveAccountSource, /data-testid="button-save-archive-account-link"/);
   assert.doesNotMatch(homeSource, /button-edit-archive-account-link/);
@@ -193,7 +196,7 @@ test("connection save status reports saving, success, failure and invalid values
 
 test("playlist and YouTube preferences live in Advanced settings, not the converter", () => {
   assert.match(homeSource, /useState<PlaylistDownloadMode>\("all"\)/);
-  assert.match(settingsSource, /value="speed"[\s\S]*?data-testid="panel-settings-advanced-tab"/);
+  assert.match(settingsSource, /value="general"[\s\S]*?<AdvancedSettingsPanel \/>/);
   assert.match(advancedSettingsSource, /data-testid="select-playlist-download-mode"/);
   assert.match(advancedSettingsSource, /data-testid="select-playlist-concurrency"/);
   assert.match(advancedSettingsSource, /<StorageCleanupPanel \/>/);
@@ -207,7 +210,7 @@ test("playlist and YouTube preferences live in Advanced settings, not the conver
 });
 
 test("FFmpeg CPU limits live in their own Performance tab without the removed threads control", () => {
-  assert.match(settingsSource, /value="speed"[\s\S]*?data-testid="panel-settings-performance-tab"/);
+  assert.match(settingsSource, /value="conversion"[\s\S]*?data-testid="panel-settings-conversion"[\s\S]*?<PerformanceSettingsPanel \/>/);
   assert.match(settingsSource, /<PerformanceSettingsPanel \/>/);
   assert.doesNotMatch(performanceSettingsSource, /select-ffmpeg-threads|ffmpegThreads|Threads per conversion/);
   assert.match(performanceSettingsSource, /data-testid="select-ffmpeg-compression-level"/);
@@ -220,6 +223,19 @@ test("FFmpeg CPU limits live in their own Performance tab without the removed th
   assert.match(summaryPanelSource, /ffmpegCompressionLevel \?\? 9/);
   assert.match(performanceSettingsSource, /single-threaded/i);
   assert.match(performanceSettingsSource, /saveMutation\.mutate\([\s\S]*?data: submitted/);
+});
+
+
+test("network panel owns connection, aria2c and proxy controls with short copy", () => {
+  assert.match(settingsSource, /value="network"[\s\S]*?<NetworkSettingsPanel \/>/);
+  assert.match(networkSettingsSource, /data-testid="input-youtube-fragment-concurrency"/);
+  assert.match(networkSettingsSource, /data-testid="input-other-http-connections"/);
+  assert.match(networkSettingsSource, /testId="switch-aria2c-enabled"/);
+  assert.match(networkSettingsSource, /data-testid="input-aria2c-splits"/);
+  assert.match(networkSettingsSource, /testId="switch-youtube-proxy-enabled"/);
+  assert.match(networkSettingsSource, /data-testid="input-youtube-proxy-url"/);
+  assert.doesNotMatch(performanceSettingsSource, /switch-aria2c-enabled|switch-youtube-proxy-enabled/);
+  assert.doesNotMatch(performanceSettingsSource, /PERFORMANCE_PRESETS|applyPreset/);
 });
 
 test("the settings summary omits the removed FFmpeg threads row", () => {

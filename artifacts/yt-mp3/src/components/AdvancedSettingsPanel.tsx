@@ -5,30 +5,25 @@ import { useSaveSettings, useSettings } from "@/hooks/use-conversions";
 import { StorageCleanupPanel } from "@/components/StorageCleanupPanel";
 
 type AdvancedSettingsValues = {
-  downloadServer: NonNullable<SettingsUpdate["downloadServer"]>;
   playlistDownloadMode: NonNullable<SettingsUpdate["playlistDownloadMode"]>;
   playlistConcurrency: number;
 };
 type SettingsSnapshot = NonNullable<ReturnType<typeof useSettings>["data"]>;
 
 const DEFAULT_VALUES: AdvancedSettingsValues = {
-  downloadServer: "best",
   playlistDownloadMode: "all",
   playlistConcurrency: 7,
 };
 
 function getAdvancedValues(settings: SettingsSnapshot): AdvancedSettingsValues {
   return {
-    // Older saved client-specific choices now use yt-dlp's automatic defaults.
-    downloadServer: "best",
     playlistDownloadMode: settings.playlistDownloadMode ?? "all",
     playlistConcurrency: settings.playlistConcurrency ?? 7,
   };
 }
 
 function sameValues(left: AdvancedSettingsValues, right: AdvancedSettingsValues) {
-  return left.downloadServer === right.downloadServer
-    && left.playlistDownloadMode === right.playlistDownloadMode
+  return left.playlistDownloadMode === right.playlistDownloadMode
     && left.playlistConcurrency === right.playlistConcurrency;
 }
 
@@ -158,16 +153,10 @@ export function AdvancedSettingsPanel() {
               <ChevronDown className="pointer-events-none absolute right-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
             </span>
             <span className="block text-[10px] leading-4 text-muted-foreground">
-              Higher counts use more Cloud Shell CPU, network, and storage.
+              Higher counts use more CPU, network, and storage.
             </span>
           </label>
 
-          <div className="min-w-0 space-y-1.5 sm:col-span-2">
-            <span className="block text-xs font-semibold">YouTube mode</span>
-            <p className="rounded-lg border border-border/60 bg-muted/30 px-3 py-2 text-xs leading-4 text-muted-foreground">
-              Automatic — yt-dlp selects available player clients. No single client is forced.
-            </p>
-          </div>
         </div>
 
         <div className="flex flex-col gap-2 border-t border-border/60 pt-2 sm:flex-row sm:items-center sm:justify-between">

@@ -1,37 +1,50 @@
 export const SETTINGS_TABS = [
-  { value: "overview", label: "Overview & General", mobileLabel: "Overview", testId: "tab-settings-overview" },
-  { value: "speed", label: "Speed & Concurrency", mobileLabel: "Speed", testId: "tab-settings-speed" },
-  { value: "sources", label: "Sources & Proxy", mobileLabel: "Sources", testId: "tab-settings-sources" },
-  { value: "system", label: "System & Updates", mobileLabel: "System", testId: "tab-settings-system" },
+  { value: "general", label: "General", mobileLabel: "General", testId: "tab-settings-general" },
+  { value: "network", label: "Network", mobileLabel: "Network", testId: "tab-settings-network" },
+  { value: "conversion", label: "Conversion", mobileLabel: "Convert", testId: "tab-settings-conversion" },
+  { value: "archive-system", label: "Archive & System", mobileLabel: "System", testId: "tab-settings-archive-system" },
 ] as const;
 
 export type SettingsTab = (typeof SETTINGS_TABS)[number]["value"];
-export type SettingsLoadStatus = "loading" | "error" | "ready";
-export type ConnectionSaveStatus = {
-  state: "saving" | "saved" | "error" | "invalid" | "idle";
-  message: string;
-};
 
-export function getSettingsLoadStatus(input: {
+export type SettingsLoadStatusParams = {
   isLoading: boolean;
   isError: boolean;
   hasData: boolean;
-}): SettingsLoadStatus {
-  if (input.isLoading && !input.hasData) return "loading";
-  if (input.isError && !input.hasData) return "error";
-  return "ready";
+};
+
+export function getSettingsLoadStatus({ isLoading, isError, hasData }: SettingsLoadStatusParams): "loading" | "error" | "ready" {
+  if (hasData) return "ready";
+  if (isError) return "error";
+  if (isLoading) return "loading";
+  return "loading";
 }
 
-export function getConnectionSaveStatus(input: {
+export type ConnectionSaveStatusParams = {
   isSaving: boolean;
   hasError: boolean;
   errorMessage: string;
   isSaved: boolean;
   isValid: boolean;
-}): ConnectionSaveStatus {
-  if (input.isSaving) return { state: "saving", message: "Saving your connection settings…" };
-  if (input.isSaved) return { state: "saved", message: "Saved" };
-  if (input.hasError) return { state: "error", message: input.errorMessage };
-  if (!input.isValid) return { state: "invalid", message: "Enter a whole number from 1 to 16 for each setting." };
+};
+
+export type ConnectionSaveStatus =
+  | { state: "saving"; message: string }
+  | { state: "error"; message: string }
+  | { state: "saved"; message: string }
+  | { state: "invalid"; message: string }
+  | { state: "idle"; message: string };
+
+export function getConnectionSaveStatus({
+  isSaving,
+  hasError,
+  errorMessage,
+  isSaved,
+  isValid,
+}: ConnectionSaveStatusParams): ConnectionSaveStatus {
+  if (isSaving) return { state: "saving", message: "Saving…" };
+  if (hasError) return { state: "error", message: errorMessage || "Failed to save settings." };
+  if (isSaved) return { state: "saved", message: "Settings saved" };
+  if (!isValid) return { state: "invalid", message: "Values must be whole numbers between 1 and 16." };
   return { state: "idle", message: "" };
 }
