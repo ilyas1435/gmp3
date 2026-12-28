@@ -497,8 +497,13 @@ export function useSaveSettings() {
   const queryClient = useQueryClient();
   return useUpdateSettings({
     mutation: {
-      onSuccess: (data) => {
-        queryClient.setQueryData(getGetSettingsQueryKey(), data);
+      onSuccess: (data, variables) => {
+        // Merge the fields this request actually changed over the previous
+        // cache so a slower/older response cannot clobber a newer save (e.g.
+        // TTS mode racing with an unrelated debounced settings save).
+        queryClient.setQueryData(getGetSettingsQueryKey(), (previous: AppSettings | undefined) =>
+          previous ? { ...previous, ...(variables?.data ?? {}) } : data,
+        );
       },
     },
   });

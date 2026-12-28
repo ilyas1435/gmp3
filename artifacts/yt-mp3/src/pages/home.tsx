@@ -176,9 +176,10 @@ export default function Home() {
   const serverTtsTitleMode = dbSettings?.ttsTitleMode as
     | "off" | "per-file" | "playlist-only" | "playlist-and-files" | undefined;
   useEffect(() => {
-    if (serverTtsTitleMode && serverTtsTitleMode !== ttsTitleMode) {
-      setTtsTitleMode(serverTtsTitleMode);
-    }
+    if (!serverTtsTitleMode) return;
+    // Never overwrite a local TTS choice that is still debouncing/saving.
+    if (ttsTitleSaveTimer.current || pendingTtsTitleMode.current) return;
+    setTtsTitleMode((current) => (current === serverTtsTitleMode ? current : serverTtsTitleMode));
   }, [serverTtsTitleMode]);
 
   // Persist audio settings to DB on change (after initial hydration)

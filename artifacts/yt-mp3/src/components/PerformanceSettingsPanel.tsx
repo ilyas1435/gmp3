@@ -92,7 +92,9 @@ export function PerformanceSettingsPanel() {
     // Sync TTS (mode + voice) from the server value whenever settings change, so
     // edits made on the home page are reflected here too (and vice versa). Only
     // touch TTS fields when they actually differ to avoid write-back loops.
-    if (next.ttsTitleMode !== values.ttsTitleMode || next.ttsVoice !== values.ttsVoice) {
+    const hasLocalTtsEdit = !!savedValues
+      && (values.ttsTitleMode !== savedValues.ttsTitleMode || values.ttsVoice !== savedValues.ttsVoice);
+    if (!hasLocalTtsEdit && (next.ttsTitleMode !== values.ttsTitleMode || next.ttsVoice !== values.ttsVoice)) {
       setValues((current) => ({
         ...current,
         ttsTitleMode: next.ttsTitleMode,
