@@ -49,11 +49,29 @@ test("settings tabs expose general, network, conversion and archive-system desti
   assert.equal(new Set(SETTINGS_TABS.map(({ testId }) => testId)).size, 4);
 });
 
-test("updates and monitoring are collapsed sections inside Archive & System", () => {
+test("Archive & System order: monitoring open, then updates, security, cookies, archive collapsed", () => {
   assert.match(settingsSource, /grid h-auto min-h-10 w-full grid-cols-4/);
   assert.match(settingsSource, /aria-label=\{tab\.label\}[\s\S]*tab\.mobileLabel/);
-  assert.match(settingsSource, /value="archive-system"[\s\S]*?data-testid="panel-settings-updates"[\s\S]*?<UpdatePanel \/>/);
-  assert.match(settingsSource, /data-testid="panel-settings-monitoring"[\s\S]*?<MonitoringPanel \/>/);
+  const systemBlock = settingsSource.slice(
+    settingsSource.indexOf('value="archive-system"'),
+    settingsSource.indexOf("</TabsContent>", settingsSource.indexOf('value="archive-system"')),
+  );
+  const order = [
+    'data-testid="panel-settings-monitoring"',
+    'data-testid="panel-settings-updates"',
+    'data-testid="panel-settings-security"',
+    'data-testid="panel-settings-cookies"',
+    'data-testid="panel-settings-archive"',
+  ];
+  for (const marker of order) assert.ok(systemBlock.includes(marker), marker);
+  const indexes = order.map((marker) => systemBlock.indexOf(marker));
+  assert.deepEqual([...indexes].sort((a, b) => a - b), indexes);
+  assert.match(systemBlock, /<details open[^>]*data-testid="panel-settings-monitoring"/);
+  for (const marker of order.slice(1)) {
+    assert.match(systemBlock, new RegExp(`<details(?![^>]* open)[^>]*data-testid="${marker.split('"')[1]}"`));
+  }
+  assert.match(systemBlock, /<MonitoringPanel \/>/);
+  assert.match(systemBlock, /<UpdatePanel \/>/);
   assert.equal((settingsSource.match(/value="general"/g) ?? []).length, 1);
   assert.equal((settingsSource.match(/value="archive-system"/g) ?? []).length, 1);
 });
@@ -194,9 +212,10 @@ test("connection save status reports saving, success, failure and invalid values
   }).state, "invalid");
 });
 
-test("playlist and YouTube preferences live in Advanced settings, not the converter", () => {
+test("playlist and YouTube preferences live in Network tab, not the converter", () => {
   assert.match(homeSource, /useState<PlaylistDownloadMode>\("all"\)/);
-  assert.match(settingsSource, /value="general"[\s\S]*?<AdvancedSettingsPanel \/>/);
+  assert.match(settingsSource, /value="network"[\s\S]*?<AdvancedSettingsPanel \/>/);
+  assert.doesNotMatch(settingsSource.slice(settingsSource.indexOf('value="general"'), settingsSource.indexOf('value="network"')), /<AdvancedSettingsPanel \/>/);
   assert.match(advancedSettingsSource, /data-testid="select-playlist-download-mode"/);
   assert.match(advancedSettingsSource, /data-testid="select-playlist-concurrency"/);
   assert.match(advancedSettingsSource, /<StorageCleanupPanel \/>/);
@@ -241,6 +260,14 @@ test("network panel owns connection, aria2c and proxy controls with short copy",
 test("the settings summary omits the removed FFmpeg threads row", () => {
   assert.doesNotMatch(summaryPanelSource, /FFmpeg threads|ffmpegThreads/);
   assert.match(summaryPanelSource, /Concurrent conversions/);
+});
+
+test("recommended machine block is removed and aria2c labels match actual non-YouTube wiring", () => {
+  assert.doesNotMatch(summaryPanelSource, /Recommended for this machine|Apply recommended|recommendSettings/);
+  assert.match(networkSettingsSource, /aria2c for other sites/);
+  assert.doesNotMatch(networkSettingsSource, /aria2c for YouTube/);
+  assert.match(networkSettingsSource, /Splits per other-site yt-dlp download/);
+  assert.match(networkSettingsSource, /Proxy \(YouTube \/ Archive WARP\)/);
 });
 
 test("Google Shell Mode adds a saved settings toggle, an ephemeral meter and a move action", () => {

@@ -1,4 +1,4 @@
-import { MAX_PLAYLIST_CONCURRENCY } from "./download-settings";
+import { DEFAULT_PLAYLIST_SETTINGS, MAX_PLAYLIST_CONCURRENCY } from "./download-settings";
 
 type QueueTask<T> = () => Promise<T>;
 
@@ -11,7 +11,7 @@ interface QueueEntry {
 
 /** Bounds full playlist jobs; pending jobs are restored from saved state after restarts. */
 export class YouTubePlaylistQueue {
-  private concurrency = 2;
+  private concurrency: number = DEFAULT_PLAYLIST_SETTINGS.playlistConcurrency;
   private readonly active = new Set<number>();
   private readonly pending: QueueEntry[] = [];
 

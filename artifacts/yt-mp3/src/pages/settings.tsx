@@ -322,7 +322,7 @@ export default function Settings() {
           <TabsContent value="general" className="mt-2 space-y-3" data-testid="panel-settings-general">
             <section className="space-y-1">
               <h1 className="text-base font-bold leading-tight tracking-tight sm:text-lg">General</h1>
-              <p className="text-[11px] leading-4 text-muted-foreground">Playlist behavior, storage location, and recommended tuning.</p>
+              <p className="text-[11px] leading-4 text-muted-foreground">Storage location and a quick summary of current values.</p>
             </section>
 
             <section
@@ -371,13 +371,13 @@ export default function Settings() {
             </section>
 
             <Suspense fallback={<PanelLoading />}>
-              <AdvancedSettingsPanel />
               <SettingsSummaryPanel />
             </Suspense>
           </TabsContent>
 
           <TabsContent value="network" className="mt-2 space-y-3" data-testid="panel-settings-network-tab">
             <Suspense fallback={<PanelLoading />}>
+              <AdvancedSettingsPanel />
               <NetworkSettingsPanel />
             </Suspense>
           </TabsContent>
@@ -389,71 +389,29 @@ export default function Settings() {
           </TabsContent>
 
           <TabsContent value="archive-system" className="mt-2 space-y-3" data-testid="panel-settings-archive-system">
-            <section className="space-y-1" data-testid="panel-settings-archive">
-              <h2 className="text-base font-bold tracking-tight">Archive.org backup</h2>
-              <p className="text-[11px] leading-4 text-muted-foreground">Manage backup credentials and upload mode.</p>
-            </section>
-            <Suspense fallback={<PanelLoading />}>
-              <ArchiveAccountLinkSettings />
-              <ArchiveManager defaultOpen />
-            </Suspense>
-
-            <section className="space-y-1" data-testid="panel-settings-cookies">
-              <h2 className="text-base font-bold tracking-tight">YouTube cookies</h2>
-              <p className="text-[11px] leading-4 text-muted-foreground">Choose whether conversions use your saved cookies file.</p>
-            </section>
-
-            <section className="rounded-lg border border-border/60 bg-card px-2.5 py-2" aria-label="Cookies usage setting">
-              <div className="flex items-center justify-between gap-3">
-                <div className="min-w-0">
-                  <h3 className="text-sm font-semibold">Use cookies for YouTube</h3>
-                  <p className="text-[11px] text-muted-foreground">Applies to future YouTube downloads.</p>
-                </div>
-                {settingsQuery.data && (
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={cookiesEnabled}
-                    aria-label={`Use a cookies.txt file. ${cookiesEnabled ? "Enabled" : "Disabled"}`}
-                    data-testid="switch-cookies-enabled"
-                    onClick={toggleCookiesEnabled}
-                    disabled={cookieSaveMutation.isPending}
-                    className={`inline-flex min-h-8 shrink-0 items-center gap-1.5 rounded-md px-1.5 text-[11px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:opacity-50 ${
-                      cookiesEnabled ? "text-primary" : "text-muted-foreground"
-                    }`}
-                  >
-                    <span>{cookieSaveMutation.isPending ? "Saving…" : cookiesEnabled ? "Enabled" : "Disabled"}</span>
-                    <span className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors ${cookiesEnabled ? "bg-primary" : "bg-muted-foreground/30"}`}>
-                      <span className={`inline-block h-3 w-3 rounded-full bg-white shadow transition-transform ${cookiesEnabled ? "translate-x-[1.125rem]" : "translate-x-1"}`} />
-                    </span>
-                  </button>
-                )}
+            <details open className="rounded-lg border border-border/60 bg-card px-2.5 py-2" data-testid="panel-settings-monitoring">
+              <summary className="cursor-pointer text-sm font-semibold">System Monitoring</summary>
+              <p className="mt-1 text-[11px] text-muted-foreground">Live downloads, processes, and system resources.</p>
+              <div className="mt-2">
+                <Suspense fallback={<PanelLoading />}>
+                  <MonitoringPanel />
+                </Suspense>
               </div>
-              {settingsQuery.isLoading && (
-                <p role="status" data-testid="status-cookie-setting-loading" className="mt-2 text-xs text-muted-foreground">Loading cookie settings…</p>
-              )}
-              {settingsQuery.isError && !settingsQuery.data && (
-                <div role="alert" data-testid="status-cookie-setting-error" className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs text-destructive">
-                  <span>{errorText(settingsQuery.error)}</span>
-                  <button type="button" onClick={retrySettings} data-testid="button-retry-cookie-setting" className="font-semibold underline">Retry</button>
-                </div>
-              )}
-              {cookieSaveError && <p role="alert" data-testid="status-cookie-setting-save-error" className="mt-2 text-xs text-destructive">{cookieSaveError}</p>}
-              {cookieSavedMessage && !cookieSaveMutation.isPending && (
-                <p role="status" data-testid="status-cookie-setting-saved" className="mt-2 inline-flex items-center gap-1 text-xs text-primary">
-                  <Check className="h-3.5 w-3.5" aria-hidden="true" /> Cookie setting saved
-                </p>
-              )}
-            </section>
-            <Suspense fallback={<PanelLoading />}>
-              <CookiesManager initiallyOpen />
-            </Suspense>
+            </details>
 
-            <section className="space-y-1" data-testid="panel-settings-security">
-              <h2 className="text-base font-bold tracking-tight">Security</h2>
-              <p className="text-[11px] leading-4 text-muted-foreground">Password protection for the public URL.</p>
-            </section>
+            <details className="rounded-lg border border-border/60 bg-card px-2.5 py-2" data-testid="panel-settings-updates">
+              <summary className="cursor-pointer text-sm font-semibold">Updates</summary>
+              <div className="mt-2">
+                <Suspense fallback={<PanelLoading />}>
+                  <UpdatePanel />
+                </Suspense>
+              </div>
+            </details>
 
+            <details className="rounded-lg border border-border/60 bg-card px-2.5 py-2" data-testid="panel-settings-security">
+              <summary className="cursor-pointer text-sm font-semibold">Security</summary>
+              <p className="mt-1 text-[11px] text-muted-foreground">Password protection for the public URL.</p>
+              <div className="mt-2 space-y-3">
             <section className="rounded-lg border border-border/60 bg-card px-2.5 py-2.5 space-y-3" aria-label="Website password protection">
               <div className="flex items-center justify-between gap-3">
                 <div className="flex min-w-0 items-start gap-2">
@@ -562,22 +520,69 @@ export default function Settings() {
                 Password is stored as a secure hash on this server. If forgotten, clear <code className="font-mono">accessPasswordEnabled/accessPasswordHash</code> in the app state file.
               </p>
             </section>
+              </div>
+            </details>
 
-            <details className="rounded-lg border border-border/60 bg-card px-2.5 py-2" data-testid="panel-settings-updates">
-              <summary className="cursor-pointer text-sm font-semibold">Updates</summary>
-              <div className="mt-2">
+            <details className="rounded-lg border border-border/60 bg-card px-2.5 py-2" data-testid="panel-settings-cookies">
+              <summary className="cursor-pointer text-sm font-semibold">YouTube cookies</summary>
+              <p className="mt-1 text-[11px] text-muted-foreground">Use a saved cookies file for YouTube downloads.</p>
+              <div className="mt-2 space-y-3">
+            <section className="rounded-lg border border-border/60 bg-card px-2.5 py-2" aria-label="Cookies usage setting">
+              <div className="flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <h3 className="text-sm font-semibold">Use cookies for YouTube</h3>
+                  <p className="text-[11px] text-muted-foreground">Applies to future YouTube downloads.</p>
+                </div>
+                {settingsQuery.data && (
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={cookiesEnabled}
+                    aria-label={`Use a cookies.txt file. ${cookiesEnabled ? "Enabled" : "Disabled"}`}
+                    data-testid="switch-cookies-enabled"
+                    onClick={toggleCookiesEnabled}
+                    disabled={cookieSaveMutation.isPending}
+                    className={`inline-flex min-h-8 shrink-0 items-center gap-1.5 rounded-md px-1.5 text-[11px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:opacity-50 ${
+                      cookiesEnabled ? "text-primary" : "text-muted-foreground"
+                    }`}
+                  >
+                    <span>{cookieSaveMutation.isPending ? "Saving…" : cookiesEnabled ? "Enabled" : "Disabled"}</span>
+                    <span className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors ${cookiesEnabled ? "bg-primary" : "bg-muted-foreground/30"}`}>
+                      <span className={`inline-block h-3 w-3 rounded-full bg-white shadow transition-transform ${cookiesEnabled ? "translate-x-[1.125rem]" : "translate-x-1"}`} />
+                    </span>
+                  </button>
+                )}
+              </div>
+              {settingsQuery.isLoading && (
+                <p role="status" data-testid="status-cookie-setting-loading" className="mt-2 text-xs text-muted-foreground">Loading cookie settings…</p>
+              )}
+              {settingsQuery.isError && !settingsQuery.data && (
+                <div role="alert" data-testid="status-cookie-setting-error" className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs text-destructive">
+                  <span>{errorText(settingsQuery.error)}</span>
+                  <button type="button" onClick={retrySettings} data-testid="button-retry-cookie-setting" className="font-semibold underline">Retry</button>
+                </div>
+              )}
+              {cookieSaveError && <p role="alert" data-testid="status-cookie-setting-save-error" className="mt-2 text-xs text-destructive">{cookieSaveError}</p>}
+              {cookieSavedMessage && !cookieSaveMutation.isPending && (
+                <p role="status" data-testid="status-cookie-setting-saved" className="mt-2 inline-flex items-center gap-1 text-xs text-primary">
+                  <Check className="h-3.5 w-3.5" aria-hidden="true" /> Cookie setting saved
+                </p>
+              )}
+            </section>
                 <Suspense fallback={<PanelLoading />}>
-                  <UpdatePanel />
+                  <CookiesManager initiallyOpen />
                 </Suspense>
               </div>
             </details>
 
-            <details className="rounded-lg border border-border/60 bg-card px-2.5 py-2" data-testid="panel-settings-monitoring">
-              <summary className="cursor-pointer text-sm font-semibold">System Monitoring</summary>
-              <div className="mt-2">
-                <Suspense fallback={<PanelLoading />}>
-                  <MonitoringPanel />
-                </Suspense>
+            <details className="rounded-lg border border-border/60 bg-card px-2.5 py-2" data-testid="panel-settings-archive">
+              <summary className="cursor-pointer text-sm font-semibold">Archive.org backup</summary>
+              <p className="mt-1 text-[11px] text-muted-foreground">Backup credentials and upload mode.</p>
+              <div className="mt-2 space-y-3">
+            <Suspense fallback={<PanelLoading />}>
+              <ArchiveAccountLinkSettings />
+              <ArchiveManager defaultOpen />
+            </Suspense>
               </div>
             </details>
           </TabsContent>

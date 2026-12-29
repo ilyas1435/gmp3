@@ -229,9 +229,8 @@ export const COOKIES_FILE = join(process.cwd(), "cookies.txt");
 // Shell may only have two weak vCPUs, so downloads get limited headroom and
 // FFmpeg conversion jobs are capped at two by default.
 const PLAYLIST_CONCURRENCY = MAX_PLAYLIST_CONCURRENCY; // hard cap for playlist items
-const CHANNEL_CONCURRENCY = 16;
 let activePlaylistConcurrency: number = DEFAULT_PLAYLIST_SETTINGS.playlistConcurrency;
-const channelConcurrency = () => Math.min(activePlaylistConcurrency, CHANNEL_CONCURRENCY);
+const channelConcurrency = () => activePlaylistConcurrency;
 // Configurable through Settings → Performance. Defaults avoid saturating a
 // two-core Cloud Shell: at most two FFmpeg conversion jobs (libmp3lame is
 // single-threaded, so this concurrency is the real CPU parallelism).
@@ -1494,8 +1493,8 @@ async function downloadArchiveOrgCompressToDir(
   if (downloads.length === 0) return false;
 
   const httpConnections = Math.max(1, networkSettings.otherHttpConnections);
-  const fileConcurrency = httpConnections;
-  const perFileConns = Math.max(1, Math.min(4, Math.ceil(httpConnections / fileConcurrency)));
+  const fileConcurrency = Math.min(downloads.length, httpConnections);
+  const perFileConns = Math.max(1, Math.floor(httpConnections / fileConcurrency));
 
   // Build an aria2c input file for a single batched process.
   const inputFile = join(extractDir, ".gmp3-aria2-input.txt");

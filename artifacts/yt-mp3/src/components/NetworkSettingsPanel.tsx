@@ -188,21 +188,21 @@ export function NetworkSettingsPanel() {
         <section className="rounded-lg border border-border/60 bg-card p-3 space-y-3">
           <div className="flex items-center justify-between gap-3">
             <div>
-              <h3 className="text-sm font-semibold">aria2c for YouTube</h3>
-              <p className="text-[11px] text-muted-foreground">Optional accelerator; off is safest for YouTube.</p>
+              <h3 className="text-sm font-semibold">aria2c for other sites</h3>
+              <p className="text-[11px] text-muted-foreground">Used with yt-dlp for non-YouTube sites; YouTube stays native.</p>
             </div>
             <Switch
               checked={values.aria2cEnabled}
               onChange={() => updateValue("aria2cEnabled", !values.aria2cEnabled)}
               disabled={!settingsQuery.data || saveMutation.isPending}
               testId="switch-aria2c-enabled"
-              label="aria2c for YouTube"
+              label="aria2c for other sites"
             />
           </div>
           <div className="flex items-center justify-between gap-3 border-t border-border/50 pt-3">
             <div>
               <h3 className="text-sm font-semibold">aria2c splits</h3>
-              <p className="text-[11px] text-muted-foreground">Splits per YouTube download (1–4 recommended).</p>
+              <p className="text-[11px] text-muted-foreground">Splits per other-site yt-dlp download (1–4 recommended).</p>
             </div>
             <input
               id="aria2cSplits"
@@ -225,15 +225,15 @@ export function NetworkSettingsPanel() {
         <section className="rounded-lg border border-border/60 bg-card p-3 space-y-3">
           <div className="flex items-center justify-between gap-3">
             <div>
-              <h3 className="text-sm font-semibold">YouTube proxy</h3>
-              <p className="text-[11px] text-muted-foreground">Route YouTube requests through a proxy.</p>
+              <h3 className="text-sm font-semibold">Proxy (YouTube / Archive WARP)</h3>
+              <p className="text-[11px] text-muted-foreground">Routes YouTube and Archive.org requests through this proxy.</p>
             </div>
             <Switch
               checked={values.youtubeProxyEnabled}
               onChange={() => updateValue("youtubeProxyEnabled", !values.youtubeProxyEnabled)}
               disabled={!settingsQuery.data || saveMutation.isPending}
               testId="switch-youtube-proxy-enabled"
-              label="YouTube proxy"
+              label="Proxy (YouTube / Archive WARP)"
             />
           </div>
           <div className="border-t border-border/50 pt-3">
