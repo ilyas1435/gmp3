@@ -50,6 +50,7 @@ const ALLOWED_KEYS = new Set([
   "youtubeProxyUrl",
   "playlistDownloadMode",
   "playlistConcurrency",
+  "youtubePlaylistConcurrency",
   "ffmpegCompressionLevel",
   "ffmpegConcurrency",
   "ffmpegLowCpuMode",
@@ -102,7 +103,8 @@ async function getAll(): Promise<Record<string, unknown>> {
   if (!isArchiveUploadMode(result.archiveUploadMode)) {
     result.archiveUploadMode = DEFAULT_ARCHIVE_UPLOAD_MODE;
   }
-  setPlaylistConcurrency((result.playlistConcurrency as number) ?? DEFAULT_PLAYLIST_SETTINGS.playlistConcurrency);
+  const playlistSettings = readPlaylistSettings(result);
+  setPlaylistConcurrency(playlistSettings.playlistConcurrency, playlistSettings.youtubePlaylistConcurrency);
   setFfmpegSettings(readFfmpegSettings(result));
   setAria2cSettings(readAria2cSettings(result));
   setYoutubeProxySettings(readYoutubeProxySettings(result));
@@ -217,12 +219,12 @@ router.put("/settings", async (req, res) => {
 
   const invalidPlaylistSetting = updates.find(([key, value]) =>
     (key === "playlistDownloadMode" && !isPlaylistDownloadMode(value))
-    || (key === "playlistConcurrency" && !isValidPlaylistConcurrency(value)),
+    || ((key === "playlistConcurrency" || key === "youtubePlaylistConcurrency") && !isValidPlaylistConcurrency(value)),
   );
   if (invalidPlaylistSetting) {
     res.status(400).json({
-      error: invalidPlaylistSetting[0] === "playlistConcurrency"
-        ? "playlistConcurrency must be a whole number between 1 and 16"
+      error: invalidPlaylistSetting[0] === "playlistConcurrency" || invalidPlaylistSetting[0] === "youtubePlaylistConcurrency"
+        ? `${invalidPlaylistSetting[0]} must be a whole number between 1 and 16`
         : "playlistDownloadMode must be 'all' or 'select'",
     });
     return;

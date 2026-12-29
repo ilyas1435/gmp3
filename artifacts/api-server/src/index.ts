@@ -28,7 +28,8 @@ async function applySettings() {
     const rows = await db.select().from(settingsTable);
     const values = Object.fromEntries(rows.map((row) => [row.key, row.value]));
     setNetworkSettings(readNetworkSettings(values));
-    setPlaylistConcurrency(readPlaylistSettings(values).playlistConcurrency);
+    const playlistSettings = readPlaylistSettings(values);
+    setPlaylistConcurrency(playlistSettings.playlistConcurrency, playlistSettings.youtubePlaylistConcurrency);
     setFfmpegSettings(readFfmpegSettings(values));
     for (const row of rows) {
       if (row.key === "cookiesEnabled") {

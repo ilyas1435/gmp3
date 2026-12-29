@@ -51,9 +51,14 @@ export interface Settings {
   playlistDownloadMode: SettingsPlaylistDownloadMode;
   /**
    * @minimum 1
-   * @maximum 7
+   * @maximum 16
    */
   playlistConcurrency: number;
+  /**
+   * @minimum 1
+   * @maximum 16
+   */
+  youtubePlaylistConcurrency: number;
   archiveUploadMode: SettingsArchiveUploadMode;
   /** Route new downloads to the ephemeral /tmp filesystem instead of persistent storage. */
   googleShellMode: boolean;

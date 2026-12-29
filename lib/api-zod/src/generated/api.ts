@@ -147,8 +147,10 @@ export const getSettingsResponseOtherFragmentConcurrencyMax = 16;
 export const getSettingsResponseOtherHttpConnectionsMax = 16;
 
 export const getSettingsResponsePlaylistDownloadModeDefault = `all`;
-export const getSettingsResponsePlaylistConcurrencyDefault = 2;
+export const getSettingsResponsePlaylistConcurrencyDefault = 7;
 export const getSettingsResponsePlaylistConcurrencyMax = 16;
+export const getSettingsResponseYoutubePlaylistConcurrencyDefault = 7;
+export const getSettingsResponseYoutubePlaylistConcurrencyMax = 16;
 
 export const getSettingsResponseArchiveUploadModeDefault = `normal`;
 
@@ -293,6 +295,11 @@ export const GetSettingsResponse = zod.object({
     .min(1)
     .max(getSettingsResponsePlaylistConcurrencyMax)
     .default(getSettingsResponsePlaylistConcurrencyDefault),
+  youtubePlaylistConcurrency: zod
+    .number()
+    .min(1)
+    .max(getSettingsResponseYoutubePlaylistConcurrencyMax)
+    .default(getSettingsResponseYoutubePlaylistConcurrencyDefault),
   archiveUploadMode: zod
     .enum(["normal", "playlist"])
     .default(getSettingsResponseArchiveUploadModeDefault),
@@ -370,6 +377,7 @@ export const updateSettingsBodyOtherFragmentConcurrencyMax = 16;
 export const updateSettingsBodyOtherHttpConnectionsMax = 16;
 
 export const updateSettingsBodyPlaylistConcurrencyMax = 16;
+export const updateSettingsBodyYoutubePlaylistConcurrencyMax = 16;
 
 export const UpdateSettingsBody = zod.object({
   bitrate: zod
@@ -495,6 +503,11 @@ export const UpdateSettingsBody = zod.object({
     .min(1)
     .max(updateSettingsBodyPlaylistConcurrencyMax)
     .optional(),
+  youtubePlaylistConcurrency: zod
+    .number()
+    .min(1)
+    .max(updateSettingsBodyYoutubePlaylistConcurrencyMax)
+    .optional(),
   archiveUploadMode: zod.enum(["normal", "playlist"]).optional(),
   googleShellMode: zod
     .boolean()
@@ -557,8 +570,10 @@ export const updateSettingsResponseOtherFragmentConcurrencyMax = 16;
 export const updateSettingsResponseOtherHttpConnectionsMax = 16;
 
 export const updateSettingsResponsePlaylistDownloadModeDefault = `all`;
-export const updateSettingsResponsePlaylistConcurrencyDefault = 2;
+export const updateSettingsResponsePlaylistConcurrencyDefault = 7;
 export const updateSettingsResponsePlaylistConcurrencyMax = 16;
+export const updateSettingsResponseYoutubePlaylistConcurrencyDefault = 7;
+export const updateSettingsResponseYoutubePlaylistConcurrencyMax = 16;
 
 export const updateSettingsResponseArchiveUploadModeDefault = `normal`;
 
@@ -703,6 +718,11 @@ export const UpdateSettingsResponse = zod.object({
     .min(1)
     .max(updateSettingsResponsePlaylistConcurrencyMax)
     .default(updateSettingsResponsePlaylistConcurrencyDefault),
+  youtubePlaylistConcurrency: zod
+    .number()
+    .min(1)
+    .max(updateSettingsResponseYoutubePlaylistConcurrencyMax)
+    .default(updateSettingsResponseYoutubePlaylistConcurrencyDefault),
   archiveUploadMode: zod
     .enum(["normal", "playlist"])
     .default(updateSettingsResponseArchiveUploadModeDefault),

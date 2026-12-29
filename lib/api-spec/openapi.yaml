@@ -549,6 +549,7 @@ components:
         - youtubeProxyUrl
         - playlistDownloadMode
         - playlistConcurrency
+        - youtubePlaylistConcurrency
         - archiveUploadMode
       properties:
         bitrate:
@@ -611,6 +612,11 @@ components:
           enum: [all, select]
           default: all
         playlistConcurrency:
+          type: integer
+          minimum: 1
+          maximum: 16
+          default: 7
+        youtubePlaylistConcurrency:
           type: integer
           minimum: 1
           maximum: 16
@@ -700,6 +706,10 @@ components:
           type: string
           enum: [all, select]
         playlistConcurrency:
+          type: integer
+          minimum: 1
+          maximum: 16
+        youtubePlaylistConcurrency:
           type: integer
           minimum: 1
           maximum: 16

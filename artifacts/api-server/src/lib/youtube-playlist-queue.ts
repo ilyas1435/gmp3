@@ -63,3 +63,4 @@ export class YouTubePlaylistQueue {
 }
 
 export const youtubePlaylistQueue = new YouTubePlaylistQueue();
+export const otherPlaylistQueue = new YouTubePlaylistQueue();

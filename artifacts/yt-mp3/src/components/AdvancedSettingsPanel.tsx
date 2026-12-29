@@ -6,24 +6,28 @@ import { useSaveSettings, useSettings } from "@/hooks/use-conversions";
 type AdvancedSettingsValues = {
   playlistDownloadMode: NonNullable<SettingsUpdate["playlistDownloadMode"]>;
   playlistConcurrency: number;
+  youtubePlaylistConcurrency: number;
 };
 type SettingsSnapshot = NonNullable<ReturnType<typeof useSettings>["data"]>;
 
 const DEFAULT_VALUES: AdvancedSettingsValues = {
   playlistDownloadMode: "all",
   playlistConcurrency: 7,
+  youtubePlaylistConcurrency: 7,
 };
 
 function getAdvancedValues(settings: SettingsSnapshot): AdvancedSettingsValues {
   return {
     playlistDownloadMode: settings.playlistDownloadMode ?? "all",
     playlistConcurrency: settings.playlistConcurrency ?? 7,
+    youtubePlaylistConcurrency: settings.youtubePlaylistConcurrency ?? settings.playlistConcurrency ?? 7,
   };
 }
 
 function sameValues(left: AdvancedSettingsValues, right: AdvancedSettingsValues) {
   return left.playlistDownloadMode === right.playlistDownloadMode
-    && left.playlistConcurrency === right.playlistConcurrency;
+    && left.playlistConcurrency === right.playlistConcurrency
+    && left.youtubePlaylistConcurrency === right.youtubePlaylistConcurrency;
 }
 
 function errorText(error: unknown) {
@@ -53,7 +57,10 @@ export function AdvancedSettingsPanel() {
   const hasChanges = !!savedValues && !sameValues(values, savedValues);
   const validConcurrency = Number.isInteger(values.playlistConcurrency)
     && values.playlistConcurrency >= 1
-    && values.playlistConcurrency <= 16;
+    && values.playlistConcurrency <= 16
+    && Number.isInteger(values.youtubePlaylistConcurrency)
+    && values.youtubePlaylistConcurrency >= 1
+    && values.youtubePlaylistConcurrency <= 16;
 
   const updateValue = <K extends keyof AdvancedSettingsValues>(
     key: K,
@@ -135,10 +142,10 @@ export function AdvancedSettingsPanel() {
           </label>
 
           <label className="block min-w-0 space-y-1.5">
-            <span className="text-xs font-semibold">Parallel playlist items</span>
+            <span className="text-xs font-semibold">Other sites playlist items</span>
             <span className="relative block">
               <select
-                aria-label="Parallel playlist items"
+                aria-label="Other sites playlist items"
                 data-testid="select-playlist-concurrency"
                 value={values.playlistConcurrency}
                 onChange={(event) => updateValue("playlistConcurrency", Number(event.target.value))}
@@ -152,7 +159,29 @@ export function AdvancedSettingsPanel() {
               <ChevronDown className="pointer-events-none absolute right-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
             </span>
             <span className="block text-[10px] leading-4 text-muted-foreground">
-              Items downloaded at once in playlists/multi-URL jobs. Not connections per file.
+              Archive.org and other non-YouTube playlists. Not connections per file.
+            </span>
+          </label>
+
+          <label className="block min-w-0 space-y-1.5">
+            <span className="text-xs font-semibold">YouTube playlist items</span>
+            <span className="relative block">
+              <select
+                aria-label="YouTube playlist items"
+                data-testid="select-youtube-playlist-concurrency"
+                value={values.youtubePlaylistConcurrency}
+                onChange={(event) => updateValue("youtubePlaylistConcurrency", Number(event.target.value))}
+                disabled={!settingsQuery.data || saveMutation.isPending}
+                className={selectClass}
+              >
+                {Array.from({ length: 16 }, (_, i) => i + 1).map((count) => (
+                  <option key={count} value={count}>{count} at a time</option>
+                ))}
+              </select>
+              <ChevronDown className="pointer-events-none absolute right-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
+            </span>
+            <span className="block text-[10px] leading-4 text-muted-foreground">
+              YouTube is stricter; lower this if throttling or 403 errors appear.
             </span>
           </label>
 

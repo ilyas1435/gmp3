@@ -205,6 +205,11 @@ export interface Settings {
    * @maximum 16
    */
   playlistConcurrency: number;
+  /**
+   * @minimum 1
+   * @maximum 16
+   */
+  youtubePlaylistConcurrency: number;
   archiveUploadMode: SettingsArchiveUploadMode;
   /** Route new downloads to the ephemeral /tmp filesystem instead of persistent storage. */
   googleShellMode: boolean;
@@ -356,6 +361,11 @@ export interface SettingsUpdate {
    * @maximum 16
    */
   playlistConcurrency?: number;
+  /**
+   * @minimum 1
+   * @maximum 16
+   */
+  youtubePlaylistConcurrency?: number;
   archiveUploadMode?: SettingsUpdateArchiveUploadMode;
   /** Route new downloads to the ephemeral /tmp filesystem instead of persistent storage. */
   googleShellMode?: boolean;

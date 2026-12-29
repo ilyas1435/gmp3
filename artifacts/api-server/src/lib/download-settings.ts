@@ -21,6 +21,7 @@ export const DEFAULT_YOUTUBE_PROXY_SETTINGS = {
 export const DEFAULT_PLAYLIST_SETTINGS = {
   playlistDownloadMode: "all",
   playlistConcurrency: 7,
+  youtubePlaylistConcurrency: 7,
 } as const;
 
 export const DEFAULT_ARCHIVE_UPLOAD_MODE = "normal" as const;
@@ -84,6 +85,7 @@ export type TtsSettings = {
 export type PlaylistSettings = {
   playlistDownloadMode: PlaylistDownloadMode;
   playlistConcurrency: number;
+  youtubePlaylistConcurrency: number;
 };
 
 export const NETWORK_SETTING_KEYS = Object.keys(DEFAULT_DOWNLOAD_SETTINGS) as (keyof NetworkSettings)[];
@@ -189,13 +191,17 @@ export function readYoutubeProxySettings(values: Record<string, unknown>): Youtu
 }
 
 export function readPlaylistSettings(values: Record<string, unknown>): PlaylistSettings {
+  const playlistConcurrency = isValidPlaylistConcurrency(values.playlistConcurrency)
+    ? values.playlistConcurrency
+    : DEFAULT_PLAYLIST_SETTINGS.playlistConcurrency;
   return {
     playlistDownloadMode: isPlaylistDownloadMode(values.playlistDownloadMode)
       ? values.playlistDownloadMode
       : DEFAULT_PLAYLIST_SETTINGS.playlistDownloadMode,
-    playlistConcurrency: isValidPlaylistConcurrency(values.playlistConcurrency)
-      ? values.playlistConcurrency
-      : DEFAULT_PLAYLIST_SETTINGS.playlistConcurrency,
+    playlistConcurrency,
+    youtubePlaylistConcurrency: isValidPlaylistConcurrency(values.youtubePlaylistConcurrency)
+      ? values.youtubePlaylistConcurrency
+      : DEFAULT_PLAYLIST_SETTINGS.youtubePlaylistConcurrency,
   };
 }
 

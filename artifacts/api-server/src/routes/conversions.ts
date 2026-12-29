@@ -64,7 +64,7 @@ import {
   type PipedPlaylistResult,
 } from "../lib/piped";
 import { getRandomUserAgent } from "../lib/useragents";
-import { youtubePlaylistQueue } from "../lib/youtube-playlist-queue";
+import { otherPlaylistQueue, youtubePlaylistQueue } from "../lib/youtube-playlist-queue";
 import { fetchPublicChannelVideos, channelCacheKey, isPublicListingEntry, isYouTubeCollectionUrl } from "../lib/youtube-channel";
 import {
   buildYouTubeAudioFormat,
@@ -230,7 +230,9 @@ export const COOKIES_FILE = join(process.cwd(), "cookies.txt");
 // FFmpeg conversion jobs are capped at two by default.
 const PLAYLIST_CONCURRENCY = MAX_PLAYLIST_CONCURRENCY; // hard cap for playlist items
 let activePlaylistConcurrency: number = DEFAULT_PLAYLIST_SETTINGS.playlistConcurrency;
-const channelConcurrency = () => activePlaylistConcurrency;
+let activeYoutubePlaylistConcurrency: number = DEFAULT_PLAYLIST_SETTINGS.youtubePlaylistConcurrency;
+const channelConcurrency = () => activeYoutubePlaylistConcurrency;
+const playlistItemsConcurrency = (url: string) => isYouTubeUrl(url) ? activeYoutubePlaylistConcurrency : activePlaylistConcurrency;
 // Configurable through Settings → Performance. Defaults avoid saturating a
 // two-core Cloud Shell: at most two FFmpeg conversion jobs (libmp3lame is
 // single-threaded, so this concurrency is the real CPU parallelism).
@@ -329,9 +331,13 @@ export function setNetworkSettings(settings: NetworkSettings): void {
   networkSettings = { ...settings };
 }
 
-export function setPlaylistConcurrency(value: number): void {
-  youtubePlaylistQueue.setConcurrency(value);
-  activePlaylistConcurrency = Math.min(PLAYLIST_CONCURRENCY, Math.max(1, Math.floor(value)));
+export function setPlaylistConcurrency(value: number, youtubeValue: number = value): void {
+  const otherConcurrency = Math.min(PLAYLIST_CONCURRENCY, Math.max(1, Math.floor(value)));
+  const youtubeConcurrency = Math.min(PLAYLIST_CONCURRENCY, Math.max(1, Math.floor(youtubeValue)));
+  otherPlaylistQueue.setConcurrency(otherConcurrency);
+  youtubePlaylistQueue.setConcurrency(youtubeConcurrency);
+  activePlaylistConcurrency = otherConcurrency;
+  activeYoutubePlaylistConcurrency = youtubeConcurrency;
 }
 
 // Per-track download + convert timeout — generous to handle slow servers
@@ -591,7 +597,7 @@ function cancelJob(jobId: number): void {
   }
   job.procs.clear();
   job.aborters.clear();
-  if (youtubePlaylistQueue.cancel(jobId)) activeJobs.delete(jobId);
+  if (youtubePlaylistQueue.cancel(jobId) || otherPlaylistQueue.cancel(jobId)) activeJobs.delete(jobId);
   // Keep the cancellation marker until the runner's finally block. This is
   // important for queued playlists and also lets an active runner observe the
   // cancellation instead of reporting a process kill as a generic failure.
@@ -3715,7 +3721,7 @@ async function runMultiUrlConversion(
   let failed = 0;
   let processingStats: ProcessingStats = job.processingStats ?? { startedAt: Date.now(), sources: {} };
 
-  await runConcurrent(urls, isChannelJob ? channelConcurrency() : activePlaylistConcurrency, async (sourceUrl, i) => {
+  const runMultiUrlItem = async (sourceUrl: string, i: number) => {
     throwIfCancelled(jobId);
     if (mp3Files[i]) {
       logger.info({ jobId, item: i + 1 }, "Resuming: multi-URL item already complete, skipping");
@@ -3812,7 +3818,14 @@ async function runMultiUrlConversion(
     if (!mp3Files[i]) {
       await saveMultiCheckpoint(jobId, completedItems, completed, failed, totalItems, "URLs", failedItems, snapshotProcessingStats(processingStats)).catch(() => {});
     }
-  });
+  };
+  const indexedUrls = urls.map((sourceUrl, i) => ({ sourceUrl, i }));
+  const youtubeUrls = indexedUrls.filter(({ sourceUrl }) => isYouTubeUrl(sourceUrl));
+  const otherUrls = indexedUrls.filter(({ sourceUrl }) => !isYouTubeUrl(sourceUrl));
+  await Promise.all([
+    runConcurrent(youtubeUrls, isChannelJob ? channelConcurrency() : activeYoutubePlaylistConcurrency, ({ sourceUrl, i }) => runMultiUrlItem(sourceUrl, i)),
+    runConcurrent(otherUrls, activePlaylistConcurrency, ({ sourceUrl, i }) => runMultiUrlItem(sourceUrl, i)),
+  ]);
 
   throwIfCancelled(jobId);
   const failureSummary = failed > 0
@@ -4123,7 +4136,7 @@ async function runConversionNow(jobId: number, downloadServer = "auto", audioLan
         if (!isNonEmptyFile(output)) completedItems.delete(index);
       }
 
-      await runConcurrent(selected, activePlaylistConcurrency, async (item, i) => {
+      await runConcurrent(selected, playlistItemsConcurrency(job.youtubeUrl), async (item, i) => {
         throwIfCancelled(jobId);
 
         const trackTitle = item.entry.title || `track_${i + 1}`;
@@ -4514,15 +4527,17 @@ export async function runConversion(jobId: number, downloadServer = "auto", audi
     .where(eq(conversionsTable.id, jobId));
   if (!job) return;
 
-  if (!job.playlistQueueHint && !isYouTubePlaylistOperation(job)) {
+  const isYoutubePlaylist = isYouTubePlaylistOperation(job) || isYouTubeUrl(job.youtubeUrl);
+  if (!job.playlistQueueHint && !isYoutubePlaylist) {
     return runConversionNow(jobId, downloadServer, audioLanguage);
   }
 
+  const playlistQueue = isYoutubePlaylist ? youtubePlaylistQueue : otherPlaylistQueue;
   activeJobs.set(jobId, { procs: new Set(), aborters: new Set(), cancelled: false });
   await db.update(conversionsTable)
     .set({
       status: "pending",
-      statusLabel: `Waiting for playlist slot (${youtubePlaylistQueue.waitingCount + 1} queued)...`,
+      statusLabel: `Waiting for playlist slot (${playlistQueue.waitingCount + 1} queued)...`,
       progress: job.progress ?? 0,
     })
     .where(eq(conversionsTable.id, jobId))
@@ -4537,7 +4552,7 @@ export async function runConversion(jobId: number, downloadServer = "auto", audi
     return;
   }
 
-  return youtubePlaylistQueue.enqueue(jobId, () => runConversionNow(jobId, downloadServer, audioLanguage));
+  return playlistQueue.enqueue(jobId, () => runConversionNow(jobId, downloadServer, audioLanguage));
 }
 
 // ─── Routes ──────────────────────────────────────────────────────────────────

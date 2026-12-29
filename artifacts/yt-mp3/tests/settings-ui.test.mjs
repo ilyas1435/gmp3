@@ -218,6 +218,8 @@ test("playlist and YouTube preferences live in Network tab, not the converter", 
   assert.doesNotMatch(settingsSource.slice(settingsSource.indexOf('value="general"'), settingsSource.indexOf('value="network"')), /<AdvancedSettingsPanel \/>/);
   assert.match(advancedSettingsSource, /data-testid="select-playlist-download-mode"/);
   assert.match(advancedSettingsSource, /data-testid="select-playlist-concurrency"/);
+  assert.match(advancedSettingsSource, /data-testid="select-youtube-playlist-concurrency"/);
+  assert.match(advancedSettingsSource, /youtubePlaylistConcurrency/);
   assert.doesNotMatch(advancedSettingsSource, /<StorageCleanupPanel \/>/);
   assert.match(settingsSource, /value="general"[\s\S]*?<StorageCleanupPanel \/>/);
   assert.match(advancedSettingsSource, /const DEFAULT_VALUES[\s\S]*?playlistDownloadMode:[\s\S]*?playlistConcurrency:/);

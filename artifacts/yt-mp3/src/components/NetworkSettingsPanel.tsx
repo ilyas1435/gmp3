@@ -139,7 +139,7 @@ export function NetworkSettingsPanel() {
           <div className="flex items-center justify-between gap-3">
             <div>
               <h3 className="text-sm font-semibold">YouTube fragments</h3>
-              <p className="text-[11px] text-muted-foreground">Parallel fragments inside one YouTube download (yt-dlp -N).</p>
+              <p className="text-[11px] text-muted-foreground">Fragmented/live streams only (yt-dlp -N); normal videos are usually one file.</p>
             </div>
             <input
               id="youtubeFragmentConcurrency"
