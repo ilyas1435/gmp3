@@ -398,6 +398,7 @@ export interface ArchiveJobStatus {
   percent: number;
   currentFilePercent?: number;
   currentFileNumber?: number | null;
+  uploadSpeedBps?: number | null;
   activity?: string | null;
   results: Array<{ id: number; title: string; url: string; trackIndex?: number; error?: string }>;
   iaPageUrl: string;
@@ -418,6 +419,8 @@ const ACTIVE_ARCHIVE_JOB_KEY = "yt-mp3-active-archive-upload";
 
 export function useArchiveUpload() {
   const queryClient = useQueryClient();
+  const { data: settings } = useGetSettings();
+  const archivePollMs = settings?.progressUpdatesMode === "realtime" ? 2_000 : 10_000;
   const [activeJobId, setActiveJobIdState] = useState<string | null>(() => {
     try {
       return typeof window === "undefined" ? null : window.localStorage.getItem(ACTIVE_ARCHIVE_JOB_KEY);
@@ -460,7 +463,7 @@ export function useArchiveUpload() {
     enabled: !!activeJobId,
     refetchInterval: (query) => {
       const data = query.state.data;
-      if (!data || data.status === "uploading") return 10_000;
+      if (!data || data.status === "uploading") return archivePollMs;
       return false;
     },
   });

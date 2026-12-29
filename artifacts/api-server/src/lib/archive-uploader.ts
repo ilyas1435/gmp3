@@ -9,9 +9,9 @@ import type {
 } from "./state-store";
 
 const DEFAULT_ENDPOINT = "https://s3.us.archive.org";
-const DEFAULT_MULTIPART_THRESHOLD_BYTES = 16 * 1024 * 1024;
-const DEFAULT_PART_SIZE_BYTES = 16 * 1024 * 1024;
-const DEFAULT_PART_CONCURRENCY = 2;
+const DEFAULT_MULTIPART_THRESHOLD_BYTES = 8 * 1024 * 1024;
+const DEFAULT_PART_SIZE_BYTES = 8 * 1024 * 1024;
+const DEFAULT_PART_CONCURRENCY = 4;
 const MAX_MULTIPART_PARTS = 10_000;
 const MAX_REDIRECTS = 5;
 const REQUEST_TIMEOUT_MS = 90_000;
@@ -429,7 +429,7 @@ export function createArchiveUploader(options: ArchiveUploaderOptions = {}) {
     endpoint,
     request,
     requestTimeoutMs: options.requestTimeoutMs ?? REQUEST_TIMEOUT_MS,
-    agent: options.agent ?? (options.request ? undefined : new https.Agent({ keepAlive: true, maxSockets: 2 })),
+    agent: options.agent ?? (options.request ? undefined : new https.Agent({ keepAlive: true, maxSockets: 4 })),
   };
   const multipartThresholdBytes = options.multipartThresholdBytes ?? DEFAULT_MULTIPART_THRESHOLD_BYTES;
   const partSizeBytes = options.partSizeBytes ?? DEFAULT_PART_SIZE_BYTES;

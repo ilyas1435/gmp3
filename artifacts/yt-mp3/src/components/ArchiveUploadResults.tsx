@@ -1,6 +1,13 @@
 import type { ArchiveJobStatus } from "@/hooks/use-conversions";
 import { ExternalLink, X } from "lucide-react";
 
+function formatSpeed(bytesPerSecond: number): string {
+  if (!Number.isFinite(bytesPerSecond) || bytesPerSecond <= 0) return "";
+  if (bytesPerSecond < 1024) return `${Math.round(bytesPerSecond)} B/s`;
+  if (bytesPerSecond < 1024 * 1024) return `${(bytesPerSecond / 1024).toFixed(1)} KB/s`;
+  return `${(bytesPerSecond / (1024 * 1024)).toFixed(2)} MB/s`;
+}
+
 export function ArchiveUploadResults({ job, onDismiss }: {
   job?: ArchiveJobStatus | null;
   onDismiss: () => void;
@@ -25,6 +32,7 @@ export function ArchiveUploadResults({ job, onDismiss }: {
         <p role="status" className="mt-2 break-words text-muted-foreground">
           {job.activity ?? "Connecting to Archive.org"}
           {job.currentFileNumber != null && ` · File ${job.currentFileNumber}/${job.total} · ${job.currentFilePercent ?? 0}%`}
+          {job.uploadSpeedBps != null && job.uploadSpeedBps > 0 && ` · ${formatSpeed(job.uploadSpeedBps)}`}
         </p>
       )}
       {job.error && <p className="mt-2 break-words text-destructive">{job.error}</p>}

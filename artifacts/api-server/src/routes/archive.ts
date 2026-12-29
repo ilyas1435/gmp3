@@ -69,6 +69,7 @@ const activeUploadJobs = new Set<string>();
 const activeUploadControllers = new Map<string, AbortController>();
 const cancelledArchiveJobs = new Set<string>();
 const finishingArchiveJobs = new Set<string>();
+const activeUploadSpeeds = new Map<string, { sampleBytes: number; sampleAt: number; bps: number }>();
 const MAX_ARCHIVE_UPLOAD_ATTEMPTS = 3;
 const ARCHIVE_UPLOAD_CANCELLED = "Upload cancelled by user";
 
@@ -181,6 +182,33 @@ function isArchiveRateLimitError(message: string): boolean {
   return /HTTP\s+(?:4\d\d|5\d\d)|SlowDown|TooManyRequests|rate.?limit|service unavailable|timed out|ENOTFOUND|EAI_AGAIN|ECONN|ETIMEDOUT|EHOSTUNREACH|certificate|socket hang up|connection closed/i.test(message);
 }
 
+function updateUploadSpeed(jobId: string, filePath: string, fraction: number): void {
+  let totalBytes = 0;
+  try { totalBytes = statSync(filePath).size; } catch { return; }
+  if (totalBytes <= 0) return;
+  const bytes = Math.min(totalBytes, Math.max(0, fraction) * totalBytes);
+  const now = Date.now();
+  const previous = activeUploadSpeeds.get(jobId);
+  if (!previous) {
+    activeUploadSpeeds.set(jobId, { sampleBytes: bytes, sampleAt: now, bps: 0 });
+    return;
+  }
+  const elapsedSeconds = (now - previous.sampleAt) / 1000;
+  const deltaBytes = bytes - previous.sampleBytes;
+  if (deltaBytes < 0) {
+    activeUploadSpeeds.set(jobId, { sampleBytes: bytes, sampleAt: now, bps: previous.bps });
+    return;
+  }
+  if (elapsedSeconds <= 0) return;
+  const instantBps = deltaBytes / elapsedSeconds;
+  const bps = previous.bps > 0 ? previous.bps * 0.6 + instantBps * 0.4 : instantBps;
+  activeUploadSpeeds.set(jobId, { sampleBytes: bytes, sampleAt: now, bps });
+}
+
+function clearUploadSpeed(jobId: string): void {
+  activeUploadSpeeds.delete(jobId);
+}
+
 function toArchiveUploadStatus(job: ArchiveUploadJob) {
   const doneFraction = job.total > 0 ? (job.completed + job.failed) / job.total : 0;
   const inFlightFraction = job.total > 0 ? job.currentFileFraction / job.total : 0;
@@ -194,6 +222,7 @@ function toArchiveUploadStatus(job: ArchiveUploadJob) {
     percent: job.status === "done" ? 100 : Math.min(99.9, Math.round((doneFraction + inFlightFraction) * 1000) / 10),
     currentFilePercent: Math.round(job.currentFileFraction * 100),
     currentFileNumber: job.currentFileId === null ? null : Math.min(job.total, job.completed + job.failed + 1),
+    uploadSpeedBps: job.status === "uploading" ? (activeUploadSpeeds.get(job.id)?.bps ?? null) : null,
     activity: job.status !== "uploading" ? null
       : job.currentFileId === null ? "Checking Archive.org limits and preparing playlist ZIP"
       : job.currentFileFraction >= 1 ? "Waiting for Archive.org confirmation"
@@ -344,6 +373,7 @@ async function runArchiveUploadJob(jobId: string): Promise<void> {
           checkpoint: multipartSessions.find((session: ArchiveMultipartSession) => session.conversionId === conversionId) ?? null,
           onCheckpoint: persistCheckpoint,
           onProgress: (fraction) => {
+            updateUploadSpeed(jobId, filePath, fraction);
             const percent = Math.floor(Math.min(1, Math.max(0, fraction)) * 100);
             if (percent === lastSavedPercent || (percent % 2 !== 0 && percent !== 100)) return;
             lastSavedPercent = percent;
@@ -469,6 +499,7 @@ async function runArchiveUploadJob(jobId: string): Promise<void> {
       .where(eq(archiveUploadJobsTable.id, jobId))
       .catch(() => {});
   } finally {
+    clearUploadSpeed(jobId);
     activeUploadControllers.delete(jobId);
     finishingArchiveJobs.delete(jobId);
     activeUploadJobs.delete(jobId);
@@ -605,6 +636,7 @@ async function runPlaylistArchiveUploadJob(jobId: string): Promise<void> {
           checkpoint: multipartSession,
           onCheckpoint: persistCheckpoint,
           onProgress: (fraction) => {
+            updateUploadSpeed(jobId, filePath, fraction);
             const percent = Math.floor(Math.min(1, Math.max(0, fraction)) * 100);
             if (percent === lastSavedPercent || (percent % 2 !== 0 && percent !== 100)) return;
             lastSavedPercent = percent;
@@ -772,6 +804,7 @@ async function runPlaylistArchiveUploadJob(jobId: string): Promise<void> {
     await removePlaylistExtractionDirectory(extractionDirectory).catch((error) => {
       logger.error({ uploadJobId: jobId, err: error instanceof Error ? error.message : String(error) }, "Could not remove temporary playlist extraction files");
     });
+    clearUploadSpeed(jobId);
     activeUploadControllers.delete(jobId);
     finishingArchiveJobs.delete(jobId);
     activeUploadJobs.delete(jobId);
