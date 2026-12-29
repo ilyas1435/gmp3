@@ -218,7 +218,8 @@ test("playlist and YouTube preferences live in Network tab, not the converter", 
   assert.doesNotMatch(settingsSource.slice(settingsSource.indexOf('value="general"'), settingsSource.indexOf('value="network"')), /<AdvancedSettingsPanel \/>/);
   assert.match(advancedSettingsSource, /data-testid="select-playlist-download-mode"/);
   assert.match(advancedSettingsSource, /data-testid="select-playlist-concurrency"/);
-  assert.match(advancedSettingsSource, /<StorageCleanupPanel \/>/);
+  assert.doesNotMatch(advancedSettingsSource, /<StorageCleanupPanel \/>/);
+  assert.match(settingsSource, /value="general"[\s\S]*?<StorageCleanupPanel \/>/);
   assert.match(advancedSettingsSource, /const DEFAULT_VALUES[\s\S]*?playlistDownloadMode:[\s\S]*?playlistConcurrency:/);
   assert.match(advancedSettingsSource, /saveMutation\.mutate\([\s\S]*?data: submitted/);
   assert.doesNotMatch(homeSource, /data-testid="select-playlist-download-mode"/);
@@ -250,7 +251,7 @@ test("network panel owns connection, aria2c and proxy controls with short copy",
   assert.match(networkSettingsSource, /data-testid="input-youtube-fragment-concurrency"/);
   assert.match(networkSettingsSource, /data-testid="input-other-http-connections"/);
   assert.match(networkSettingsSource, /testId="switch-aria2c-enabled"/);
-  assert.match(networkSettingsSource, /data-testid="input-aria2c-splits"/);
+  assert.doesNotMatch(networkSettingsSource, /data-testid="input-aria2c-splits"|aria2cSplits/);
   assert.match(networkSettingsSource, /testId="switch-youtube-proxy-enabled"/);
   assert.match(networkSettingsSource, /data-testid="input-youtube-proxy-url"/);
   assert.doesNotMatch(performanceSettingsSource, /switch-aria2c-enabled|switch-youtube-proxy-enabled/);
@@ -265,9 +266,10 @@ test("the settings summary omits the removed FFmpeg threads row", () => {
 test("recommended machine block is removed and aria2c labels match actual non-YouTube wiring", () => {
   assert.doesNotMatch(summaryPanelSource, /Recommended for this machine|Apply recommended|recommendSettings/);
   assert.match(networkSettingsSource, /aria2c for other sites/);
-  assert.doesNotMatch(networkSettingsSource, /aria2c for YouTube/);
-  assert.match(networkSettingsSource, /Splits per other-site yt-dlp download/);
+  assert.doesNotMatch(networkSettingsSource, /aria2c for YouTube|aria2c splits/i);
+  assert.match(networkSettingsSource, /uses the connections value above/i);
   assert.match(networkSettingsSource, /Proxy \(YouTube \/ Archive WARP\)/);
+  assert.match(settingsSource, /value="general"[\s\S]*?<StorageCleanupPanel \/>/);
 });
 
 test("Google Shell Mode adds a saved settings toggle, an ephemeral meter and a move action", () => {

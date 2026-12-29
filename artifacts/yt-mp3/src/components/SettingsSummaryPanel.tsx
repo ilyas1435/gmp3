@@ -12,7 +12,7 @@ function buildSummary(settings: Settings): { label: string; value: string }[] {
     { label: "Parallel tracks", value: String(settings.playlistConcurrency ?? 7) },
     { label: "YouTube fragments", value: String(settings.youtubeFragmentConcurrency ?? 6) },
     { label: "Other connections", value: String(settings.otherHttpConnections ?? 8) },
-    { label: "aria2c other sites", value: `${onOff(settings.aria2cEnabled)} · ${settings.aria2cSplits ?? 4} splits` },
+    { label: "aria2c other sites", value: onOff(settings.aria2cEnabled) },
     { label: "Proxy", value: onOff(settings.youtubeProxyEnabled) },
     { label: "MP3 compression", value: String(settings.ffmpegCompressionLevel ?? 9) },
     { label: "Concurrent conversions", value: String(settings.ffmpegConcurrency ?? 2) },

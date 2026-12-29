@@ -97,7 +97,7 @@ export function StorageCleanupPanel() {
 
   return (
     <section
-      className="col-span-2 rounded-xl border border-border/60 bg-card/70 p-2.5 sm:col-span-3 lg:col-span-6"
+      className="rounded-xl border border-border/60 bg-card/70 p-2.5"
       aria-labelledby="storage-cleanup-title"
       data-testid="panel-storage-cleanup"
     >

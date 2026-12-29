@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import { useSettings, useSaveSettings } from "@/hooks/use-conversions";
 import { BrandMark } from "@/components/BrandMark";
+import { StorageCleanupPanel } from "@/components/StorageCleanupPanel";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { getSettingsLoadStatus, SETTINGS_TABS, type SettingsTab } from "@/lib/settings-ui-state";
 
@@ -373,6 +374,7 @@ export default function Settings() {
             <Suspense fallback={<PanelLoading />}>
               <SettingsSummaryPanel />
             </Suspense>
+            <StorageCleanupPanel />
           </TabsContent>
 
           <TabsContent value="network" className="mt-2 space-y-3" data-testid="panel-settings-network-tab">

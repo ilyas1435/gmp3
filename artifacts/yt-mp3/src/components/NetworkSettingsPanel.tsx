@@ -7,7 +7,6 @@ type NetworkValues = {
   youtubeFragmentConcurrency: number;
   otherHttpConnections: number;
   aria2cEnabled: boolean;
-  aria2cSplits: number;
   youtubeProxyEnabled: boolean;
   youtubeProxyUrl: string;
 };
@@ -18,7 +17,6 @@ const DEFAULT_VALUES: NetworkValues = {
   youtubeFragmentConcurrency: 6,
   otherHttpConnections: 8,
   aria2cEnabled: false,
-  aria2cSplits: 4,
   youtubeProxyEnabled: false,
   youtubeProxyUrl: "socks5://127.0.0.1:40000",
 };
@@ -28,7 +26,6 @@ function getValues(settings: SettingsSnapshot): NetworkValues {
     youtubeFragmentConcurrency: settings.youtubeFragmentConcurrency ?? DEFAULT_VALUES.youtubeFragmentConcurrency,
     otherHttpConnections: settings.otherHttpConnections ?? DEFAULT_VALUES.otherHttpConnections,
     aria2cEnabled: settings.aria2cEnabled ?? DEFAULT_VALUES.aria2cEnabled,
-    aria2cSplits: settings.aria2cSplits ?? DEFAULT_VALUES.aria2cSplits,
     youtubeProxyEnabled: settings.youtubeProxyEnabled ?? DEFAULT_VALUES.youtubeProxyEnabled,
     youtubeProxyUrl: settings.youtubeProxyUrl ?? DEFAULT_VALUES.youtubeProxyUrl,
   };
@@ -38,7 +35,6 @@ function sameValues(left: NetworkValues, right: NetworkValues) {
   return left.youtubeFragmentConcurrency === right.youtubeFragmentConcurrency
     && left.otherHttpConnections === right.otherHttpConnections
     && left.aria2cEnabled === right.aria2cEnabled
-    && left.aria2cSplits === right.aria2cSplits
     && left.youtubeProxyEnabled === right.youtubeProxyEnabled
     && left.youtubeProxyUrl === right.youtubeProxyUrl;
 }
@@ -100,7 +96,6 @@ export function NetworkSettingsPanel() {
   const proxyUrlValid = !values.youtubeProxyEnabled || !proxyUrl || /^https?:\/\/|^socks5h?:\/\/|^socks4a?:\/\//i.test(proxyUrl);
   const isValid = Number.isInteger(values.youtubeFragmentConcurrency) && values.youtubeFragmentConcurrency >= 1 && values.youtubeFragmentConcurrency <= MAX
     && Number.isInteger(values.otherHttpConnections) && values.otherHttpConnections >= 1 && values.otherHttpConnections <= MAX
-    && Number.isInteger(values.aria2cSplits) && values.aria2cSplits >= 1 && values.aria2cSplits <= MAX
     && proxyUrlValid;
   const hasChanges = !!savedValues && !sameValues(values, savedValues);
 
@@ -144,7 +139,7 @@ export function NetworkSettingsPanel() {
           <div className="flex items-center justify-between gap-3">
             <div>
               <h3 className="text-sm font-semibold">YouTube fragments</h3>
-              <p className="text-[11px] text-muted-foreground">yt-dlp -N for fragmented/HLS streams.</p>
+              <p className="text-[11px] text-muted-foreground">Parallel fragments inside one YouTube download (yt-dlp -N).</p>
             </div>
             <input
               id="youtubeFragmentConcurrency"
@@ -165,7 +160,7 @@ export function NetworkSettingsPanel() {
           <div className="flex items-center justify-between gap-3 border-t border-border/50 pt-3">
             <div>
               <h3 className="text-sm font-semibold">Other sites connections</h3>
-              <p className="text-[11px] text-muted-foreground">aria2c connections (-x/-s) for Archive.org and direct files.</p>
+              <p className="text-[11px] text-muted-foreground">Connections per file for Archive.org and other non-YouTube sites (aria2c / yt-dlp).</p>
             </div>
             <input
               id="otherHttpConnections"
@@ -189,7 +184,7 @@ export function NetworkSettingsPanel() {
           <div className="flex items-center justify-between gap-3">
             <div>
               <h3 className="text-sm font-semibold">aria2c for other sites</h3>
-              <p className="text-[11px] text-muted-foreground">Used with yt-dlp for non-YouTube sites; YouTube stays native.</p>
+              <p className="text-[11px] text-muted-foreground">Optional external downloader for non-YouTube yt-dlp sites. Uses the connections value above.</p>
             </div>
             <Switch
               checked={values.aria2cEnabled}
@@ -199,27 +194,7 @@ export function NetworkSettingsPanel() {
               label="aria2c for other sites"
             />
           </div>
-          <div className="flex items-center justify-between gap-3 border-t border-border/50 pt-3">
-            <div>
-              <h3 className="text-sm font-semibold">aria2c splits</h3>
-              <p className="text-[11px] text-muted-foreground">Splits per other-site yt-dlp download (1–4 recommended).</p>
-            </div>
-            <input
-              id="aria2cSplits"
-              type="number"
-              inputMode="numeric"
-              min={1}
-              max={MAX}
-              step={1}
-              value={values.aria2cSplits}
-              onChange={(event) => updateValue("aria2cSplits", Number(event.target.value))}
-              aria-label="aria2c splits"
-              aria-invalid={!Number.isInteger(values.aria2cSplits) || values.aria2cSplits < 1 || values.aria2cSplits > MAX}
-              data-testid="input-aria2c-splits"
-              disabled={!settingsQuery.data || saveMutation.isPending}
-              className={inputClass}
-            />
-          </div>
+
         </section>
 
         <section className="rounded-lg border border-border/60 bg-card p-3 space-y-3">

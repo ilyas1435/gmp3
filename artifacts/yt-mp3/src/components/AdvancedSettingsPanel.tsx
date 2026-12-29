@@ -2,7 +2,6 @@ import { useEffect, useRef, useState } from "react";
 import type { SettingsUpdate } from "@workspace/api-client-react";
 import { Check, ChevronDown, Loader2, Save, Settings2 } from "lucide-react";
 import { useSaveSettings, useSettings } from "@/hooks/use-conversions";
-import { StorageCleanupPanel } from "@/components/StorageCleanupPanel";
 
 type AdvancedSettingsValues = {
   playlistDownloadMode: NonNullable<SettingsUpdate["playlistDownloadMode"]>;
@@ -93,11 +92,11 @@ export function AdvancedSettingsPanel() {
       <section className="space-y-1">
         <div className="mb-1 flex items-center gap-2 text-[10px] font-semibold uppercase tracking-[0.14em] text-primary">
           <Settings2 className="h-3.5 w-3.5" aria-hidden="true" />
-          <span>Advanced</span>
+          <span>Playlist</span>
         </div>
-        <h2 className="text-lg font-bold tracking-tight">Playlist and YouTube settings</h2>
+        <h2 className="text-lg font-bold tracking-tight">Playlist downloads</h2>
         <p className="text-xs leading-4 text-muted-foreground">
-          Choose how playlists are handled and which YouTube download mode to use.
+          Applies to YouTube and all other sites, including Archive.org.
         </p>
       </section>
 
@@ -118,28 +117,28 @@ export function AdvancedSettingsPanel() {
       <form onSubmit={handleSubmit} className="space-y-3" data-testid="form-advanced-settings">
         <div className="grid gap-2 sm:grid-cols-2">
           <label className="block min-w-0 space-y-1.5">
-            <span className="text-xs font-semibold">Playlist download</span>
+            <span className="text-xs font-semibold">Playlist behavior</span>
             <span className="relative block">
               <select
-                aria-label="Playlist download mode"
+                aria-label="Playlist behavior"
                 data-testid="select-playlist-download-mode"
                 value={values.playlistDownloadMode}
                 onChange={(event) => updateValue("playlistDownloadMode", event.target.value as AdvancedSettingsValues["playlistDownloadMode"])}
                 disabled={!settingsQuery.data || saveMutation.isPending}
                 className={selectClass}
               >
-                <option value="all">Download entire playlist automatically</option>
-                <option value="select">Review and select tracks</option>
+                <option value="all">Download all items automatically</option>
+                <option value="select">Review and select items</option>
               </select>
               <ChevronDown className="pointer-events-none absolute right-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
             </span>
           </label>
 
           <label className="block min-w-0 space-y-1.5">
-            <span className="text-xs font-semibold">Parallel playlists</span>
+            <span className="text-xs font-semibold">Parallel playlist items</span>
             <span className="relative block">
               <select
-                aria-label="Parallel playlists"
+                aria-label="Parallel playlist items"
                 data-testid="select-playlist-concurrency"
                 value={values.playlistConcurrency}
                 onChange={(event) => updateValue("playlistConcurrency", Number(event.target.value))}
@@ -153,7 +152,7 @@ export function AdvancedSettingsPanel() {
               <ChevronDown className="pointer-events-none absolute right-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
             </span>
             <span className="block text-[10px] leading-4 text-muted-foreground">
-              Higher counts use more CPU, network, and storage.
+              Items downloaded at once in playlists/multi-URL jobs. Not connections per file.
             </span>
           </label>
 
@@ -180,7 +179,6 @@ export function AdvancedSettingsPanel() {
         </div>
       </form>
 
-      <StorageCleanupPanel />
     </div>
   );
 }

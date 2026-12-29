@@ -687,12 +687,11 @@ function isAria2cAvailable(): boolean {
   return aria2cAvailable;
 }
 
-function getAria2cArgs(isYoutube: boolean): string[] {
+function getAria2cArgs(): string[] {
   if (!aria2cSettings.aria2cEnabled || !isAria2cAvailable()) return [];
-  // Split count comes from the user setting (1–16, default 4). Above 4 there
-  // is no measured speed gain and raises the 403 risk on YouTube, so the UI
-  // warns about it; we still honour an explicit higher value.
-  const splits = aria2cSettings.aria2cSplits;
+  // Use the single "Other sites connections" setting for every non-YouTube
+  // download path, so there is no conflicting split-count control.
+  const splits = Math.max(1, networkSettings.otherHttpConnections);
   return [
     "--downloader", "aria2c",
     "--downloader", "dash,m3u8:native",
@@ -2111,7 +2110,7 @@ async function downloadSingleAttempt(
     // chunked Range requests each start fresh and run at full speed.
     const downloaderArgs = isYoutube
       ? ["--http-chunk-size", YOUTUBE_HTTP_CHUNK_SIZE]
-      : useAria2c ? getAria2cArgs(false) : [];
+      : useAria2c ? getAria2cArgs() : [];
     // Actually download each candidate; do not let a failed probe silently skip the selected format.
     const dl = registerProc(jobId, runYtDlp(dlArgs, [...extraArgs, ...downloaderArgs]), scope);
     let rawFile = "";

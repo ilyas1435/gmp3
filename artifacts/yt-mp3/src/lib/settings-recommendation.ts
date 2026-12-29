@@ -50,7 +50,6 @@ export function recommendSettings(machine: MachineInfo): RecommendedSettings {
   const ffmpegCompressionLevel = 9; // Fastest libmp3lame algorithm quality
   const ffmpegLowCpuMode = cores <= 2 || ramMB < 2048;
   const aria2cEnabled = false;
-  const aria2cSplits = 4;
   const perDownload = cores >= 4 ? 6 : 4;
 
   const values: Partial<SettingsUpdate> = {
@@ -61,7 +60,6 @@ export function recommendSettings(machine: MachineInfo): RecommendedSettings {
     otherHttpConnections: perDownload,
     playlistConcurrency,
     aria2cEnabled,
-    aria2cSplits,
   };
 
   const conversionBudget = ffmpegConcurrency >= byCores
