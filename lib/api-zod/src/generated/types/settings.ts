@@ -59,6 +59,8 @@ export interface Settings {
    * @maximum 16
    */
   youtubePlaylistConcurrency: number;
+  progressUpdatesMode: "realtime" | "low-resource";
+  previewsAndStatsEnabled: boolean;
   archiveUploadMode: SettingsArchiveUploadMode;
   /** Route new downloads to the ephemeral /tmp filesystem instead of persistent storage. */
   googleShellMode: boolean;

@@ -24,6 +24,7 @@ const archiveResultsSource = await readFile(new URL("../src/components/ArchiveUp
 const cookiesManagerSource = await readFile(new URL("../src/components/CookiesManager.tsx", import.meta.url), "utf8");
 const homeSource = await readFile(new URL("../src/pages/home.tsx", import.meta.url), "utf8");
 const summaryPanelSource = await readFile(new URL("../src/components/SettingsSummaryPanel.tsx", import.meta.url), "utf8");
+const generalPreferencesSource = await readFile(new URL("../src/components/GeneralPreferencesPanel.tsx", import.meta.url), "utf8");
 
 test("conversion titles truncate on the left and remain right-aligned", () => {
   assert.match(conversionCardSource, /<h3 dir="rtl" className=\{`[^`]*min-w-0 flex-1 text-right[^`]*truncate`\}/);
@@ -33,7 +34,7 @@ test("active progress updates are restrained and runtime writes cannot reload th
   const viteSource = await readFile(new URL("../vite.config.ts", import.meta.url), "utf8");
   assert.match(viteSource, /hmr:\s*false/);
   assert.match(viteSource, /watch:\s*null/);
-  assert.match(conversionsHookSource, /return hasActive \? 15_000 : false/);
+  assert.match(conversionsHookSource, /return hasActive \? pollingMs : false/);
   assert.match(conversionsHookSource, /refetchIntervalInBackground:\s*false/);
   assert.match(homeSource, /const retryItemsByParent = useMemo/);
   assert.doesNotMatch(homeSource, /conversions\?\.filter\(\(child\) => child\.retryOfConversionId === job\.id\)/);
@@ -161,7 +162,7 @@ test("idle disk status does not poll or reload the page", () => {
   );
   assert.match(diskHook, /refetchInterval: false/);
   assert.doesNotMatch(homeSource, /location\.reload|window\.location/);
-  assert.match(conversionsHookSource, /return hasActive \? 15_000 : false/);
+  assert.match(conversionsHookSource, /return hasActive \? pollingMs : false/);
   assert.match(conversionsHookSource, /if \(completedConversion\)[\s\S]*?invalidateQueries\(\{ queryKey: \["disk-space"\] \}\)/);
 });
 
@@ -300,4 +301,27 @@ test("cookies settings link to yt-dlp's official export steps and warn about ses
   assert.match(cookiesManagerSource, /Get cookies\.txt LOCALLY/);
   assert.match(cookiesManagerSource, /private\/incognito window/);
   assert.match(cookiesManagerSource, /never share or commit the file/);
+});
+
+
+test("progress updates and previews/stats preferences live in General", () => {
+  assert.match(settingsSource, /value="general"[\s\S]*?<GeneralPreferencesPanel \/>/);
+  assert.match(generalPreferencesSource, /data-testid="select-progress-updates-mode"/);
+  assert.match(generalPreferencesSource, /value="realtime"/);
+  assert.match(generalPreferencesSource, /value="low-resource"/);
+  assert.match(generalPreferencesSource, /data-testid="switch-previews-and-stats"/);
+  assert.match(generalPreferencesSource, /previewsAndStatsEnabled/);
+});
+
+test("live updates badge is removed and previews/activity are wired in home", async () => {
+  assert.doesNotMatch(homeSource, /badge-auto-refresh/);
+  assert.match(homeSource, /previewsAndStatsEnabled && channelChooser/);
+  assert.match(homeSource, /showStats=\{previewsAndStatsEnabled\}/);
+  assert.match(homeSource, /useActivity\(progressUpdatesMode === "realtime" && activeJobs\.length > 0\)/);
+  assert.match(homeSource, /data-testid="live-activity-strip"/);
+  assert.match(conversionCardSource, /showStats\?: boolean/);
+  assert.match(conversionCardSource, /isDone && showStats && <ConversionStatsDialog/);
+  const hooksSource = await readFile(new URL("../src/hooks/use-conversions.ts", import.meta.url), "utf8");
+  assert.match(hooksSource, /pollingMs = settings\?\.progressUpdatesMode === "realtime" \? 2_000 : 15_000/);
+  assert.match(hooksSource, /\/api\/activity/);
 });

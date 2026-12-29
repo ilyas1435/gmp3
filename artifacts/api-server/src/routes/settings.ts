@@ -8,6 +8,7 @@ import {
   DEFAULT_FFMPEG_SETTINGS,
   DEFAULT_PLAYLIST_SETTINGS,
   DEFAULT_TTS_SETTINGS,
+  DEFAULT_UI_SETTINGS,
   DEFAULT_YOUTUBE_PROXY_SETTINGS,
   isArchiveUploadMode,
   isNetworkSettingKey,
@@ -18,6 +19,8 @@ import {
   isValidPlaylistConcurrency,
   isValidNetworkSetting,
   isValidTtsVoice,
+  isValidProgressUpdatesMode,
+  readUiSettings,
   readAria2cSettings,
   readPlaylistSettings,
   readNetworkSettings,
@@ -60,6 +63,8 @@ const ALLOWED_KEYS = new Set([
   "ttsTitleMode",
   "ttsVoice",
   "originalQuality",
+  "progressUpdatesMode",
+  "previewsAndStatsEnabled",
 ]);
 
 async function getAll(): Promise<Record<string, unknown>> {
@@ -70,6 +75,7 @@ async function getAll(): Promise<Record<string, unknown>> {
     ...DEFAULT_FFMPEG_SETTINGS,
     ...DEFAULT_ARIA2C_SETTINGS,
     ...DEFAULT_YOUTUBE_PROXY_SETTINGS,
+    ...DEFAULT_UI_SETTINGS,
     archiveUploadMode: DEFAULT_ARCHIVE_UPLOAD_MODE,
     googleShellMode: false,
     monitoringEnabled: false,
@@ -90,6 +96,7 @@ async function getAll(): Promise<Record<string, unknown>> {
   Object.assign(result, readAria2cSettings(result));
   Object.assign(result, readTtsSettings(result));
   Object.assign(result, readYoutubeProxySettings(result));
+  Object.assign(result, readUiSettings(result));
   // TTS title settings are standalone (not part of audio profiles). Drop any
   // legacy ttsTitleMode stored inside saved profiles so old profiles can never
   // override the standalone value.
@@ -280,6 +287,18 @@ router.put("/settings", async (req, res) => {
   );
   if (invalidGoogleShellMode) {
     res.status(400).json({ error: "googleShellMode must be true or false" });
+    return;
+  }
+  const invalidUiSetting = updates.find(([key, value]) =>
+    (key === "progressUpdatesMode" && !isValidProgressUpdatesMode(value))
+    || (key === "previewsAndStatsEnabled" && typeof value !== "boolean"),
+  );
+  if (invalidUiSetting) {
+    res.status(400).json({
+      error: invalidUiSetting[0] === "progressUpdatesMode"
+        ? "progressUpdatesMode must be 'realtime' or 'low-resource'"
+        : "previewsAndStatsEnabled must be true or false",
+    });
     return;
   }
 

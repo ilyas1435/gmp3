@@ -37,6 +37,8 @@ const PerformanceSettingsPanel = lazy(() =>
   import("@/components/PerformanceSettingsPanel").then((module) => ({ default: module.PerformanceSettingsPanel })));
 const SettingsSummaryPanel = lazy(() =>
   import("@/components/SettingsSummaryPanel").then((module) => ({ default: module.SettingsSummaryPanel })));
+const GeneralPreferencesPanel = lazy(() =>
+  import("@/components/GeneralPreferencesPanel").then((module) => ({ default: module.GeneralPreferencesPanel })));
 const MonitoringPanel = lazy(() =>
   import("@/components/MonitoringPanel").then((module) => ({ default: module.default })));
 
@@ -372,6 +374,7 @@ export default function Settings() {
             </section>
 
             <Suspense fallback={<PanelLoading />}>
+              <GeneralPreferencesPanel />
               <SettingsSummaryPanel />
             </Suspense>
             <StorageCleanupPanel />

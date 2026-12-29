@@ -210,6 +210,8 @@ export interface Settings {
    * @maximum 16
    */
   youtubePlaylistConcurrency: number;
+  progressUpdatesMode: SettingsProgressUpdatesMode;
+  previewsAndStatsEnabled: boolean;
   archiveUploadMode: SettingsArchiveUploadMode;
   /** Route new downloads to the ephemeral /tmp filesystem instead of persistent storage. */
   googleShellMode: boolean;
@@ -306,6 +308,10 @@ export const SettingsUpdateDownloadServer = {
   direct: "direct",
 } as const;
 
+export type SettingsProgressUpdatesMode = "realtime" | "low-resource";
+
+export type SettingsUpdateProgressUpdatesMode = "realtime" | "low-resource";
+
 export type SettingsUpdatePlaylistDownloadMode =
   (typeof SettingsUpdatePlaylistDownloadMode)[keyof typeof SettingsUpdatePlaylistDownloadMode];
 
@@ -366,6 +372,8 @@ export interface SettingsUpdate {
    * @maximum 16
    */
   youtubePlaylistConcurrency?: number;
+  progressUpdatesMode?: SettingsUpdateProgressUpdatesMode;
+  previewsAndStatsEnabled?: boolean;
   archiveUploadMode?: SettingsUpdateArchiveUploadMode;
   /** Route new downloads to the ephemeral /tmp filesystem instead of persistent storage. */
   googleShellMode?: boolean;

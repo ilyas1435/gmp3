@@ -144,3 +144,14 @@ export function pruneJobStats(activeJobIds: Set<number>): void {
     if (!activeJobIds.has(jobId)) jobStats.delete(jobId);
   }
 }
+
+/** Sum the latest download speeds for jobs currently reporting an active download. */
+export function getAggregateDownloadSpeed(now = Date.now()): number {
+  let total = 0;
+  for (const stats of jobStats.values()) {
+    if (stats.stage !== "download" || stats.speedBps == null) continue;
+    if (now - stats.updatedAt > 15_000) continue;
+    total += stats.speedBps;
+  }
+  return Math.round(total);
+}

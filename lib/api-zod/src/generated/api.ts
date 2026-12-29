@@ -300,6 +300,12 @@ export const GetSettingsResponse = zod.object({
     .min(1)
     .max(getSettingsResponseYoutubePlaylistConcurrencyMax)
     .default(getSettingsResponseYoutubePlaylistConcurrencyDefault),
+  progressUpdatesMode: zod
+    .enum(["realtime", "low-resource"])
+    .default("low-resource"),
+  previewsAndStatsEnabled: zod
+    .boolean()
+    .default(true),
   archiveUploadMode: zod
     .enum(["normal", "playlist"])
     .default(getSettingsResponseArchiveUploadModeDefault),
@@ -508,6 +514,8 @@ export const UpdateSettingsBody = zod.object({
     .min(1)
     .max(updateSettingsBodyYoutubePlaylistConcurrencyMax)
     .optional(),
+  progressUpdatesMode: zod.enum(["realtime", "low-resource"]).optional(),
+  previewsAndStatsEnabled: zod.boolean().optional(),
   archiveUploadMode: zod.enum(["normal", "playlist"]).optional(),
   googleShellMode: zod
     .boolean()
@@ -723,6 +731,12 @@ export const UpdateSettingsResponse = zod.object({
     .min(1)
     .max(updateSettingsResponseYoutubePlaylistConcurrencyMax)
     .default(updateSettingsResponseYoutubePlaylistConcurrencyDefault),
+  progressUpdatesMode: zod
+    .enum(["realtime", "low-resource"])
+    .default("low-resource"),
+  previewsAndStatsEnabled: zod
+    .boolean()
+    .default(true),
   archiveUploadMode: zod
     .enum(["normal", "playlist"])
     .default(updateSettingsResponseArchiveUploadModeDefault),

@@ -16,6 +16,8 @@ import {
 
 export function useConversions() {
   const queryClient = useQueryClient();
+  const { data: settings } = useGetSettings();
+  const pollingMs = settings?.progressUpdatesMode === "realtime" ? 2_000 : 15_000;
 
   return useQuery({
     queryKey: ["conversions"],
@@ -41,13 +43,35 @@ export function useConversions() {
       const hasActive = data?.some(c =>
         ["pending", "downloading", "converting", "zipping"].includes(c.status)
       );
-      return hasActive ? 15_000 : false;
+      return hasActive ? pollingMs : false;
     },
-    staleTime: 10_000,
+    staleTime: pollingMs === 2_000 ? 1_000 : 10_000,
     refetchIntervalInBackground: false,
     // Keep showing previous data while a background refetch is in-flight so the
     // list never disappears or flickers (which looks like a page refresh to users).
     placeholderData: keepPreviousData,
+  });
+}
+
+export type ActivitySnapshot = {
+  activeDownloads: number;
+  activeConversions: number;
+  downloadSpeedBps: number;
+  updatedAt: number;
+};
+
+export function useActivity(enabled = true) {
+  return useQuery({
+    queryKey: ["activity"],
+    queryFn: async () => {
+      const res = await fetch("/api/activity");
+      if (!res.ok) throw new Error("Failed to fetch activity");
+      return (await res.json()) as ActivitySnapshot;
+    },
+    enabled,
+    refetchInterval: enabled ? 2_000 : false,
+    refetchIntervalInBackground: false,
+    staleTime: 1_000,
   });
 }
 

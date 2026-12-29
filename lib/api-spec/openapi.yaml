@@ -550,6 +550,8 @@ components:
         - playlistDownloadMode
         - playlistConcurrency
         - youtubePlaylistConcurrency
+        - progressUpdatesMode
+        - previewsAndStatsEnabled
         - archiveUploadMode
       properties:
         bitrate:
@@ -621,6 +623,13 @@ components:
           minimum: 1
           maximum: 16
           default: 7
+        progressUpdatesMode:
+          type: string
+          enum: [realtime, low-resource]
+          default: low-resource
+        previewsAndStatsEnabled:
+          type: boolean
+          default: true
         archiveUploadMode:
           type: string
           enum: [normal, playlist]
@@ -713,6 +722,11 @@ components:
           type: integer
           minimum: 1
           maximum: 16
+        progressUpdatesMode:
+          type: string
+          enum: [realtime, low-resource]
+        previewsAndStatsEnabled:
+          type: boolean
         archiveUploadMode:
           type: string
           enum: [normal, playlist]

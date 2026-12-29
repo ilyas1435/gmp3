@@ -76,6 +76,7 @@ import {
 } from "../lib/youtube-download-recovery";
 import {
   clearJobStats,
+  getAggregateDownloadSpeed,
   recordConversionStage,
   recordDownloadLine,
   recordFfmpegLine,
@@ -475,7 +476,21 @@ interface FfmpegWaiter {
 }
 
 let activeFfmpegProcesses = 0;
+let activeDownloadProcesses = 0;
 const ffmpegWaiters: FfmpegWaiter[] = [];
+
+function trackDownloadProcess<T extends { once(event: string, listener: (...args: any[]) => void): unknown }>(proc: T): T {
+  activeDownloadProcesses++;
+  let released = false;
+  const release = () => {
+    if (released) return;
+    released = true;
+    activeDownloadProcesses = Math.max(0, activeDownloadProcesses - 1);
+  };
+  proc.once("close", release);
+  proc.once("error", release);
+  return proc;
+}
 
 function makeFfmpegPermitRelease(): () => void {
   let released = false;
@@ -907,7 +922,7 @@ async function downloadDirectMedia(
         "-o", partialPath,
         url,
       ];
-      const proc = registerProc(jobId, spawn("curl", args, { stdio: ["ignore", "ignore", "pipe"] }), scope);
+      const proc = trackDownloadProcess(registerProc(jobId, spawn("curl", args, { stdio: ["ignore", "ignore", "pipe"] }), scope));
       let stderrTail = "";
       proc.stderr?.on("data", (chunk: Buffer) => {
         stderrTail = (stderrTail + chunk.toString()).slice(-2000);
@@ -1299,11 +1314,11 @@ function runAria2cDownload(
   ];
 
   return new Promise<AriaDownloadOutcome>((resolve, reject) => {
-    const proc = registerProc(jobId, spawn("aria2c", args, { stdio: ["ignore", "pipe", "pipe"] }));
+    const proc = trackDownloadProcess(registerProc(jobId, spawn("aria2c", args, { stdio: ["ignore", "pipe", "pipe"] })));
     let lineBuffer = "";
     let stderrTail = "";
 
-    const consumeLine = (line: string) => options.onSummaryLine?.(line);
+    const consumeLine = (line: string) => { recordDownloadLine(jobId, line); options.onSummaryLine?.(line); };
 
     proc.stdout?.setEncoding("utf8");
     proc.stdout?.on("data", (chunk: string) => {
@@ -1574,7 +1589,7 @@ async function downloadArchiveOrgCompressToDir(
   }, 1000);
 
   await new Promise<void>((resolve, reject) => {
-    const proc = registerProc(jobId, spawn("aria2c", args, { stdio: ["ignore", "pipe", "pipe"] }));
+    const proc = trackDownloadProcess(registerProc(jobId, spawn("aria2c", args, { stdio: ["ignore", "pipe", "pipe"] })));
     let stderrTail = "";
     proc.stderr?.setEncoding("utf8");
     proc.stderr?.on("data", (chunk: string) => { stderrTail = (stderrTail + chunk).slice(-2000); });
@@ -2118,7 +2133,7 @@ async function downloadSingleAttempt(
       ? ["--http-chunk-size", YOUTUBE_HTTP_CHUNK_SIZE]
       : useAria2c ? getAria2cArgs() : [];
     // Actually download each candidate; do not let a failed probe silently skip the selected format.
-    const dl = registerProc(jobId, runYtDlp(dlArgs, [...extraArgs, ...downloaderArgs]), scope);
+    const dl = trackDownloadProcess(registerProc(jobId, runYtDlp(dlArgs, [...extraArgs, ...downloaderArgs]), scope));
     let rawFile = "";
     let sourceFormat: SourceFormatSample | undefined;
     let downloadedTitle = "";
@@ -3053,7 +3068,7 @@ async function streamYtDlpToMp3Attempt(
     // Download to a temp source file WITHOUT holding an FFmpeg permit, so the
     // runConcurrent worker pool can run several downloads in parallel up to
     // playlistConcurrency. The FFmpeg permit is taken only for the encode.
-    yt = registerProc(jobId, runYtDlp(ytArgs, useCookies ? [] : ["--no-cookies"]), scope);
+    yt = trackDownloadProcess(registerProc(jobId, runYtDlp(ytArgs, useCookies ? [] : ["--no-cookies"]), scope));
     yt.stdout?.on("data", (c: Buffer) => c.toString().split(/\r?\n/).forEach(handleLine));
     yt.stderr?.on("data", (c: Buffer) => {
       const text = c.toString();
@@ -4641,6 +4656,15 @@ async function getDiskSpaceMeasurements(): Promise<DiskSpaceMeasurements> {
 export function invalidateDiskSpaceCache(): void {
   diskSpaceCache = undefined;
 }
+
+router.get("/activity", (_req, res) => {
+  res.json({
+    activeDownloads: activeDownloadProcesses,
+    activeConversions: activeFfmpegProcesses,
+    downloadSpeedBps: getAggregateDownloadSpeed(),
+    updatedAt: Date.now(),
+  });
+});
 
 router.get("/disk-space", async (_req, res) => {
   try {

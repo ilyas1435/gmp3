@@ -17,6 +17,7 @@ import {
   useIACredentials,
   useSettings,
   useSaveSettings,
+  useActivity,
   type ArchiveJobStatus,
 } from "@/hooks/use-conversions";
 import { ConversionCard } from "@/components/ConversionCard";
@@ -106,6 +107,8 @@ const AUDIO_LANGUAGES = [
 
 export default function Home() {
   const { data: dbSettings, isSuccess: settingsLoaded } = useSettings();
+  const progressUpdatesMode = dbSettings?.progressUpdatesMode ?? "low-resource";
+  const previewsAndStatsEnabled = dbSettings?.previewsAndStatsEnabled !== false;
   const [ttsTitleMode, setTtsTitleMode] = useState<"off" | "per-file" | "playlist-only" | "playlist-and-files">((dbSettings?.ttsTitleMode as any) ?? "off");
   const saveSettingsMutation = useSaveSettings();
   const { mutate: saveSettings } = saveSettingsMutation;
@@ -495,6 +498,13 @@ export default function Home() {
     }
     const trimmed = urls[0];
 
+    if (!previewsAndStatsEnabled) {
+      setPlaylistPreview(null);
+      setChannelChooser(null);
+      startConversion(trimmed);
+      return;
+    }
+
     if (isYouTubeChannelUrl(trimmed)) {
       setChannelChooser({ url: trimmed });
       setPlaylistPreview(null);
@@ -696,6 +706,7 @@ export default function Home() {
   const activeJobs = conversions?.filter(c =>
     ["pending", "downloading", "converting", "zipping"].includes(c.status)
   ) ?? [];
+  const activity = useActivity(progressUpdatesMode === "realtime" && activeJobs.length > 0);
   const retryItemsByParent = useMemo(() => {
     const items = new Map<number, Conversion[]>();
     for (const item of conversions ?? []) {
@@ -917,6 +928,7 @@ export default function Home() {
     <ConversionCard
       key={job.id}
       conversion={job}
+      showStats={previewsAndStatsEnabled}
       itemRetries={retryItemsByParent.get(job.id)}
       onRetryItem={(index) => handleRetryItem(job.id, index)}
       retryingItemIndex={itemRetry.isPending && itemRetry.variables?.id === job.id ? itemRetry.variables.index : undefined}
@@ -995,18 +1007,6 @@ export default function Home() {
                 >
                   v{__APP_VERSION__}
                 </span>
-                {(activeJobs.length > 0 || isFetching) && (
-                  <span
-                    className="inline-flex items-center gap-1 rounded-full border border-border/60 bg-muted/60 px-2 py-0.5 text-[10px] font-semibold text-muted-foreground"
-                    aria-label="Conversion list auto-refreshes while jobs are active"
-                    data-testid="badge-auto-refresh"
-                  >
-                    <span className="relative h-1.5 w-1.5 rounded-full bg-primary animate-pulse" aria-hidden="true">
-                      <span className="absolute inset-0 rounded-full bg-primary/40 animate-pulse" />
-                    </span>
-                    Live updates
-                  </span>
-                )}
               </div>
             </div>
             <div className="flex items-center gap-2">
@@ -1274,7 +1274,7 @@ export default function Home() {
         </div>
 
         {/* YouTube channel chooser */}
-        {channelChooser && (
+        {previewsAndStatsEnabled && channelChooser && (
           <div className="bg-card border border-primary/40 rounded-2xl p-5 mb-6 shadow-sm">
             <div className="flex items-start justify-between gap-4 mb-4">
               <div>
@@ -1369,7 +1369,7 @@ export default function Home() {
         )}
 
         {/* Playlist preview */}
-        {playlistPreview && (
+        {previewsAndStatsEnabled && playlistPreview && (
           <div className="bg-card border border-primary/40 rounded-2xl p-5 mb-6 shadow-sm">
             <div className="flex items-center justify-between mb-3">
               <div className="flex items-center gap-2">
@@ -1744,12 +1744,23 @@ export default function Home() {
                   <span className="px-2 py-0.5 rounded-full bg-primary/10 text-primary text-xs font-bold">
                     {activeJobs.length}
                   </span>
+                  {progressUpdatesMode === "realtime" && activity.data && (
+                    <span
+                      className="ml-auto inline-flex flex-wrap items-center gap-x-1.5 rounded-full border border-border/60 bg-muted/50 px-2 py-0.5 text-[10px] font-medium text-muted-foreground"
+                      data-testid="live-activity-strip"
+                    >
+                      <span>Downloading {activity.data.activeDownloads}</span>
+                      <span>· {formatBytes(activity.data.downloadSpeedBps)}/s</span>
+                      <span>· FFmpeg {activity.data.activeConversions}</span>
+                    </span>
+                  )}
                 </div>
                 <div className="space-y-3">
                   {activeJobs.map(job => (
                     <ConversionCard
                       key={job.id}
                       conversion={job}
+                      showStats={previewsAndStatsEnabled}
                       itemRetries={retryItemsByParent.get(job.id)}
                       onRetryItem={(index) => handleRetryItem(job.id, index)}
                       retryingItemIndex={itemRetry.isPending && itemRetry.variables?.id === job.id ? itemRetry.variables.index : undefined}

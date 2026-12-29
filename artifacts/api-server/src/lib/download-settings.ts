@@ -24,6 +24,32 @@ export const DEFAULT_PLAYLIST_SETTINGS = {
   youtubePlaylistConcurrency: 7,
 } as const;
 
+export const DEFAULT_UI_SETTINGS = {
+  progressUpdatesMode: "low-resource",
+  previewsAndStatsEnabled: true,
+} as const;
+
+export type ProgressUpdatesMode = "realtime" | "low-resource";
+export type UiSettings = {
+  progressUpdatesMode: ProgressUpdatesMode;
+  previewsAndStatsEnabled: boolean;
+};
+
+export function isValidProgressUpdatesMode(value: unknown): value is ProgressUpdatesMode {
+  return value === "realtime" || value === "low-resource";
+}
+
+export function readUiSettings(values: Record<string, unknown>): UiSettings {
+  return {
+    progressUpdatesMode: isValidProgressUpdatesMode(values.progressUpdatesMode)
+      ? values.progressUpdatesMode
+      : DEFAULT_UI_SETTINGS.progressUpdatesMode,
+    previewsAndStatsEnabled: typeof values.previewsAndStatsEnabled === "boolean"
+      ? values.previewsAndStatsEnabled
+      : DEFAULT_UI_SETTINGS.previewsAndStatsEnabled,
+  };
+}
+
 export const DEFAULT_ARCHIVE_UPLOAD_MODE = "normal" as const;
 
 // Cloud Shell instances used by this app can have as few as two weak vCPUs.

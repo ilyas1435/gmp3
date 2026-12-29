@@ -26,6 +26,7 @@ interface ConversionCardProps {
   isRemovingFromGroup?: boolean;
   onMoveToPersistent?: () => void;
   isMovingToPersistent?: boolean;
+  showStats?: boolean;
 }
 
 export const ConversionCard = memo(function ConversionCard({
@@ -34,7 +35,7 @@ export const ConversionCard = memo(function ConversionCard({
   onRetryItem, retryingItemIndex, itemRetries = [],
   selectable = false, selected = false, onToggleSelect, onDelete, isDeleting = false,
   onRename, isRenaming = false, onRemoveFromGroup, isRemovingFromGroup = false,
-  onMoveToPersistent, isMovingToPersistent = false,
+  onMoveToPersistent, isMovingToPersistent = false, showStats = true,
 }: ConversionCardProps) {
   const isActive = ["pending", "downloading", "converting", "zipping"].includes(conversion.status);
   const isDone = conversion.status === "done";
@@ -266,7 +267,7 @@ export const ConversionCard = memo(function ConversionCard({
                   {formatBytes(conversion.fileSizeBytes)}
                 </span>
               )}
-              {isDone && <ConversionStatsDialog id={conversion.id} title={displayTitle} />}
+              {isDone && showStats && <ConversionStatsDialog id={conversion.id} title={displayTitle} />}
             </div>
             {hasMissingPlaylistZipItems && (
               <div className="mt-1">
