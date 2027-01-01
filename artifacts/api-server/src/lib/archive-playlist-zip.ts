@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
+import { getPythonBinary } from "./tool-paths";
 
 const MAX_ZIP_LIST_BYTES = 8 * 1024 * 1024;
 const MAX_ZIP_ENTRIES = 5_000;
@@ -58,7 +59,7 @@ export interface PlaylistZipTrack {
 }
 
 function pythonZip(script: string, args: string[]) {
-  return spawn("python3", ["-I", "-c", script, ...args], { stdio: ["ignore", "pipe", "pipe"] });
+  return spawn(getPythonBinary(), ["-I", "-c", script, ...args], { stdio: ["ignore", "pipe", "pipe"] });
 }
 
 function processExit(child: ReturnType<typeof pythonZip>, timeoutMs: number) {

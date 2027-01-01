@@ -9,19 +9,18 @@ import { removeGroupArchiveFiles, sanitizeGroupZipName } from "./lib/group-archi
 import { uploadsDirectories } from "./lib/storage-mode";
 import { sweepTempArtifacts } from "./lib/temp-artifact-sweep";
 
-const rawPort = process.env["PORT"];
-
-if (!rawPort) {
-  throw new Error(
-    "PORT environment variable is required but was not provided.",
-  );
-}
-
+// Defaults match the local/Cloud Shell launch scripts (8080). Containers and
+// cloud platforms can override PORT (and optionally HOST) without code changes.
+const rawPort = process.env["PORT"]?.trim() || process.env["GMP3_WEB_PORT"]?.trim() || "8080";
 const port = Number(rawPort);
 
-if (Number.isNaN(port) || port <= 0) {
+if (!Number.isInteger(port) || port <= 0 || port > 65535) {
   throw new Error(`Invalid PORT value: "${rawPort}"`);
 }
+
+// Bind on all interfaces by default so the app is reachable inside containers
+// and behind cloud load balancers. Local users can still set HOST=127.0.0.1.
+const host = process.env["HOST"]?.trim() || "0.0.0.0";
 
 async function applySettings() {
   try {
@@ -105,13 +104,13 @@ async function resumePendingJobs() {
   }
 }
 
-const server = app.listen(port, (err) => {
+const server = app.listen(port, host, (err) => {
   if (err) {
     logger.error({ err }, "Error listening on port");
     process.exit(1);
   }
 
-  logger.info({ port }, "Server listening");
+  logger.info({ port, host }, "Server listening");
   void (async () => {
     await applySettings();
     await sweepStaleTempArtifacts();

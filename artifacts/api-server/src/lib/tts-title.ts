@@ -2,6 +2,7 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { mkdirSync, writeFileSync, unlinkSync } from "node:fs";
 import path from "node:path";
+import { getCpBinary, getFfmpegBinary, getFfprobeBinary } from "./tool-paths";
 
 const execFileAsync = promisify(execFile);
 
@@ -84,7 +85,7 @@ export async function generateTtsAudio(
       const audio = Buffer.from(await res.arrayBuffer());
       const tmpPath = outputPath + ".raw.mp3";
       writeFileSync(tmpPath, audio);
-      await execFileAsync("ffmpeg", [
+      await execFileAsync(getFfmpegBinary(), [
         "-y",
         "-i", tmpPath,
         "-af", "atempo=1.0",
@@ -102,7 +103,7 @@ export async function generateTtsAudio(
 }
 
 async function probeAudio(filePath: string): Promise<{ codec: string; sampleRate: number; channels: number; bitRate: number }> {
-  const { stdout } = await execFileAsync("ffprobe", [
+  const { stdout } = await execFileAsync(getFfprobeBinary(), [
     "-v", "error",
     "-select_streams", "a:0",
     "-show_entries", "stream=codec_name,sample_rate,channels,bit_rate",
@@ -122,7 +123,7 @@ export async function concatAudioFiles(
   try {
     if (inputs.length === 1) {
       // single file, just copy
-      await execFileAsync("cp", [inputs[0], outputPath]);
+      await execFileAsync(getCpBinary(), [inputs[0], outputPath]);
       return true;
     }
     const mainFile = inputs[inputs.length - 1];
@@ -140,11 +141,11 @@ export async function concatAudioFiles(
     ];
     if (info.bitRate > 0) args.push("-b:a", String(info.bitRate));
     args.push(ttsAligned);
-    await execFileAsync("ffmpeg", args);
+    await execFileAsync(getFfmpegBinary(), args);
     const listPath = outputPath + ".concat.txt";
     const content = [ttsAligned, mainFile].map((f) => `file '${f.replace(/'/g, "'\\''")}'`).join("\n");
     writeFileSync(listPath, content);
-    await execFileAsync("ffmpeg", [
+    await execFileAsync(getFfmpegBinary(), [
       "-y",
       "-f",
       "concat",

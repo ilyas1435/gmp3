@@ -1,5 +1,18 @@
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { existsSync, statSync } from "node:fs";
+import { resolve } from "node:path";
+
+// Keep this module self-contained so it can be loaded directly by the
+// --experimental-strip-types test runner. Behavior matches lib/tool-paths.ts.
+function getPythonBinary(): string {
+  const override = process.env.GMP3_PYTHON_BIN?.trim();
+  return override ? resolve(override) : "python3";
+}
+
+function getUnzipBinary(): string {
+  const override = process.env.GMP3_UNZIP_BIN?.trim();
+  return override ? resolve(override) : "unzip";
+}
 
 const ZIP_TEST_TIMEOUT_MS = 60_000;
 
@@ -28,7 +41,7 @@ export function verifyZipFile(zipPath: string): boolean {
   if (!isNonEmptyFile(zipPath)) return false;
 
   try {
-    execFileSync("unzip", ["-tq", zipPath], { stdio: "ignore", timeout: ZIP_TEST_TIMEOUT_MS });
+    execFileSync(getUnzipBinary(), ["-tq", zipPath], { stdio: "ignore", timeout: ZIP_TEST_TIMEOUT_MS });
     return true;
   } catch (error) {
     // If `unzip` itself is missing, try Python instead of failing the check.
@@ -37,7 +50,7 @@ export function verifyZipFile(zipPath: string): boolean {
 
   try {
     const result = spawnSync(
-      "python3",
+      getPythonBinary(),
       [
         "-c",
         "import sys, zipfile\n"
@@ -72,7 +85,7 @@ export function extractZipFile(zipPath: string, destinationDir: string): Promise
     };
     const runPythonFallback = () => {
       const result = spawnSync(
-        "python3",
+        getPythonBinary(),
         [
           "-c",
           "import sys, zipfile\n"
@@ -93,7 +106,7 @@ export function extractZipFile(zipPath: string, destinationDir: string): Promise
 
     // Always detach stdio: unzip prints one line per extracted entry and will
     // deadlock once the ~64 KB pipe buffer fills if nobody drains the pipes.
-    const proc = spawn("unzip", ["-o", zipPath, "-d", destinationDir], {
+    const proc = spawn(getUnzipBinary(), ["-o", zipPath, "-d", destinationDir], {
       stdio: "ignore",
     });
     proc.on("error", (error: NodeJS.ErrnoException) => {

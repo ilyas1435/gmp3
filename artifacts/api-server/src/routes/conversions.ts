@@ -107,6 +107,14 @@ import {
   type ArchiveOrgCompressFile,
   type ArchiveOrgCompressSource,
 } from "../lib/archive-org-compress";
+import {
+  getAria2cBinary,
+  getCurlBinary,
+  getDuBinary,
+  getFfmpegBinary,
+  getPythonBinary,
+  getYtDlpBinary,
+} from "../lib/tool-paths";
 
 const router: IRouter = Router();
 const execFileAsync = promisify(execFile);
@@ -222,8 +230,6 @@ function jobUploadsDir(job: Pick<Conversion, "storageMode"> | null | undefined):
   return ensureUploadsDir(uploadsDirFor(job?.storageMode));
 }
 
-const BIN_DIR = join(process.cwd(), "bin");
-const YTDLP_BIN = join(BIN_DIR, "yt-dlp");
 export const COOKIES_FILE = join(process.cwd(), "cookies.txt");
 
 // Cap fan-out so a batch does not create excessive YouTube traffic. Cloud
@@ -551,7 +557,7 @@ async function acquireFfmpegPermit(jobId: number, scope?: string): Promise<() =>
 async function spawnFfmpegLimited(jobId: number, args: string[], scope?: string): Promise<ReturnType<typeof spawn>> {
   const releasePermit = await acquireFfmpegPermit(jobId, scope);
   try {
-    const proc = registerProc(jobId, spawn("ffmpeg", args), scope);
+    const proc = registerProc(jobId, spawn(getFfmpegBinary(), args), scope);
     proc.once("close", releasePermit);
     proc.once("error", releasePermit);
     return proc;
@@ -694,13 +700,13 @@ function getPythonPath(): string {
   // Use the workspace's stable Python runtime. The old nix-profile Python 3.10
   // candidate can be an unreleased/broken build that segfaults before yt-dlp
   // starts, which surfaces as the misleading "exit code null" error.
-  return "python3";
+  return getPythonBinary();
 }
 
 function isAria2cAvailable(): boolean {
   if (aria2cAvailable !== undefined) return aria2cAvailable;
   try {
-    execFileSync("aria2c", ["--version"], { stdio: "ignore", timeout: 2000 });
+    execFileSync(getAria2cBinary(), ["--version"], { stdio: "ignore", timeout: 2000 });
     aria2cAvailable = true;
   } catch {
     aria2cAvailable = false;
@@ -806,7 +812,7 @@ function probeRemoteMedia(
       ...(referer ? ["-e", referer] : []),
       url,
     ];
-    const proc = spawn("curl", args, { stdio: ["ignore", "pipe", "ignore"] });
+    const proc = spawn(getCurlBinary(), args, { stdio: ["ignore", "pipe", "ignore"] });
     let out = "";
     proc.stdout?.on("data", (chunk: Buffer) => { out += chunk.toString(); });
     const finish = () => {
@@ -922,7 +928,7 @@ async function downloadDirectMedia(
         "-o", partialPath,
         url,
       ];
-      const proc = trackDownloadProcess(registerProc(jobId, spawn("curl", args, { stdio: ["ignore", "ignore", "pipe"] }), scope));
+      const proc = trackDownloadProcess(registerProc(jobId, spawn(getCurlBinary(), args, { stdio: ["ignore", "ignore", "pipe"] }), scope));
       let stderrTail = "";
       proc.stderr?.on("data", (chunk: Buffer) => {
         stderrTail = (stderrTail + chunk.toString()).slice(-2000);
@@ -1058,11 +1064,9 @@ function runYtDlp(args: string[], extraArgs: string[] = []): ReturnType<typeof s
   // Detach into a new process group on POSIX so aria2c grandchildren can be
   // killed together with yt-dlp (see signalProcess / killTrackScope).
   const spawnOpts = process.platform !== "win32" ? { detached: true } : {};
-  const proc = existsSync(YTDLP_BIN)
-    // Execute the yt-dlp binary directly. The bundled/uv binary has its own
-    // Python environment; running it via system python3 breaks (e.g. missing yt_dlp module).
-    ? spawn(YTDLP_BIN, finalArgs, spawnOpts)
-    : spawn("yt-dlp", finalArgs, spawnOpts);
+  // Execute the yt-dlp binary directly. The bundled/uv binary has its own
+  // Python environment; running it via system python3 breaks (e.g. missing yt_dlp module).
+  const proc = spawn(getYtDlpBinary(), finalArgs, spawnOpts);
   if (process.platform !== "win32") processGroupProcs.add(proc);
   return proc;
 }
@@ -1261,7 +1265,7 @@ async function verifyWarpRouting(): Promise<void> {
     const args = ["-sS", "--max-time", "10"];
     if (effectiveProxy) args.push("--proxy", effectiveProxy);
     args.push("https://www.cloudflare.com/cdn-cgi/trace");
-    body = execFileSync("curl", args, { encoding: "utf8", timeout: 12_000 });
+    body = execFileSync(getCurlBinary(), args, { encoding: "utf8", timeout: 12_000 });
   } catch (err) {
     throw new Error(`Cloudflare WARP pre-flight failed: ${(err as Error).message}`);
   }
@@ -1314,7 +1318,7 @@ function runAria2cDownload(
   ];
 
   return new Promise<AriaDownloadOutcome>((resolve, reject) => {
-    const proc = trackDownloadProcess(registerProc(jobId, spawn("aria2c", args, { stdio: ["ignore", "pipe", "pipe"] })));
+    const proc = trackDownloadProcess(registerProc(jobId, spawn(getAria2cBinary(), args, { stdio: ["ignore", "pipe", "pipe"] })));
     let lineBuffer = "";
     let stderrTail = "";
 
@@ -1589,7 +1593,7 @@ async function downloadArchiveOrgCompressToDir(
   }, 1000);
 
   await new Promise<void>((resolve, reject) => {
-    const proc = trackDownloadProcess(registerProc(jobId, spawn("aria2c", args, { stdio: ["ignore", "pipe", "pipe"] })));
+    const proc = trackDownloadProcess(registerProc(jobId, spawn(getAria2cBinary(), args, { stdio: ["ignore", "pipe", "pipe"] })));
     let stderrTail = "";
     proc.stderr?.setEncoding("utf8");
     proc.stderr?.on("data", (chunk: string) => { stderrTail = (stderrTail + chunk).slice(-2000); });
@@ -4601,7 +4605,7 @@ async function getDuBytes(directory: string | undefined): Promise<number | null>
   const cached = duCache.get(directory);
   if (cached && Date.now() - cached.at < DU_CACHE_TTL_MS) return cached.bytes;
   try {
-    const { stdout } = await execFileAsync("du", ["-skx", "--", directory], {
+    const { stdout } = await execFileAsync(getDuBinary(), ["-skx", "--", directory], {
       encoding: "utf8",
       timeout: 20_000,
     });
