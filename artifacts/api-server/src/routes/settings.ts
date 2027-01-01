@@ -30,7 +30,7 @@ import {
 } from "../lib/download-settings";
 import { GetSettingsResponse, UpdateSettingsBody, UpdateSettingsResponse } from "@workspace/api-zod";
 import { logger } from "../lib/logger";
-import { setAria2cSettings, setCookiesEnabled, setFfmpegSettings, setNetworkSettings, setPlaylistConcurrency, setYoutubeProxySettings } from "./conversions";
+import { setAria2cSettings, setCookiesEnabled, setFfmpegSettings, setNetworkSettings, setPlaylistConcurrency, setPlaylistQueueConcurrency, setYoutubeProxySettings } from "./conversions";
 
 const router: IRouter = Router();
 
@@ -54,6 +54,8 @@ const ALLOWED_KEYS = new Set([
   "playlistDownloadMode",
   "playlistConcurrency",
   "youtubePlaylistConcurrency",
+  "playlistQueueConcurrency",
+  "youtubePlaylistQueueConcurrency",
   "ffmpegCompressionLevel",
   "ffmpegConcurrency",
   "ffmpegLowCpuMode",
@@ -112,6 +114,7 @@ async function getAll(): Promise<Record<string, unknown>> {
   }
   const playlistSettings = readPlaylistSettings(result);
   setPlaylistConcurrency(playlistSettings.playlistConcurrency, playlistSettings.youtubePlaylistConcurrency);
+  setPlaylistQueueConcurrency(playlistSettings.playlistQueueConcurrency, playlistSettings.youtubePlaylistQueueConcurrency);
   setFfmpegSettings(readFfmpegSettings(result));
   setAria2cSettings(readAria2cSettings(result));
   setYoutubeProxySettings(readYoutubeProxySettings(result));
@@ -224,13 +227,19 @@ router.put("/settings", async (req, res) => {
     return;
   }
 
+  const playlistConcurrencyKeys = new Set([
+    "playlistConcurrency",
+    "youtubePlaylistConcurrency",
+    "playlistQueueConcurrency",
+    "youtubePlaylistQueueConcurrency",
+  ]);
   const invalidPlaylistSetting = updates.find(([key, value]) =>
     (key === "playlistDownloadMode" && !isPlaylistDownloadMode(value))
-    || ((key === "playlistConcurrency" || key === "youtubePlaylistConcurrency") && !isValidPlaylistConcurrency(value)),
+    || (playlistConcurrencyKeys.has(key) && !isValidPlaylistConcurrency(value)),
   );
   if (invalidPlaylistSetting) {
     res.status(400).json({
-      error: invalidPlaylistSetting[0] === "playlistConcurrency" || invalidPlaylistSetting[0] === "youtubePlaylistConcurrency"
+      error: playlistConcurrencyKeys.has(invalidPlaylistSetting[0])
         ? `${invalidPlaylistSetting[0]} must be a whole number between 1 and 16`
         : "playlistDownloadMode must be 'all' or 'select'",
     });
@@ -319,6 +328,9 @@ router.put("/settings", async (req, res) => {
     }
     const settings = await getAll();
     setNetworkSettings(readNetworkSettings(settings));
+    const playlistSettings = readPlaylistSettings(settings);
+    setPlaylistConcurrency(playlistSettings.playlistConcurrency, playlistSettings.youtubePlaylistConcurrency);
+    setPlaylistQueueConcurrency(playlistSettings.playlistQueueConcurrency, playlistSettings.youtubePlaylistQueueConcurrency);
     setFfmpegSettings(readFfmpegSettings(settings));
     setAria2cSettings(readAria2cSettings(settings));
     setYoutubeProxySettings(readYoutubeProxySettings(settings));

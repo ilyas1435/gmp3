@@ -325,3 +325,14 @@ test("live updates badge is removed and previews/activity are wired in home", as
   assert.match(hooksSource, /pollingMs = settings\?\.progressUpdatesMode === "realtime" \? 2_000 : 15_000/);
   assert.match(hooksSource, /\/api\/activity/);
 });
+
+test("simultaneous playlist slots and per-playlist item concurrency are separate controls", () => {
+  assert.match(advancedSettingsSource, /playlistQueueConcurrency: 1/);
+  assert.match(advancedSettingsSource, /youtubePlaylistQueueConcurrency: 1/);
+  assert.match(advancedSettingsSource, /data-testid="select-playlist-queue-concurrency"/);
+  assert.match(advancedSettingsSource, /data-testid="select-youtube-playlist-queue-concurrency"/);
+  assert.match(advancedSettingsSource, /Simultaneous other-site playlists/);
+  assert.match(advancedSettingsSource, /Simultaneous YouTube playlists/);
+  assert.match(summaryPanelSource, /settings\.playlistQueueConcurrency/);
+  assert.match(summaryPanelSource, /settings\.youtubePlaylistQueueConcurrency/);
+});

@@ -22,6 +22,8 @@ export const DEFAULT_PLAYLIST_SETTINGS = {
   playlistDownloadMode: "all",
   playlistConcurrency: 7,
   youtubePlaylistConcurrency: 7,
+  playlistQueueConcurrency: 1,
+  youtubePlaylistQueueConcurrency: 1,
 } as const;
 
 export const DEFAULT_UI_SETTINGS = {
@@ -112,6 +114,8 @@ export type PlaylistSettings = {
   playlistDownloadMode: PlaylistDownloadMode;
   playlistConcurrency: number;
   youtubePlaylistConcurrency: number;
+  playlistQueueConcurrency: number;
+  youtubePlaylistQueueConcurrency: number;
 };
 
 export const NETWORK_SETTING_KEYS = Object.keys(DEFAULT_DOWNLOAD_SETTINGS) as (keyof NetworkSettings)[];
@@ -228,6 +232,12 @@ export function readPlaylistSettings(values: Record<string, unknown>): PlaylistS
     youtubePlaylistConcurrency: isValidPlaylistConcurrency(values.youtubePlaylistConcurrency)
       ? values.youtubePlaylistConcurrency
       : DEFAULT_PLAYLIST_SETTINGS.youtubePlaylistConcurrency,
+    playlistQueueConcurrency: isValidPlaylistConcurrency(values.playlistQueueConcurrency)
+      ? values.playlistQueueConcurrency
+      : DEFAULT_PLAYLIST_SETTINGS.playlistQueueConcurrency,
+    youtubePlaylistQueueConcurrency: isValidPlaylistConcurrency(values.youtubePlaylistQueueConcurrency)
+      ? values.youtubePlaylistQueueConcurrency
+      : DEFAULT_PLAYLIST_SETTINGS.youtubePlaylistQueueConcurrency,
   };
 }
 

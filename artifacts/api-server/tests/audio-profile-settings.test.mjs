@@ -41,7 +41,7 @@ const compiled = await build({
       });
       builder.onLoad({ filter: /.*/, namespace: "settings-test-stub" }, (args) => ({
         contents: args.path === "./conversions"
-          ? "export const setCookiesEnabled = () => {}; export const setNetworkSettings = () => {}; export const setPlaylistConcurrency = () => {}; export const setFfmpegSettings = () => {}; export const setAria2cSettings = () => {}; export const setYoutubeProxySettings = () => {};"
+          ? "export const setCookiesEnabled = () => {}; export const setNetworkSettings = () => {}; export const setPlaylistConcurrency = () => {}; export const setPlaylistQueueConcurrency = () => {}; export const setFfmpegSettings = () => {}; export const setAria2cSettings = () => {}; export const setYoutubeProxySettings = () => {};"
           : "export const logger = { error: () => {} };",
         loader: "js",
       }));
@@ -310,4 +310,42 @@ test("TTS title setting is saved independently from audio profiles", async () =>
   } finally {
     await new Promise((resolve) => freshServer.close(resolve));
   }
+});
+
+test("simultaneous playlist slots are separate from items concurrency and persist", async () => {
+  const defaults = await request("GET");
+  assert.equal(defaults.status, 200);
+  assert.equal(defaults.body.playlistQueueConcurrency, 1);
+  assert.equal(defaults.body.youtubePlaylistQueueConcurrency, 1);
+  assert.equal(defaults.body.playlistConcurrency, 7);
+  assert.equal(defaults.body.youtubePlaylistConcurrency, 7);
+
+  const saved = await request("PUT", {
+    playlistConcurrency: 5,
+    youtubePlaylistConcurrency: 6,
+    playlistQueueConcurrency: 2,
+    youtubePlaylistQueueConcurrency: 3,
+  });
+  assert.equal(saved.status, 200);
+  assert.equal(saved.body.playlistConcurrency, 5);
+  assert.equal(saved.body.youtubePlaylistConcurrency, 6);
+  assert.equal(saved.body.playlistQueueConcurrency, 2);
+  assert.equal(saved.body.youtubePlaylistQueueConcurrency, 3);
+
+  const freshServer = await startServer(loadRouter());
+  try {
+    const response = await fetch(`http://127.0.0.1:${freshServer.address().port}/settings`);
+    const body = await response.json();
+    assert.equal(body.playlistConcurrency, 5);
+    assert.equal(body.youtubePlaylistConcurrency, 6);
+    assert.equal(body.playlistQueueConcurrency, 2);
+    assert.equal(body.youtubePlaylistQueueConcurrency, 3);
+  } finally {
+    await new Promise((resolve) => freshServer.close(resolve));
+  }
+
+  assert.equal((await request("PUT", { playlistQueueConcurrency: 0 })).status, 400);
+  assert.equal((await request("PUT", { playlistQueueConcurrency: 17 })).status, 400);
+  assert.equal((await request("PUT", { youtubePlaylistQueueConcurrency: 0 })).status, 400);
+  assert.equal((await request("PUT", { youtubePlaylistQueueConcurrency: 17 })).status, 400);
 });

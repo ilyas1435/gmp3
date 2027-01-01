@@ -151,6 +151,10 @@ export const getSettingsResponsePlaylistConcurrencyDefault = 7;
 export const getSettingsResponsePlaylistConcurrencyMax = 16;
 export const getSettingsResponseYoutubePlaylistConcurrencyDefault = 7;
 export const getSettingsResponseYoutubePlaylistConcurrencyMax = 16;
+export const getSettingsResponsePlaylistQueueConcurrencyDefault = 1;
+export const getSettingsResponsePlaylistQueueConcurrencyMax = 16;
+export const getSettingsResponseYoutubePlaylistQueueConcurrencyDefault = 1;
+export const getSettingsResponseYoutubePlaylistQueueConcurrencyMax = 16;
 
 export const getSettingsResponseArchiveUploadModeDefault = `normal`;
 
@@ -300,6 +304,22 @@ export const GetSettingsResponse = zod.object({
     .min(1)
     .max(getSettingsResponseYoutubePlaylistConcurrencyMax)
     .default(getSettingsResponseYoutubePlaylistConcurrencyDefault),
+  playlistQueueConcurrency: zod
+    .number()
+    .min(1)
+    .max(getSettingsResponsePlaylistQueueConcurrencyMax)
+    .default(getSettingsResponsePlaylistQueueConcurrencyDefault)
+    .describe(
+      "Maximum non-YouTube playlist jobs running at once; remaining jobs wait in a FIFO queue.",
+    ),
+  youtubePlaylistQueueConcurrency: zod
+    .number()
+    .min(1)
+    .max(getSettingsResponseYoutubePlaylistQueueConcurrencyMax)
+    .default(getSettingsResponseYoutubePlaylistQueueConcurrencyDefault)
+    .describe(
+      "Maximum YouTube playlist jobs running at once; remaining jobs wait in a FIFO queue.",
+    ),
   progressUpdatesMode: zod
     .enum(["realtime", "low-resource"])
     .default("low-resource"),
@@ -384,6 +404,8 @@ export const updateSettingsBodyOtherHttpConnectionsMax = 16;
 
 export const updateSettingsBodyPlaylistConcurrencyMax = 16;
 export const updateSettingsBodyYoutubePlaylistConcurrencyMax = 16;
+export const updateSettingsBodyPlaylistQueueConcurrencyMax = 16;
+export const updateSettingsBodyYoutubePlaylistQueueConcurrencyMax = 16;
 
 export const UpdateSettingsBody = zod.object({
   bitrate: zod
@@ -514,6 +536,16 @@ export const UpdateSettingsBody = zod.object({
     .min(1)
     .max(updateSettingsBodyYoutubePlaylistConcurrencyMax)
     .optional(),
+  playlistQueueConcurrency: zod
+    .number()
+    .min(1)
+    .max(updateSettingsBodyPlaylistQueueConcurrencyMax)
+    .optional(),
+  youtubePlaylistQueueConcurrency: zod
+    .number()
+    .min(1)
+    .max(updateSettingsBodyYoutubePlaylistQueueConcurrencyMax)
+    .optional(),
   progressUpdatesMode: zod.enum(["realtime", "low-resource"]).optional(),
   previewsAndStatsEnabled: zod.boolean().optional(),
   archiveUploadMode: zod.enum(["normal", "playlist"]).optional(),
@@ -582,6 +614,10 @@ export const updateSettingsResponsePlaylistConcurrencyDefault = 7;
 export const updateSettingsResponsePlaylistConcurrencyMax = 16;
 export const updateSettingsResponseYoutubePlaylistConcurrencyDefault = 7;
 export const updateSettingsResponseYoutubePlaylistConcurrencyMax = 16;
+export const updateSettingsResponsePlaylistQueueConcurrencyDefault = 1;
+export const updateSettingsResponsePlaylistQueueConcurrencyMax = 16;
+export const updateSettingsResponseYoutubePlaylistQueueConcurrencyDefault = 1;
+export const updateSettingsResponseYoutubePlaylistQueueConcurrencyMax = 16;
 
 export const updateSettingsResponseArchiveUploadModeDefault = `normal`;
 
@@ -731,6 +767,22 @@ export const UpdateSettingsResponse = zod.object({
     .min(1)
     .max(updateSettingsResponseYoutubePlaylistConcurrencyMax)
     .default(updateSettingsResponseYoutubePlaylistConcurrencyDefault),
+  playlistQueueConcurrency: zod
+    .number()
+    .min(1)
+    .max(updateSettingsResponsePlaylistQueueConcurrencyMax)
+    .default(updateSettingsResponsePlaylistQueueConcurrencyDefault)
+    .describe(
+      "Maximum non-YouTube playlist jobs running at once; remaining jobs wait in a FIFO queue.",
+    ),
+  youtubePlaylistQueueConcurrency: zod
+    .number()
+    .min(1)
+    .max(updateSettingsResponseYoutubePlaylistQueueConcurrencyMax)
+    .default(updateSettingsResponseYoutubePlaylistQueueConcurrencyDefault)
+    .describe(
+      "Maximum YouTube playlist jobs running at once; remaining jobs wait in a FIFO queue.",
+    ),
   progressUpdatesMode: zod
     .enum(["realtime", "low-resource"])
     .default("low-resource"),

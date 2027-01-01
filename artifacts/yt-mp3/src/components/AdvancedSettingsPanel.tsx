@@ -7,6 +7,8 @@ type AdvancedSettingsValues = {
   playlistDownloadMode: NonNullable<SettingsUpdate["playlistDownloadMode"]>;
   playlistConcurrency: number;
   youtubePlaylistConcurrency: number;
+  playlistQueueConcurrency: number;
+  youtubePlaylistQueueConcurrency: number;
 };
 type SettingsSnapshot = NonNullable<ReturnType<typeof useSettings>["data"]>;
 
@@ -14,6 +16,8 @@ const DEFAULT_VALUES: AdvancedSettingsValues = {
   playlistDownloadMode: "all",
   playlistConcurrency: 7,
   youtubePlaylistConcurrency: 7,
+  playlistQueueConcurrency: 1,
+  youtubePlaylistQueueConcurrency: 1,
 };
 
 function getAdvancedValues(settings: SettingsSnapshot): AdvancedSettingsValues {
@@ -21,13 +25,17 @@ function getAdvancedValues(settings: SettingsSnapshot): AdvancedSettingsValues {
     playlistDownloadMode: settings.playlistDownloadMode ?? "all",
     playlistConcurrency: settings.playlistConcurrency ?? 7,
     youtubePlaylistConcurrency: settings.youtubePlaylistConcurrency ?? settings.playlistConcurrency ?? 7,
+    playlistQueueConcurrency: settings.playlistQueueConcurrency ?? 1,
+    youtubePlaylistQueueConcurrency: settings.youtubePlaylistQueueConcurrency ?? 1,
   };
 }
 
 function sameValues(left: AdvancedSettingsValues, right: AdvancedSettingsValues) {
   return left.playlistDownloadMode === right.playlistDownloadMode
     && left.playlistConcurrency === right.playlistConcurrency
-    && left.youtubePlaylistConcurrency === right.youtubePlaylistConcurrency;
+    && left.youtubePlaylistConcurrency === right.youtubePlaylistConcurrency
+    && left.playlistQueueConcurrency === right.playlistQueueConcurrency
+    && left.youtubePlaylistQueueConcurrency === right.youtubePlaylistQueueConcurrency;
 }
 
 function errorText(error: unknown) {
@@ -55,12 +63,12 @@ export function AdvancedSettingsPanel() {
   }, [settingsQuery.data]);
 
   const hasChanges = !!savedValues && !sameValues(values, savedValues);
-  const validConcurrency = Number.isInteger(values.playlistConcurrency)
-    && values.playlistConcurrency >= 1
-    && values.playlistConcurrency <= 16
-    && Number.isInteger(values.youtubePlaylistConcurrency)
-    && values.youtubePlaylistConcurrency >= 1
-    && values.youtubePlaylistConcurrency <= 16;
+  const validConcurrency = [
+    values.playlistConcurrency,
+    values.youtubePlaylistConcurrency,
+    values.playlistQueueConcurrency,
+    values.youtubePlaylistQueueConcurrency,
+  ].every((value) => Number.isInteger(value) && value >= 1 && value <= 16);
 
   const updateValue = <K extends keyof AdvancedSettingsValues>(
     key: K,
@@ -123,7 +131,7 @@ export function AdvancedSettingsPanel() {
 
       <form onSubmit={handleSubmit} className="space-y-3" data-testid="form-advanced-settings">
         <div className="grid gap-2 sm:grid-cols-2">
-          <label className="block min-w-0 space-y-1.5">
+          <label className="block min-w-0 space-y-1.5 sm:col-span-2">
             <span className="text-xs font-semibold">Playlist behavior</span>
             <span className="relative block">
               <select
@@ -142,10 +150,54 @@ export function AdvancedSettingsPanel() {
           </label>
 
           <label className="block min-w-0 space-y-1.5">
-            <span className="text-xs font-semibold">Other sites playlist items</span>
+            <span className="text-xs font-semibold">Simultaneous other-site playlists</span>
             <span className="relative block">
               <select
-                aria-label="Other sites playlist items"
+                aria-label="Simultaneous other-site playlists"
+                data-testid="select-playlist-queue-concurrency"
+                value={values.playlistQueueConcurrency}
+                onChange={(event) => updateValue("playlistQueueConcurrency", Number(event.target.value))}
+                disabled={!settingsQuery.data || saveMutation.isPending}
+                className={selectClass}
+              >
+                {Array.from({ length: 16 }, (_, i) => i + 1).map((count) => (
+                  <option key={count} value={count}>{count} playlist{count === 1 ? "" : "s"} at a time</option>
+                ))}
+              </select>
+              <ChevronDown className="pointer-events-none absolute right-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
+            </span>
+            <span className="block text-[10px] leading-4 text-muted-foreground">
+              Full non-YouTube playlist jobs that run together. Extra jobs wait in a FIFO queue.
+            </span>
+          </label>
+
+          <label className="block min-w-0 space-y-1.5">
+            <span className="text-xs font-semibold">Simultaneous YouTube playlists</span>
+            <span className="relative block">
+              <select
+                aria-label="Simultaneous YouTube playlists"
+                data-testid="select-youtube-playlist-queue-concurrency"
+                value={values.youtubePlaylistQueueConcurrency}
+                onChange={(event) => updateValue("youtubePlaylistQueueConcurrency", Number(event.target.value))}
+                disabled={!settingsQuery.data || saveMutation.isPending}
+                className={selectClass}
+              >
+                {Array.from({ length: 16 }, (_, i) => i + 1).map((count) => (
+                  <option key={count} value={count}>{count} playlist{count === 1 ? "" : "s"} at a time</option>
+                ))}
+              </select>
+              <ChevronDown className="pointer-events-none absolute right-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
+            </span>
+            <span className="block text-[10px] leading-4 text-muted-foreground">
+              Full YouTube playlist jobs that run together. Extra jobs wait in a FIFO queue.
+            </span>
+          </label>
+
+          <label className="block min-w-0 space-y-1.5">
+            <span className="text-xs font-semibold">Other-site items per playlist</span>
+            <span className="relative block">
+              <select
+                aria-label="Other-site items per playlist"
                 data-testid="select-playlist-concurrency"
                 value={values.playlistConcurrency}
                 onChange={(event) => updateValue("playlistConcurrency", Number(event.target.value))}
@@ -159,15 +211,15 @@ export function AdvancedSettingsPanel() {
               <ChevronDown className="pointer-events-none absolute right-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
             </span>
             <span className="block text-[10px] leading-4 text-muted-foreground">
-              Archive.org and other non-YouTube playlists. Not connections per file.
+              Items processed in parallel inside each non-YouTube playlist. Not connections per file.
             </span>
           </label>
 
           <label className="block min-w-0 space-y-1.5">
-            <span className="text-xs font-semibold">YouTube playlist items</span>
+            <span className="text-xs font-semibold">YouTube items per playlist</span>
             <span className="relative block">
               <select
-                aria-label="YouTube playlist items"
+                aria-label="YouTube items per playlist"
                 data-testid="select-youtube-playlist-concurrency"
                 value={values.youtubePlaylistConcurrency}
                 onChange={(event) => updateValue("youtubePlaylistConcurrency", Number(event.target.value))}
@@ -181,7 +233,7 @@ export function AdvancedSettingsPanel() {
               <ChevronDown className="pointer-events-none absolute right-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
             </span>
             <span className="block text-[10px] leading-4 text-muted-foreground">
-              YouTube is stricter; lower this if throttling or 403 errors appear.
+              Items processed in parallel inside each YouTube playlist. Lower this if throttling or 403 errors appear.
             </span>
           </label>
 

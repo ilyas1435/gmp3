@@ -210,6 +210,16 @@ export interface Settings {
    * @maximum 16
    */
   youtubePlaylistConcurrency: number;
+  /**
+   * @minimum 1
+   * @maximum 16
+   */
+  playlistQueueConcurrency: number;
+  /**
+   * @minimum 1
+   * @maximum 16
+   */
+  youtubePlaylistQueueConcurrency: number;
   progressUpdatesMode: SettingsProgressUpdatesMode;
   previewsAndStatsEnabled: boolean;
   archiveUploadMode: SettingsArchiveUploadMode;
@@ -372,6 +382,16 @@ export interface SettingsUpdate {
    * @maximum 16
    */
   youtubePlaylistConcurrency?: number;
+  /**
+   * @minimum 1
+   * @maximum 16
+   */
+  playlistQueueConcurrency?: number;
+  /**
+   * @minimum 1
+   * @maximum 16
+   */
+  youtubePlaylistQueueConcurrency?: number;
   progressUpdatesMode?: SettingsUpdateProgressUpdatesMode;
   previewsAndStatsEnabled?: boolean;
   archiveUploadMode?: SettingsUpdateArchiveUploadMode;

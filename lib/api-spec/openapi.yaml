@@ -550,6 +550,8 @@ components:
         - playlistDownloadMode
         - playlistConcurrency
         - youtubePlaylistConcurrency
+        - playlistQueueConcurrency
+        - youtubePlaylistQueueConcurrency
         - progressUpdatesMode
         - previewsAndStatsEnabled
         - archiveUploadMode
@@ -623,6 +625,18 @@ components:
           minimum: 1
           maximum: 16
           default: 7
+        playlistQueueConcurrency:
+          type: integer
+          minimum: 1
+          maximum: 16
+          default: 1
+          description: Maximum non-YouTube playlist jobs running at once; remaining jobs wait in a FIFO queue.
+        youtubePlaylistQueueConcurrency:
+          type: integer
+          minimum: 1
+          maximum: 16
+          default: 1
+          description: Maximum YouTube playlist jobs running at once; remaining jobs wait in a FIFO queue.
         progressUpdatesMode:
           type: string
           enum: [realtime, low-resource]
@@ -719,6 +733,14 @@ components:
           minimum: 1
           maximum: 16
         youtubePlaylistConcurrency:
+          type: integer
+          minimum: 1
+          maximum: 16
+        playlistQueueConcurrency:
+          type: integer
+          minimum: 1
+          maximum: 16
+        youtubePlaylistQueueConcurrency:
           type: integer
           minimum: 1
           maximum: 16

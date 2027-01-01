@@ -235,7 +235,7 @@ export const COOKIES_FILE = join(process.cwd(), "cookies.txt");
 // Cap fan-out so a batch does not create excessive YouTube traffic. Cloud
 // Shell may only have two weak vCPUs, so downloads get limited headroom and
 // FFmpeg conversion jobs are capped at two by default.
-const PLAYLIST_CONCURRENCY = MAX_PLAYLIST_CONCURRENCY; // hard cap for playlist items
+const PLAYLIST_CONCURRENCY = MAX_PLAYLIST_CONCURRENCY; // hard cap for playlist items and queue slots
 let activePlaylistConcurrency: number = DEFAULT_PLAYLIST_SETTINGS.playlistConcurrency;
 let activeYoutubePlaylistConcurrency: number = DEFAULT_PLAYLIST_SETTINGS.youtubePlaylistConcurrency;
 const channelConcurrency = () => activeYoutubePlaylistConcurrency;
@@ -339,12 +339,13 @@ export function setNetworkSettings(settings: NetworkSettings): void {
 }
 
 export function setPlaylistConcurrency(value: number, youtubeValue: number = value): void {
-  const otherConcurrency = Math.min(PLAYLIST_CONCURRENCY, Math.max(1, Math.floor(value)));
-  const youtubeConcurrency = Math.min(PLAYLIST_CONCURRENCY, Math.max(1, Math.floor(youtubeValue)));
-  otherPlaylistQueue.setConcurrency(otherConcurrency);
-  youtubePlaylistQueue.setConcurrency(youtubeConcurrency);
-  activePlaylistConcurrency = otherConcurrency;
-  activeYoutubePlaylistConcurrency = youtubeConcurrency;
+  activePlaylistConcurrency = Math.min(PLAYLIST_CONCURRENCY, Math.max(1, Math.floor(value)));
+  activeYoutubePlaylistConcurrency = Math.min(PLAYLIST_CONCURRENCY, Math.max(1, Math.floor(youtubeValue)));
+}
+
+export function setPlaylistQueueConcurrency(value: number, youtubeValue: number = value): void {
+  otherPlaylistQueue.setConcurrency(Math.min(PLAYLIST_CONCURRENCY, Math.max(1, Math.floor(value))));
+  youtubePlaylistQueue.setConcurrency(Math.min(PLAYLIST_CONCURRENCY, Math.max(1, Math.floor(youtubeValue))));
 }
 
 // Per-track download + convert timeout — generous to handle slow servers

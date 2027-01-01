@@ -9,8 +9,10 @@ const onOff = (value: boolean | undefined) => (value ? "On" : "Off");
 function buildSummary(settings: Settings): { label: string; value: string }[] {
   return [
     { label: "Playlist mode", value: settings.playlistDownloadMode ?? "all" },
-    { label: "Other playlist items", value: String(settings.playlistConcurrency ?? 7) },
-    { label: "YouTube playlist items", value: String(settings.youtubePlaylistConcurrency ?? settings.playlistConcurrency ?? 7) },
+    { label: "Other playlists at once", value: String(settings.playlistQueueConcurrency ?? 1) },
+    { label: "YouTube playlists at once", value: String(settings.youtubePlaylistQueueConcurrency ?? 1) },
+    { label: "Other items per playlist", value: String(settings.playlistConcurrency ?? 7) },
+    { label: "YouTube items per playlist", value: String(settings.youtubePlaylistConcurrency ?? settings.playlistConcurrency ?? 7) },
     { label: "YouTube fragments", value: String(settings.youtubeFragmentConcurrency ?? 6) },
     { label: "Other connections", value: String(settings.otherHttpConnections ?? 8) },
     { label: "aria2c other sites", value: onOff(settings.aria2cEnabled) },

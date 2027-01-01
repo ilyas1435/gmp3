@@ -65,7 +65,7 @@ export function recommendSettings(machine: MachineInfo): RecommendedSettings {
   const conversionBudget = ffmpegConcurrency >= byCores
     ? "one per core"
     : `RAM-limited to ${ffmpegConcurrency} (${CONVERSION_RAM_MB} MB each)`;
-  const rationale = `${cores} CPU core(s) and ${ramGB.toFixed(1)} GB RAM → ${playlistConcurrency} parallel playlist downloads, ${ffmpegConcurrency} concurrent MP3 conversions (${conversionBudget}; libmp3lame is single-threaded), compression level ${ffmpegCompressionLevel} (fastest), Low-CPU mode ${ffmpegLowCpuMode ? "on" : "off"}.`;
+  const rationale = `${cores} CPU core(s) and ${ramGB.toFixed(1)} GB RAM → ${playlistConcurrency} parallel items per playlist, ${ffmpegConcurrency} concurrent MP3 conversions (${conversionBudget}; libmp3lame is single-threaded), compression level ${ffmpegCompressionLevel} (fastest), Low-CPU mode ${ffmpegLowCpuMode ? "on" : "off"}.`;
 
   const notes: string[] = [];
   notes.push("aria2c left off by default; native yt-dlp is safest for YouTube.");
@@ -75,9 +75,9 @@ export function recommendSettings(machine: MachineInfo): RecommendedSettings {
     notes.push(`FFmpeg concurrency is RAM-limited to ${ffmpegConcurrency} (about ${CONVERSION_RAM_MB} MB per conversion).`);
   }
   if (playlistConcurrency >= MAX_PLAYLIST_CONCURRENCY) {
-    notes.push("Playlist concurrency is at the maximum of 16; lower it if YouTube throttles.");
+    notes.push("Playlist item concurrency is at the maximum of 16; lower it if YouTube throttles.");
   } else if (byRamTracks < byCores) {
-    notes.push(`Playlist concurrency is RAM-limited to ${playlistConcurrency} (about ${TRACK_RAM_MB} MB per download).`);
+    notes.push(`Playlist item concurrency is RAM-limited to ${playlistConcurrency} (about ${TRACK_RAM_MB} MB per download).`);
   }
 
   return { values, rationale, notes };

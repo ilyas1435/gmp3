@@ -11,7 +11,7 @@ interface QueueEntry {
 
 /** Bounds full playlist jobs; pending jobs are restored from saved state after restarts. */
 export class YouTubePlaylistQueue {
-  private concurrency: number = DEFAULT_PLAYLIST_SETTINGS.playlistConcurrency;
+  private concurrency: number = DEFAULT_PLAYLIST_SETTINGS.playlistQueueConcurrency;
   private readonly active = new Set<number>();
   private readonly pending: QueueEntry[] = [];
 

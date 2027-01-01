@@ -59,6 +59,10 @@ export interface Settings {
    * @maximum 16
    */
   youtubePlaylistConcurrency: number;
+  /** @minimum 1 @maximum 16 */
+  playlistQueueConcurrency: number;
+  /** @minimum 1 @maximum 16 */
+  youtubePlaylistQueueConcurrency: number;
   progressUpdatesMode: "realtime" | "low-resource";
   previewsAndStatsEnabled: boolean;
   archiveUploadMode: SettingsArchiveUploadMode;
