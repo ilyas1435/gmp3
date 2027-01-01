@@ -2,6 +2,7 @@ import { useState, type ReactNode } from "react";
 import type { Conversion, ConversionGroup } from "@workspace/api-client-react";
 import { ChevronRight, Pencil, Check, X, Loader2, Unlink, CheckSquare, CheckCheck, Trash2, Folder, FolderOpen, Archive } from "lucide-react";
 import { GROUP_COLORS } from "@/hooks/use-conversion-groups";
+import { getGroupTotalSizeLabel } from "@/lib/group-size";
 
 interface Props {
   group: ConversionGroup;
@@ -55,6 +56,7 @@ export function ConversionGroupSection({
   const panelId = `group-panel-${group.id}`;
   const allMembersSelected = members.length > 0 && selectedMemberCount === members.length;
   const alreadyArchived = members.length === 1 && members[0].youtubeUrl === `group-archive://${group.id}`;
+  const totalSizeLabel = getGroupTotalSizeLabel(members);
 
   const startEdit = () => { setName(group.name); setColor(group.color); setEditing(true); };
   const save = () => {
@@ -79,7 +81,18 @@ export function ConversionGroupSection({
           {expanded
             ? <FolderOpen className="mt-0.5 h-4 w-4 shrink-0" style={{ color: group.color }} aria-hidden="true" />
             : <Folder className="mt-0.5 h-4 w-4 shrink-0" style={{ color: group.color }} aria-hidden="true" />}
-          <span className="min-w-0 flex-1 whitespace-normal break-words font-semibold leading-snug [overflow-wrap:anywhere]" style={{ color: group.color }}>{group.name}</span>
+          <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1">
+            <span className="min-w-0 whitespace-normal break-words font-semibold leading-snug [overflow-wrap:anywhere]" style={{ color: group.color }}>{group.name}</span>
+            {totalSizeLabel && (
+              <span
+                className="shrink-0 rounded-full bg-muted px-2 py-0.5 text-xs font-semibold text-muted-foreground"
+                title="Total size of completed files in this group"
+                data-testid={`group-total-size-${group.id}`}
+              >
+                {totalSizeLabel}
+              </span>
+            )}
+          </span>
         </button>
         {!editing && (
           <div className="flex w-full flex-wrap items-center justify-start gap-1 sm:w-auto sm:shrink-0 sm:justify-end">
